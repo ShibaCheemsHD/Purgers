@@ -2,17 +2,27 @@
 //!
 //! I conti su una struttura intera costano fino a decine di millisecondi: farli nel passo del colpo dava uno scatto.
 //! Qui partono su una copia, in un altro processore, e si leggono dopo un numero fisso di passi: il ritardo non si
-//! vede, e non dipende dalla velocità del computer, quindi la stessa partita dà sempre lo stesso risultato.
+//! vede. Su un computer molto lento il crollo può arrivare un attimo dopo, ma il gioco non si ferma ad aspettarlo.
 use super::prop::Prop;
 use super::voxel::mat;
-use super::{Ev, Out, SCRAP, Snd, World};
+use super::{DT, Ev, Out, SCRAP, Snd, World};
 use bevy::math::{Vec3, vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Passi tra il colpo e il crollo, per le strutture normali e per quelle enormi.
 const WAIT: u32 = 4;
 const LONG: u32 = 12;
+/// Quanto dura una botta per un edificio, in secondi, e da quanti chili addosso vale la pena di rifare i conti.
+const SWING: f32 = 0.2;
+const HEAVY: f32 = 1500.0;
+/// Da quanti secondi un pezzo è fermo quando si guarda se regge, da quanti chili in su, e quanto si sbriciola attorno a dove cede.
+const LOOKS: [f32; 6] = [0.1, 0.3, 0.6, 1.0, 1.5, 2.5];
+/// Cedimenti di fila: un pilastro alto un piano ne vuole tre o quattro, un mucchio a terra non ha più dove andare.
+const GIVES: u8 = 4;
+const HALF: f32 = 15e3;
+const CRUSH: f32 = 0.45;
+const SOLE: Vec3 = vec3(0.25, 0.3, 0.25);
 /// Cubetti oltre i quali una struttura è enorme.
 const VAST: usize = 40_000;
 
@@ -38,13 +48,26 @@ pub struct Sum {
     end: Mutex<Receiver<Verdict>>,
 }
 
+/// Lo stesso, per un pezzo caduto.
+pub struct Poise {
+    id: u32,
+    due: u32,
+    end: Mutex<Receiver<super::truss::Fall>>,
+}
+
 type Job = Box<dyn FnOnce() + Send>;
-/// Il processore dei conti: uno solo, sempre acceso.
+/// Chi fa i conti: uno o pochi processori a parte, secondo quanti ce ne sono, sempre accesi.
 fn clerk() -> &'static Sender<Job> {
     static CLERK: OnceLock<Sender<Job>> = OnceLock::new();
     CLERK.get_or_init(|| {
         let (tx, rx) = channel::<Job>();
-        std::thread::spawn(move || rx.into_iter().for_each(|j| j()));
+        let rx = Arc::new(Mutex::new(rx));
+        let many = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 3);
+        for _ in 0..many {
+            let rx = rx.clone();
+            let next = move || rx.lock().unwrap().recv().ok();
+            std::thread::spawn(move || std::iter::from_fn(next).for_each(|j| j()));
+        }
         tx
     })
 }
@@ -62,7 +85,7 @@ fn judge(mut p: Prop, whole: bool) -> Verdict {
         let falls = p.pieces(&c.loose);
         let main = falls.iter().any(|f| f.len() * 3 > p.body.grid.count);
         v.falls.extend(falls);
-        v.more = !c.crushed.is_empty();
+        v.more = c.more;
         if main || !v.more {
             break;
         }
@@ -96,12 +119,23 @@ impl World {
             end: Mutex::new(end),
         });
     }
-    /// Legge i conti arrivati a scadenza.
+    /// Legge i conti arrivati a scadenza. Uno che non è pronto non ferma il gioco: si riguarda al passo dopo. Solo nelle prove si
+    /// aspetta, così danno sempre lo stesso esito (`LIBERO=1` no: per misurare quanto costa un passo).
     pub(super) fn run_sums(&mut self, out: &mut Out) {
-        while let Some(k) = self.sums.iter().position(|s| s.due <= self.tick) {
-            let s = self.sums.remove(k);
+        for s in std::mem::take(&mut self.sums) {
+            let end = s.end.lock().unwrap();
+            let done = match s.due <= self.tick {
+                true if cfg!(test) && std::env::var_os("LIBERO").is_none() => Some(end.recv().unwrap()),
+                true => end.try_recv().ok(),
+                false => None,
+            };
+            drop(end);
+            let Some(done) = done else {
+                self.sums.push(s);
+                continue;
+            };
             let Some(w) = self.props.iter().position(|p| p.body.id == s.id) else { continue };
-            self.rule(w, s.at, s.end.into_inner().unwrap().recv().unwrap(), out);
+            self.rule(w, s.at, done, out);
             if let Some(at) = s.again {
                 self.ask(w, at);
             }
@@ -189,6 +223,191 @@ impl World {
         prop.flowing |= prop.body.grid.cells.contains(&mat::EARTH);
         if v.more {
             self.ask(w, at);
+        }
+    }
+
+    /// Mezza casa staccata non sta in equilibrio su un pilastro: un pezzo grosso che si è fermato posando su poco si guarda come
+    /// un edificio, con lo stesso conto. Se non regge si rompe lì dove cede. Uno alla volta, in sottofondo.
+    pub(super) fn poise(&mut self, out: &mut Out) {
+        if let Some(s) = self.poised.take() {
+            let end = s.end.lock().unwrap();
+            let done = match s.due <= self.tick {
+                true if cfg!(test) && std::env::var_os("LIBERO").is_none() => Some(end.recv().unwrap()),
+                true => end.try_recv().ok(),
+                false => None,
+            };
+            drop(end);
+            match done {
+                None => self.poised = Some(s),
+                Some(f) => self.give_way(s.id, f, out),
+            }
+            return;
+        }
+        let due = |c: &&super::Chunk| {
+            c.given < GIVES && c.load.y > 5.0 && LOOKS.get(c.looks as usize).is_some_and(|l| c.perch.1 >= *l) && super::crash::tall_wall(c) && self.phys.bodies[c.rb].mass() > HALF
+        };
+        let Some(k) = (0..self.chunks.len()).filter(|k| due(&&self.chunks[*k])).max_by_key(|k| self.chunks[*k].body.grid.count) else { return };
+        self.chunks[k].looks += 1;
+        let c = &self.chunks[k];
+        let on = self.soles(c);
+        if on.is_empty() {
+            return;
+        }
+        let (id, p) = (c.body.id, Prop::resting(&c.body, on));
+        let (tx, end) = channel();
+        clerk().send(Box::new(move || _ = tx.send(super::truss::Truss::new(&p, &[]).fall(&p)))).unwrap();
+        self.poised = Some(Poise { id, due: self.tick + WAIT, end: Mutex::new(end) });
+    }
+    /// I cubetti di un pezzo fermo che toccano ciò che gli sta sotto: il motore dà solo i vertici di ogni contatto, in mezzo posa lo
+    /// stesso.
+    fn soles(&self, c: &super::Chunk) -> Vec<usize> {
+        let mut spots: Vec<(Vec3, Vec3)> = vec![];
+        for own in self.phys.bodies[c.rb].colliders() {
+            for pair in self.phys.narrow_phase.contact_pairs_with(*own) {
+                let sign = if pair.collider1 == *own { -1.0 } else { 1.0 };
+                for m in pair.solver_manifolds().iter().filter(|m| m.data.normal.y * sign > 0.4) {
+                    if m.points.iter().map(|p| p.data.impulse).sum::<f32>() <= 0.0 {
+                        continue;
+                    }
+                    let at = |s| m.data.solver_contact_world_points(s, &self.phys.bodies).0;
+                    let all = m.data.solver_contacts.iter().map(at).fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(p), b.1.max(p)));
+                    spots.push(all);
+                }
+            }
+        }
+        let (g, pose) = (&c.body.grid, c.body.pose);
+        // la sagoma fisica è più rozza del muro: se lì il muro non c'è, regge quello più vicino
+        let near = |far: f32| -> Vec<usize> {
+            let more = SOLE * far;
+            let on = |p: Vec3| spots.iter().any(|s| p.cmpge(s.0 - more).all() && p.cmple(s.1 + more).all());
+            g.solid().filter(|&i| on(pose.transform_point(g.center(g.cell_of(i))))).collect()
+        };
+        [1.0, 2.0, 4.0].into_iter().map(near).find(|on| !on.is_empty()).unwrap_or_default()
+    }
+    /// Quanta parte di un pezzo fermo dovrebbe cadere, e su quanti metri quadri posa.
+    #[cfg(test)]
+    pub(super) fn teeters(&self, c: &super::Chunk) -> (f32, f32, f32) {
+        let on = self.soles(c);
+        let area = on.len() as f32 * c.body.grid.size.powi(2);
+        let f = super::truss::Truss::new(&Prop::resting(&c.body, on), &[]).fall(&Prop::resting(&c.body, vec![]));
+        (f.cells.len() as f32 / c.body.grid.count as f32, f.load, area)
+    }
+    fn give_way(&mut self, id: u32, f: super::truss::Fall, out: &mut Out) {
+        let Some(k) = self.chunks.iter().position(|c| c.body.id == id) else { return };
+        let c = &self.chunks[k];
+        // se scende tutto intero e sotto non si schiaccia niente, rifarlo uguale scuoterebbe il mucchio e basta
+        let (n, falls) = (c.body.grid.count, f.cells.len());
+        if falls * 5 < n || f.crushed.is_empty() && falls * 5 > n * 4 {
+            return;
+        }
+        let given = c.given + 1;
+        let (pose, splits, main) = (c.body.pose, c.splits, c.main);
+        let b = &self.phys.bodies[c.rb];
+        let (com, vel, spin) = (b.center_of_mass(), b.linvel(), b.angvel());
+        let mut g = c.body.grid.clone();
+        let mid = |g: &super::voxel::Grid, i: usize| g.center(g.cell_of(i));
+        // ciò che cede si sbriciola per tutto il suo spessore, non un filo: il resto deve poter scendere
+        let weak: Vec<Vec3> = f.crushed.iter().map(|&i| mid(&g, i)).collect();
+        let mut kind = vec![0u8; g.cells.len()];
+        f.cells.iter().for_each(|&i| kind[i] = 1);
+        for i in g.solid() {
+            let p = mid(&g, i);
+            if weak.iter().any(|w| w.distance_squared(p) < CRUSH * CRUSH) {
+                kind[i] = 2;
+            }
+        }
+        let [stay, fall, dust] = [0, 1, 2].map(|k| g.solid().filter(|&i| kind[i] == k).collect::<Vec<_>>());
+        self.remove_chunk(k);
+        let at = match weak.is_empty() {
+            true => com,
+            false => pose.transform_point(weak.iter().sum::<Vec3>() / weak.len() as f32),
+        };
+        out.ev.push(Ev::Fell { at, m: main, bulk: 0.9 });
+        out.ev.push(Ev::Sound(Snd::Fall(main), at, 0.9));
+        for cells in g.grade(&dust, 2.4, |_| 0.5) {
+            let mid = cells.iter().map(|&i| pose.transform_point(mid(&g, i))).sum::<Vec3>() / cells.len() as f32;
+            let go = (mid - com).with_y(0.0).normalize_or_zero() * (0.5 + 1.5 * self.rng.f());
+            self.shard(&mut g, &cells, pose, (go, Vec3::ZERO), splits.saturating_add(1), out);
+        }
+        let first = self.chunks.len();
+        for cells in g.extract_parts(&stay).into_iter().chain(g.extract_parts(&fall)) {
+            let mid = cells.iter().map(|&i| pose.transform_point(mid(&g, i))).sum::<Vec3>() / cells.len() as f32;
+            self.shard(&mut g, &cells, pose, (vel + spin.cross(mid - com), spin), splits, out);
+        }
+        // appena nati si toccano ancora: non è un urto
+        self.chunks[first..].iter_mut().for_each(|c| (c.numb, c.given) = (0.1, given));
+    }
+
+    /// Il peso di ciò che cade su una struttura, o ci si appoggia, finisce nel suo conto: una torre addosso a una casa la
+    /// butta giù, un mucchio di macerie sfonda un tetto. Una botta dura un istante e il muro intanto oscilla: conta la media su
+    /// `SWING` secondi.
+    pub(super) fn lean_on(&mut self) {
+        let g0 = -self.phys.gravity.y;
+        let mut new: Vec<(usize, Vec3, Vec3)> = vec![];
+        for c in &self.chunks {
+            let b = &self.phys.bodies[c.rb];
+            let (mut on, mut all, mut over) = (vec![], 0.0, 0.0);
+            for own in b.colliders() {
+                for pair in self.phys.narrow_phase.contact_pairs_with(*own) {
+                    let (sign, far) = if pair.collider1 == *own { (-1.0, pair.collider2) } else { (1.0, pair.collider1) };
+                    let Some(co) = self.phys.colliders.get(far) else { continue };
+                    if let Some(b) = co.parent() {
+                        over += self.phys.bodies[b].mass();
+                        continue;
+                    }
+                    if co.shape().as_trimesh().is_some() {
+                        continue;
+                    }
+                    for m in pair.solver_manifolds() {
+                        let push: f32 = m.points.iter().map(|p| p.data.impulse).sum();
+                        let s = &m.data.solver_contacts;
+                        if push <= 0.0 || s.is_empty() {
+                            continue;
+                        }
+                        let at = s.iter().map(|s| m.data.solver_contact_world_points(s, &self.phys.bodies).0).sum::<Vec3>() / s.len() as f32;
+                        let kg = push / DT / g0;
+                        all += kg;
+                        on.push((at, -m.data.normal * sign * kg, far));
+                    }
+                }
+            }
+            // due pezzi incastrati il motore li spinge con forze senza senso: più di quanto pesa, e di ciò che ha addosso, no
+            let most = c.load.length().max(c.jolt.length()) * b.mass() / g0 + over;
+            for (at, push, far) in on {
+                let Some(w) = self.props.touched(at, 0.3).into_iter().find(|w| self.props[*w].collider == Some(far)) else { continue };
+                new.push((w, at, push * (most / all).min(1.0)));
+            }
+        }
+        let k = (DT / SWING).min(1.0);
+        for p in self.props.iter_mut().filter(|p| !p.press.spots.is_empty()) {
+            p.press.spots.values_mut().for_each(|s| s.1 *= 1.0 - k);
+            p.press.spots.retain(|_, s| s.1.length() > 20.0);
+        }
+        for (w, at, push) in new {
+            let p = &mut self.props[w];
+            let (at, push) = (p.body.pose.inverse_transform_point(at), p.body.pose.rotation.inverse() * push * k);
+            let s = p.press.spots.entry(at.floor().as_ivec3()).or_insert((at, Vec3::ZERO));
+            let much = push.length() / (push.length() + s.1.length()).max(1e-3);
+            *s = (s.0.lerp(at, much), s.1 + push);
+        }
+        for w in 0..self.props.len() {
+            let p = &mut self.props[w].press;
+            if p.spots.is_empty() {
+                p.seen.clear();
+                continue;
+            }
+            // si rifà il conto solo se il peso è cambiato, o si è spostato
+            let all: f32 = p.spots.values().map(|s| s.1.length()).sum();
+            let news: f32 = p.spots.iter().map(|(k, s)| (s.1.length() - p.seen.get(k).map_or(0.0, |v| v.length())).max(0.0)).sum();
+            if all < HEAVY || news < 0.15 * all {
+                continue;
+            }
+            p.seen = p.spots.iter().map(|(k, s)| (*k, s.1)).collect();
+            let at = p.spots.values().max_by(|a, b| a.1.length().total_cmp(&b.1.length())).unwrap().0;
+            let at = self.props[w].body.pose.transform_point(at);
+            if self.props[w].built() {
+                self.ask(w, at);
+            }
         }
     }
 

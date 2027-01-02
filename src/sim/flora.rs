@@ -66,6 +66,14 @@ pub struct Canopy {
 }
 
 static BORN: std::sync::LazyLock<Mutex<HashMap<usize, (Kind, u32)>>> = std::sync::LazyLock::new(Default::default);
+/// Quanto è buona la muratura di ogni casa, perché da intatta stia su: vedi `Kind::grid`.
+static FIRMS: std::sync::LazyLock<Mutex<HashMap<(Kind, u32), f32>>> = std::sync::LazyLock::new(Default::default);
+const FIRM: [f32; 6] = [1.0, 1.25, 1.6, 2.0, 2.6, 3.5];
+/// Quante volte più del solito regge la muratura di questa casa.
+pub fn firm(g: &Grid) -> f32 {
+    let firms = FIRMS.lock().unwrap_or_else(|e| e.into_inner());
+    Kind::of(g).and_then(|k| firms.get(&k).copied()).unwrap_or(1.0)
+}
 
 impl Kind {
     /// Quanto spazio occupa a terra: larghezza e profondità.
@@ -197,13 +205,20 @@ impl Kind {
         #[cfg(test)]
         let whole = raw.count;
         let mut g = sound(raw);
-        // le case sono sempre diverse e nessuno le ha guardate prima: ciò che si schiaccerebbe si leva finché stanno in piedi
-        for _ in 0..if self.own() { 3 } else { 0 } {
-            let weak = Prop::new(0, Vec3::ZERO, 0.0, g.clone()).check().crushed;
-            if weak.is_empty() {
+        // le case sono sempre diverse e nessuno le ha guardate prima. Chi le ha costruite i muri li ha scelti perché reggessero:
+        // dove il progetto è ardito la pietra è migliore, quel tanto che basta. Solo ciò che non regge nemmeno così si leva
+        for k in 0..if self.own() { FIRM.len() + 3 } else { 0 } {
+            let mut p = Prop::new(0, Vec3::ZERO, 0.0, g.clone());
+            p.firm = FIRM[k.min(FIRM.len() - 1)];
+            let c = p.check();
+            if c.loose.is_empty() && c.crushed.is_empty() {
+                FIRMS.lock().unwrap_or_else(|e| e.into_inner()).insert((self, seed), p.firm);
                 break;
             }
-            weak.into_iter().for_each(|i| _ = g.remove(i));
+            if k < FIRM.len() - 1 {
+                continue;
+            }
+            c.loose.into_iter().chain(c.crushed).for_each(|i| _ = g.remove(i));
             g = sound(g);
         }
         let g = g.stamp();

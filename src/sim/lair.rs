@@ -78,7 +78,7 @@ fn warm_on(work: usize, lids: Vec<Lid>) {
 pub(super) fn sound(g: Grid) -> Grid {
     let mut p = Prop::new(0, Vec3::ZERO, 0.0, g);
     p.body.grid.tidy();
-    for i in p.check().loose {
+    for i in p.loose() {
         p.body.grid.remove(i);
     }
     p.body.grid
@@ -87,7 +87,7 @@ pub(super) fn sound(g: Grid) -> Grid {
 /// Come `sound`, per una forma fatta di pezzi posati ognuno per conto suo: cade solo ciò che non tocca terra.
 pub(super) fn scattered(g: Grid) -> Grid {
     let mut p = Prop::new(0, Vec3::ZERO, 0.0, g);
-    for i in p.check().loose {
+    for i in p.loose() {
         p.body.grid.remove(i);
     }
     p.body.grid

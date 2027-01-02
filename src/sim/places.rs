@@ -397,7 +397,8 @@ fn mill() -> Grid {
             let cone = both(far - slope + shingle, 11.2 - p.y) * 0.75;
             o = add(o, mat::BEAM, both(cone, -(cone + 0.42)));
             // l'albero e le quattro pale; una si è spezzata
-            o = add(o, mat::BEAM, cap(p, vec3(0.0, 12.2, -0.4), vec3(0.0, 12.2, 5.2), 0.30, 0.30));
+            // di ferro: porta a sbalzo tutte le pale
+            o = add(o, mat::IRON, cap(p, vec3(0.0, 12.2, -0.4), vec3(0.0, 12.2, 5.2), 0.30, 0.30));
             o = add(o, mat::IRON, disc(p, vec3(0.0, 12.2, 5.1), Vec3::Z, 0.62, 0.34, 0.06));
             let (z, q) = (p.z - 5.1, vec2(p.x, p.y - 12.2));
             if z.abs() < 0.6 {
@@ -722,13 +723,13 @@ fn market() -> Grid {
         carve(vec3(-9.4, -1.0, -6.2), vec3(9.4, 9.8, 6.2), 0.20, |p| {
             let slope = 9.0 - 0.62 * p.z.abs();
             let outer = both(p.x.abs() - hx - 0.4, p.z.abs() - hz - 0.4);
-            let inner = both(p.x.abs() - hx + 0.4, p.z.abs() - hz + 0.4);
+            let inner = both(p.x.abs() - hx + 0.5, p.z.abs() - hz + 0.5);
             let mut wall = both(both(outer, -inner), both(-1.0 - p.y, (p.y - slope) * 0.85));
             // tre luci sui lati lunghi, due sui corti
             let bay = |u: f32, half: f32, n: f32| {
                 let w = 2.0 * half / n;
                 let c = ((u + half) / w - 0.5).round().clamp(0.0, n - 1.0);
-                (u - (c + 0.5) * w + half, w * 0.5 - 0.48)
+                (u - (c + 0.5) * w + half, w * 0.5 - 0.62)
             };
             for (u, v, half, n) in [(p.x, p.z.abs() - hz, hx, 3.0), (p.z, p.x.abs() - hx, hz, 2.0)] {
                 let (c, r) = bay(u, half, n);
@@ -736,7 +737,7 @@ fn market() -> Grid {
                 wall = both(wall, -both(both(arch, -1.2 - p.y + 1.05), v.abs() - 0.9));
             }
             let old = worn(p, 0.6, 71);
-            let mut o = (if p.y < 1.0 + old || old > 0.62 { mat::ASHLAR } else { mat::PLASTER }, wall);
+            let mut o = (if p.y < 3.5 + 0.4 * old || old > 0.62 { mat::ASHLAR } else { mat::PLASTER }, wall);
             o = add(o, mat::CONCRETE, both(both(outer - 0.14, -inner), (p.y - 2.62).abs() - 0.14).max(wall - 0.2));
             o = add(o, mat::CONCRETE, both(both(outer - 0.2, -inner), (p.y - 5.2).abs() - 0.18));
             // capriate: catena, ritto, saette
@@ -923,7 +924,7 @@ fn crane() -> Grid {
             o = add(o, mat::IRON, disc(p, vec3(5.6, 8.1, 0.0), Vec3::Z, 0.38, 0.26, 0.03));
             o = add(o, mat::BEAM, cap(p, vec3(5.6, 8.0, 0.0), vec3(5.6, 4.4, 0.0), 0.12, 0.12));
             // il contrappeso
-            o = add(o, mat::BEAM, cap(p, vec3(0.0, 7.5, 0.0), vec3(-2.6, 7.2, 0.0), 0.17, 0.17));
+            o = add(o, mat::BEAM, cap(p, vec3(0.0, 7.5, 0.0), vec3(-2.9, 7.15, 0.0), 0.25, 0.25));
             o = add(o, mat::ASHLAR, bx(p, vec3(-2.7, 6.9, 0.0), vec3(0.50, 0.55, 0.50), 0.06));
             add(o, mat::PAINT, both(hoop(p, vec3(5.6, 4.0, 0.0), Vec3::Z, 0.34, 0.12), p.y - p.x + 1.9))
         })

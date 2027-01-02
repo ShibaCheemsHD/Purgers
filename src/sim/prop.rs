@@ -42,7 +42,23 @@ pub struct Prop {
     pub low: bool,
     /// Brandelli appesi: ci si passa attraverso, ma si possono colpire.
     pub soft: bool,
+    /// Dove si era assestata nell'ultimo conto degli sforzi, blocco per blocco.
+    pub(super) memo: Memo,
+    /// Quante volte più del solito regge: `flora::firm`.
+    pub(super) firm: f32,
+    /// Ciò che le sta addosso.
+    pub(super) press: Press,
 }
+/// Il peso di macerie e pezzi che posano su una struttura o ci battono contro.
+#[derive(Default, Clone)]
+pub struct Press {
+    /// Dove e quanto, in chili, metro per metro: nello spazio della struttura.
+    pub spots: bevy::platform::collections::HashMap<IVec3, (Vec3, Vec3)>,
+    /// Com'era quando si è guardato se regge.
+    pub seen: bevy::platform::collections::HashMap<IVec3, Vec3>,
+}
+/// Comune fra una struttura e la copia su cui si fanno i conti.
+pub type Memo = std::sync::Arc<Mutex<std::collections::HashMap<usize, super::truss::Two>>>;
 
 /// Esito del controllo di stabilità.
 #[derive(Default)]
@@ -55,14 +71,19 @@ pub struct Check {
     pub lean: Vec3,
     /// Quanto è carico il filare di muro messo peggio: da 1 in su cede.
     pub load: f32,
+    /// Ciò che resta va riguardato: può cedere ancora.
+    pub more: bool,
 }
 
 impl Prop {
     pub fn new(id: u32, at: Vec3, yaw: f32, grid: Grid) -> Prop {
         #[cfg(test)]
         let n0 = grid.count;
+        let firm = super::flora::firm(&grid);
         let body = Body::new(id, grid, Pose::new(at, Vec3::Y * yaw));
         Prop {
+            firm,
+            press: Press::default(),
             #[cfg(test)]
             n0,
             body,
@@ -74,6 +95,7 @@ impl Prop {
             hung: vec![],
             low: false,
             soft: false,
+            memo: Memo::default(),
         }
     }
     /// Segna i cubetti che stanno sotto la quota del terreno: reggono quanto quelli della base.
@@ -188,26 +210,57 @@ impl Prop {
         self.low().chain(roots).filter(|&i| matter::firm(g.cells[i])).collect()
     }
 
+    /// Un pezzo caduto che si è fermato, come se fosse una struttura che posa solo su quei cubetti.
+    pub(super) fn resting(body: &Body, on: Vec<usize>) -> Prop {
+        let mut p = Prop::new(body.id, Vec3::ZERO, 0.0, body.grid.bones());
+        p.hung = p.body.grid.solid().filter(|&i| p.body.grid.cell_of(i).y == 0).collect();
+        (p.body.pose, p.roots, p.firm) = (body.pose, on, 1.0);
+        p
+    }
+
     /// Una copia leggera, per fare i conti altrove mentre il gioco va avanti.
     pub fn copy(&self) -> Prop {
         let mut p = Prop::new(self.body.id, Vec3::ZERO, 0.0, self.body.grid.bones());
         (p.body.pose, p.roots, p.hung) = (self.body.pose, self.roots.clone(), self.hung.clone());
+        (p.memo, p.firm, p.press) = (self.memo.clone(), self.firm, self.press.clone());
         p
     }
 
+    /// È costruita, in muratura, legno o ferro? Gli alberi hanno il loro scheletro, e la carne dei nidi si regge a modo suo.
+    pub(super) fn built(&self) -> bool {
+        let g = &self.body.grid;
+        let hard = |m: u8| {
+            !matches!(m, mat::CRUST | mat::BONE | mat::PLATE | mat::SCORCH | mat::SALT)
+                && matches!(matter::of(m).kind, Break::Chunk | Break::Shatter | Break::Splinter | Break::Bend)
+        };
+        let mut many = [0u32; 256];
+        g.cells.iter().for_each(|&m| many[m as usize] += 1);
+        let sum = |ok: &dyn Fn(u8) -> bool| (1..=255u8).filter(|&m| ok(m)).map(|m| many[m as usize]).sum::<u32>();
+        sum(&|m| !matter::firm(m)) == 0 && sum(&hard) * 2 > sum(&|m| m != mat::EARTH)
+    }
+
     pub fn check(&self) -> Check {
+        if self.built() {
+            let mut loose = self.loose();
+            let f = super::truss::Truss::new(self, &loose).fall(self);
+            let mut gone = vec![false; if f.crushed.is_empty() { 0 } else { self.body.grid.cells.len() }];
+            f.crushed.iter().for_each(|&i| gone[i] = true);
+            loose.extend(f.cells.into_iter().filter(|&i| gone.is_empty() || !gone[i]));
+            return Check { loose, crushed: f.crushed, lean: f.lean, load: f.load, more: f.more };
+        }
         let (mut crushed, lean, load) = self.tipping();
         crushed.extend(self.crushed());
         crushed.sort_unstable();
         crushed.dedup();
-        Check { loose: self.loose(), crushed, lean, load }
+        let more = !crushed.is_empty();
+        Check { loose: self.loose(), crushed, lean, load, more }
     }
 
     /// Appoggio che si propaga da terra: salire è gratis, sporgere costa secondo la materia.
     /// Il ferro dentro il cemento lo fa sporgere di più, senza regole apposta.
     /// Un muro sopra un buco si regge ad arco: a ogni filare in su si riprende una parte di ciò che ha sporto, e di sotto
     /// cade solo la punta, non tutta la striscia fino al tetto.
-    fn loose(&self) -> Vec<usize> {
+    pub(super) fn loose(&self) -> Vec<usize> {
         let g = &self.body.grid;
         let mut cost = vec![u32::MAX; g.cells.len()];
         let roots = self.roots.iter().copied().filter(|&i| g.cells[i] != 0);

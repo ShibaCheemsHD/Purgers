@@ -6452,7 +6452,8 @@ fn nessun_sasso_resta_sospeso() {
             }
             w.step(&[idle()]);
             if t % 5 == 0 {
-                for (id, bulk, n, at) in hanging(&w, &mut held, 5) {
+                // in pieno crollo un sasso può restare stretto fra due che cadono: oltre mezzo secondo no
+                for (id, bulk, n, at) in hanging(&w, &mut held, 7) {
                     let c = w.chunks.iter().find(|c| c.body.id == id).unwrap();
                     bad.insert(id, (t, n, (bulk * 100.0) as i32, at.y, w.phys.bodies[c.rb].is_sleeping(), c.vel.length(), w.phys.bodies[c.rb].colliders().len()));
                 }
@@ -6972,4 +6973,343 @@ fn si_atterra_lontano_dal_buio() {
             assert!(gloom::depth(p) < -100.0, "seme {seed}: a {:.0} m dal buio", -gloom::depth(p));
         }
     }
+}
+
+/// Marco: "finché c'è anche solo un mattone collegato il piano sopra non cadrà". Un edificio tagliato tutto attorno a un metro da
+/// terra, che tocca ancora solo con un angolo di muro: su un terreno piano o storto, il piano sopra viene giù.
+#[test]
+fn un_angolo_di_muro_non_regge_un_piano() {
+    use flora::Kind::*;
+    for kind in [Belfry(0), House(2), House(7), Farm(3), Church(0), Barn(1)] {
+        for (sunk, keep) in [(false, 0.3f32), (true, 0.3), (true, 0.8)] {
+            let mut p = Prop::new(0, Vec3::ZERO, 0.0, kind.grid(0));
+            if sunk {
+                p.root(|q| if q.x < 0.0 { 0.5 } else { -0.5 }, false);
+            }
+            let g = &mut p.body.grid;
+            let lo = g.solid().map(|i| g.cell_of(i)).filter(|c| c.y == 3).fold(IVec3::MAX, |a, c| a.min(c));
+            let dead: Vec<usize> = g.solid().filter(|&i| {
+                let c = g.cell_of(i);
+                let d = (c - lo).as_vec3() * g.size;
+                (1.0..1.6).contains(&((c.y as f32 + 0.5) * g.size)) && !(d.x < keep && d.z < keep)
+            }).collect();
+            let high = |g: &Grid| g.solid().filter(|&i| g.cell_of(i).y as f32 * g.size > 2.2).count() as f32;
+            let all = high(g);
+            dead.iter().for_each(|&i| _ = g.remove(i));
+            for _ in 0..20 {
+                let c = p.check();
+                if c.loose.is_empty() && c.crushed.is_empty() {
+                    break;
+                }
+                c.loose.into_iter().chain(c.crushed).for_each(|i| _ = p.body.grid.remove(i));
+            }
+            let left = high(&p.body.grid) / all;
+            assert!(left < 0.05, "{kind:?}, terreno storto {sunk}: su {keep} m di muro resta su il {:.0}%", left * 100.0);
+        }
+    }
+}
+
+/// Ogni struttura del gioco, intatta: quanto lavora l'unione messa peggio. Da 1 in su cadrebbe da sola.
+#[test]
+#[ignore]
+fn misura_sforzi_tutto() {
+    let mut all: Vec<(String, Vec<Prop>)> = vec![];
+    use flora::Kind::*;
+    let kinds: Vec<_> = (0..40u32).map(|n| House(n * 977 + n)).chain((0..14).map(|n| Farm(n * 977 + n))).chain((0..8).map(Belfry)).chain((0..8).map(Church)).chain((0..10).map(Barn)).chain([Fountain, Well, Stall, Drywall, Scarecrow, Bale]).collect();
+    all.extend(kinds.into_iter().map(|k| (format!("{k:?}"), vec![Prop::new(0, Vec3::ZERO, 0.0, k.grid(0))])));
+    let only = scape::Biome::ALL.into_iter().flat_map(places::Place::of).map(|p| (outpost::Spot::Only(p), 1));
+    for (spot, n) in outpost::MIX.into_iter().chain(only) {
+        for k in 0..n {
+            let spot = if let outpost::Spot::Yard(_) = spot { outpost::Spot::Yard(k) } else { spot };
+            all.push((format!("{spot:?}"), spot.build(k as u32).into_iter().map(|(_, yaw, g)| Prop::new(0, Vec3::ZERO, yaw, g)).collect()));
+        }
+    }
+    for (name, many, _) in traces::TRACES {
+        all.push((name.into(), (0..many).map(|s| Prop::new(0, Vec3::ZERO, 0.0, traces::sample(name, s).unwrap())).collect()));
+    }
+    if let Ok(w) = std::env::var("CHI") {
+        all.retain(|a| w.split(',').any(|w| a.0.contains(w)));
+    }
+    for kind in if std::env::var("CHI").is_ok() { vec![] } else { KINDS.to_vec() } {
+        all.push((format!("nido {kind:?}"), nest(kind).props.iter().map(|p| p.copy()).collect()));
+    }
+    let mut peak = std::collections::BTreeMap::<String, f32>::new();
+    for (name, props) in all {
+        for (n, p) in props.iter().enumerate() {
+            let t = std::time::Instant::now();
+            let c = p.check();
+            let ms = t.elapsed().as_secs_f32() * 1e3;
+            let g = &p.body.grid;
+            if !c.loose.is_empty() || !c.crushed.is_empty() || c.more {
+                let at = c.loose.iter().chain(&c.crushed).next().map(|&i| (matter::of(g.cells[i]).name, g.center(g.cell_of(i))));
+                println!("CADE {name} {n}: {} + {} di {} cubetti da {}, {ms:.0} ms, carico {:.2}, ancora {}, {at:.1?}", c.loose.len(), c.crushed.len(), g.count, g.size, c.load, c.more);
+            } else if ms > 80.0 {
+                println!("LENTO {name} {n}: {} cubetti, {ms:.0} ms, carico {:.2}", g.count, c.load);
+            }
+            let e = peak.entry(name.clone()).or_default();
+            *e = e.max(c.load);
+        }
+    }
+    peak.into_iter().filter(|p| p.1 > 1.0).for_each(|(n, k)| println!("{n}: {k:.2}"));
+}
+
+/// Le unioni troppo cariche di una struttura intera: `CHI=Mill`.
+#[test]
+#[ignore]
+fn vedi_sforzi() {
+    let who = std::env::var("CHI").unwrap();
+    for p in scape::Biome::ALL.into_iter().flat_map(places::Place::of).filter(|p| who.split(',').any(|w| w == format!("{p:?}"))) {
+        for (n, (_, yaw, g)) in outpost::Spot::Only(p).build(0).into_iter().enumerate() {
+            let p = Prop::new(0, Vec3::ZERO, yaw, g);
+            if p.check().load < 1.0 {
+                continue;
+            }
+            let mut s = truss::Truss::new(&p, &[]);
+            s.solve();
+            let g = &p.body.grid;
+            println!("{who} {n}: cubetti da {}, {:?}, origine {:.1}", g.size, g.dims, g.origin);
+            let mut all: Vec<usize> = (0..s.bonds.len()).filter(|&k| s.strain(k) > 1.0).collect();
+            all.sort_by(|a, b| s.strain(*b).total_cmp(&s.strain(*a)));
+            for k in all.into_iter().take(14) {
+                let b = &s.bonds[k];
+                let c = b.cells[0] as usize;
+                println!("   {:.2} {} {:?} t/m2, {} cubetti, a {:.1}", s.strain(k), matter::of(g.cells[c]).name, b.now.map(|v| (v / 1e3).round()), b.cells.len(), g.center(g.cell_of(c)));
+            }
+        }
+    }
+}
+
+/// Quante cariche al piede, tutt'attorno, servono a far venire giù il grosso di un edificio, e quanto muro resta in quel momento.
+#[test]
+#[ignore]
+fn misura_cariche() {
+    use flora::Kind::*;
+    let kinds = [Belfry(0), Belfry(3), House(2), House(7), House(4), House(978), House(4890), Farm(3), Church(1), Barn(1)];
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| (0..2).for_each(|_| _ = s.spawn(|| while let Some(kind) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        let g = kind.grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + half).with_y(0.0);
+        let mut w = empty();
+        w.players[0].pos = vec3(60.0, 0.0, 60.0);
+        let i = w.add(-from, 0.0, g);
+        let foot = |w: &World| w.props[i].body.grid.solid().filter(|&c| (1..6).contains(&w.props[i].body.grid.cell_of(c).y)).count() as f32;
+        let (all, wall) = (w.props[i].body.grid.count, foot(&w));
+        let hits = 20;
+        let (mut says, mut slow) = (String::from("mai"), 0.0f32);
+        'on: for k in 0..hits {
+            let turn = bevy::math::Quat::from_rotation_y((k * 7 % hits) as f32 / hits as f32 * TAU);
+            let (from, dir) = (turn * vec3(0.0, 0.9, half.length() + 4.0), turn * Vec3::NEG_Z);
+            let mut out = Out::default();
+            let far = w.raycast(from, dir, 40.0).0;
+            w.blast(from + dir * (far - 0.1), &mut out);
+            w.absorb(&mut out);
+            let had = foot(&w);
+            for _ in 0..40 {
+                let t = std::time::Instant::now();
+                w.step(&[idle()]);
+                slow = slow.max(t.elapsed().as_secs_f32() * 1e3);
+                if w.props[i].body.grid.count < all * 7 / 10 {
+                    says = format!("alla carica {} col {:.0}% del muro di base", k + 1, 100.0 * had / wall);
+                    break 'on;
+                }
+            }
+        }
+        println!("{kind:?}: {says}, passo peggiore {slow:.0} ms");
+    })));
+}
+
+/// Chi trema: quanta strada fa la punta più lontana di ogni pezzo in mezzo secondo, tolta quella che la porta da qualche parte.
+fn trembling(w: &mut World) -> Vec<(u32, f32, usize, bool)> {
+    let tip = |c: &Chunk| {
+        let g = &c.body.grid;
+        (0..8).map(|k| c.body.pose.transform_point(g.origin + g.dims.as_vec3() * g.size * vec3((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32))).collect::<Vec<_>>()
+    };
+    let first: std::collections::HashMap<u32, Vec<Vec3>> = w.chunks.iter().map(|c| (c.body.id, tip(c))).collect();
+    let mut last = first.clone();
+    let mut path = std::collections::HashMap::<u32, f32>::new();
+    for _ in 0..30 {
+        w.step(&[idle()]);
+        for c in &w.chunks {
+            let Some(l) = last.get_mut(&c.body.id) else { continue };
+            let now = tip(c);
+            *path.entry(c.body.id).or_default() += now.iter().zip(&*l).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            *l = now;
+        }
+    }
+    let mut all: Vec<_> = w.chunks.iter().filter_map(|c| {
+        let net = tip(c).iter().zip(first.get(&c.body.id)?).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+        Some((c.body.id, path.get(&c.body.id)? - net, c.body.grid.count, w.phys.bodies[c.rb].is_sleeping()))
+    }).collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all
+}
+/// Marco: "alcune strutture quando cadono sopra ad altre vibrano". Una torre tagliata dal lato di un altro edificio ci cade sopra:
+/// dopo un po' le macerie sono ferme, e nessuna si rifà di continuo. `TUTTE=1` guarda anche gli altri casi.
+#[test]
+fn le_macerie_addosso_a_un_edificio_si_fermano() {
+    use flora::Kind::*;
+    let all = [("torre su casa", Belfry(0), House(4)), ("torre su fienile", Belfry(1), Barn(1)), ("casa su casa", House(4), House(7)), ("campanile su torre", Belfry(3), Belfry(2))];
+    let many = if std::env::var("TUTTE").is_ok() { all.len() } else { 2 };
+    std::thread::scope(|s| all.iter().take(many).for_each(|&(name, top, under)| _ = s.spawn(move || {
+        let mut w = empty();
+        w.players[0].pos = vec3(60.0, 0.0, 60.0);
+        let put = |w: &mut World, k: flora::Kind, at: Vec3| {
+            let g = k.grid(0);
+            let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+            let from = (g.origin + half).with_y(0.0);
+            (w.add(at - from, 0.0, g), half)
+        };
+        let (_, a) = put(&mut w, top, Vec3::ZERO);
+        let b = under.grid(0);
+        let gap: f32 = std::env::var("VICOLO").map_or(5.0, |v| v.parse().unwrap());
+        put(&mut w, under, vec3(0.0, 0.0, a.z + b.dims.z as f32 * b.size * 0.5 + gap));
+        let mut says = vec![];
+        let mut last = (0.0, 0);
+        let (mut fell, mut over) = (None, false);
+        for t in 0..1000 {
+            // si mina finché non parte
+            if fell.is_none() && w.chunks.iter().any(|c| c.body.grid.count > 3000) {
+                fell = Some(t);
+            }
+            if fell.is_none() && t % 14 == 0 {
+                // solo il muro verso la casa, da tutte e due le parti insieme: dove non c'è più, il colpo scaverebbe quello dietro, e cadrebbe di là
+                let spots = (0..16).map(|k| vec3(a.x * [0.7, -0.7, 0.5, -0.5, 0.3, -0.3, 0.1, -0.1][k % 8], 0.9 + 0.7 * (k / 8) as f32, a.z + 0.9));
+                if let Some((from, hit)) = spots.map(|p| (p, w.raycast(p, Vec3::NEG_Z, 40.0).0)).find(|s| s.1 < 2.2) {
+                    let mut out = Out::default();
+                    w.blast(from + Vec3::NEG_Z * (hit - 0.1), &mut out);
+                    w.absorb(&mut out);
+                }
+            }
+            over |= t > 200 && w.chunks.iter().any(|c| c.body.grid.count > 200 && w.phys.bodies[c.rb].center_of_mass().z > a.z + 2.0);
+            w.step(&[idle()]);
+            if t >= 240 && t % 120 == 0 {
+                let was: std::collections::HashSet<u32> = w.chunks.iter().map(|c| c.body.id).collect();
+                let all = trembling(&mut w);
+                last = (all.iter().map(|a| a.1).sum::<f32>(), w.chunks.iter().filter(|c| !was.contains(&c.body.id)).count());
+                says.push(format!("{} s {:.1} m, {} svegli, {} nuovi", t / 60, last.0, all.iter().filter(|a| !a.3).count(), last.1));
+            }
+        }
+        // il suo peso conta: ciò che le sta sotto cede
+        let left = w.props[1].body.grid.count as f32 / w.props[1].n0 as f32;
+        println!("{name}: cade a {fell:?}; di sotto resta {left:.2}; {}", says.join("; "));
+        assert!(fell.is_some_and(|t| t < 400) && over, "{name}: non ci cade sopra");
+        assert!(many > 2 || left < 0.8, "{name}: centinaia di tonnellate addosso, e resta in piedi {left:.2}");
+        assert!(last.0 < 5.0 && last.1 < 8, "{name}: le macerie tremano ancora: {last:?}");
+    })));
+}
+
+/// Quante case a caso hanno bisogno di una muratura migliore per stare su da intatte, e quanto.
+#[test]
+#[ignore]
+fn misura_muratura() {
+    use flora::Kind::*;
+    let kinds: Vec<_> = (0..40u32).flat_map(|n| [Belfry(n), Barn(n * 7919 + 15), Church(n * 7919 + 15), House(n * 7919 + 15), Farm(n * 7919 + 15)]).chain([Belfry(15), Barn(236142)]).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| (0..3).for_each(|_| _ = s.spawn(|| while let Some(k) = kinds.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        let f = flora::firm(&k.grid(0));
+        if f > 1.0 {
+            println!("{k:?}: {f}");
+        }
+    })));
+}
+
+/// Dove va una torre minata da un lato: `YAW` 0 o 1 gira la porta, `SOTTO=1` mette una casa davanti.
+#[test]
+#[ignore]
+fn vedi_la_torre_andare() {
+    use flora::Kind::*;
+    let yaw = std::env::var("YAW").map_or(0.0, |v| v.parse::<f32>().unwrap()) * std::f32::consts::PI;
+    for kind in [Belfry(0), Belfry(1), Belfry(3)] {
+        let mut w = empty();
+        w.players[0].pos = vec3(60.0, 0.0, 60.0);
+        let g = kind.grid(0);
+        let a = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+        let from = (g.origin + a).with_y(0.0);
+        w.add(-(bevy::math::Quat::from_rotation_y(yaw) * from), yaw, g);
+        let mut fell = None;
+        for t in 0..700 {
+            if fell.is_none() && w.chunks.iter().any(|c| c.body.grid.count > 3000) {
+                fell = Some(t);
+            }
+            if fell.is_none() && t % 14 == 0 {
+                let spots = (0..16).map(|k| vec3(a.x * [0.7, -0.7, 0.5, -0.5, 0.3, -0.3, 0.1, -0.1][k % 8], 0.9 + 0.7 * (k / 8) as f32, a.z + 0.9));
+                if let Some((from, hit)) = spots.map(|p| (p, w.raycast(p, Vec3::NEG_Z, 40.0).0)).find(|s| s.1 < 2.2) {
+                    let mut out = Out::default();
+                    w.blast(from + Vec3::NEG_Z * (hit - 0.1), &mut out);
+                    w.absorb(&mut out);
+                }
+            }
+            w.step(&[idle()]);
+            if let Some(f) = fell && (t - f) % 12 == 0 && t < f + 200 {
+                // tutto ciò che è caduto, pesato: se va da una parte sola la torre si è ribaltata di là
+                let (mut mid, mut vel, mut mass) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+                for c in &w.chunks {
+                    let b = &w.phys.bodies[c.rb];
+                    (mid, vel, mass) = (mid + b.center_of_mass() * b.mass(), vel + b.linvel() * b.mass(), mass + b.mass());
+                }
+                let c = w.chunks.iter().max_by_key(|c| c.body.grid.count).unwrap();
+                println!("  {kind:?} {t}: tutto a {:.1} va {:.1}; il grosso {} a {:.1} va {:.1}, alto {:.2}", mid / mass, vel / mass, c.body.grid.count, w.phys.bodies[c.rb].center_of_mass(), c.vel, c.body.pose.rotation * Vec3::Y);
+            }
+        }
+        println!("{kind:?} caduta a {fell:?}");
+    }
+}
+
+/// Mezza casa staccata non resta in bilico su un pilastro: minata tutt'attorno da angoli diversi, ogni pezzo grosso finisce a
+/// terra, o posa su abbastanza muro. Torna chi è fermo e alto da più di un secondo: quando, quante tonnellate, quanta parte ne
+/// dovrebbe cadere, quanto è carico, su quanti metri quadri posa.
+fn perched(kind: flora::Kind, turn: f32, many: usize) -> Vec<(usize, f32, (f32, f32, f32))> {
+    let mut w = empty();
+    w.players[0].pos = vec3(40.0, 0.0, 40.0);
+    let g = kind.grid(0);
+    let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
+    let from = (g.origin + half).with_y(0.0);
+    w.add(-from, 0.0, g);
+    let (mut still, mut bad) = (std::collections::HashMap::<u32, u32>::new(), vec![]);
+    for t in 0..14 * many + 240 {
+        if t < 14 * many && t % 14 == 0 {
+            let turn = bevy::math::Quat::from_rotation_y(turn + (t / 14) as f32 / many as f32 * std::f32::consts::TAU);
+            let (from, dir) = (turn * vec3(0.0, 0.9, half.length() + 4.0), turn * Vec3::NEG_Z);
+            let far = w.raycast(from, dir, 40.0).0;
+            if far < 2.0 * half.length() + 5.0 {
+                let mut out = Out::default();
+                w.blast(from + dir * (far - 0.1), &mut out);
+                w.absorb(&mut out);
+            }
+        }
+        w.step(&[idle()]);
+        for c in &w.chunks {
+            let b = &w.phys.bodies[c.rb];
+            if b.mass() < 20e3 || b.linvel().length() > 0.3 || !crash::tall_wall(c) {
+                still.remove(&c.body.id);
+                continue;
+            }
+            let n = still.entry(c.body.id).or_default();
+            *n += 1;
+            if *n == 80 {
+                bad.push((t, b.mass() / 1e3, w.teeters(c)));
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn mezza_casa_non_resta_in_bilico() {
+    use flora::Kind::*;
+    // `TUTTI=1`: il giro largo, per quando si cambiano i conti
+    let all: Vec<_> = match std::env::var_os("TUTTI") {
+        Some(_) => [House(4), House(2), House(7), House(978), Belfry(0), Farm(3)].into_iter().flat_map(|k| (0..4).map(move |t| (k, t))).collect(),
+        None => vec![(House(978), 1), (House(978), 2), (House(978), 3), (House(4), 0), (House(4), 3), (House(7), 1), (House(7), 3), (Farm(3), 0), (Farm(3), 1)],
+    };
+    let (next, wrong) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| (0..4).for_each(|_| _ = s.spawn(|| while let Some(&(k, t)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        let all = perched(k, t as f32 * 0.17, 20);
+        println!("{k:?} {t}: {all:.1?}");
+        // non regge, o non posa su niente: è appeso
+        wrong.lock().unwrap().extend(all.into_iter().filter(|(_, _, (falls, _, area))| *falls > 0.5 || *area == 0.0).map(|a| (k, t, a)));
+    })));
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{wrong:.1?}");
 }

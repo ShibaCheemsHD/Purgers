@@ -3680,8 +3680,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
         }
         // un campanile e una casa minati alla base: come vengono giù
-        // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa, 3 un rudere
-        // alto minato tutt'attorno, 4 un albero nel prato
+        // cariche normali in fila lungo il piede, come le tirerebbe chi gioca. `--nido`: 0 campanile, 1 casa, 2 un albero su una casa, 3 una casa
+        // alta minata tutt'attorno, 4 un albero nel prato, 5 una torre su una casa
         "frana" => {
             use crate::sim::flora::Kind;
             static BUILT: std::sync::OnceLock<(Vec3, Vec3)> = std::sync::OnceLock::new();
@@ -3689,7 +3689,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (mid, foot) = (vec3(62.0, 0.0, 48.0), vec3(62.0, 0.0, 48.0));
             if f == 1 {
                 (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
-                let kind = [Kind::Belfry(0), Kind::House(2), Kind::House(2), Kind::House(4), Kind::Beech][nest().min(4)];
+                let kind = [Kind::Belfry(0), Kind::House(2), Kind::House(2), Kind::House(4), Kind::Beech, Kind::Belfry(0)][nest().min(5)];
                 let g = kind.grid(0);
                 let half = (g.dims.as_vec3() * g.size * 0.5).with_y(0.0);
                 let from = (g.origin + half).with_y(0.0);
@@ -3702,17 +3702,30 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     // pende già verso la casa
                     v.sim.add(tree - Vec3::Y * 0.3, std::f32::consts::FRAC_PI_2, tall);
                 }
+                if nest() == 5 {
+                    // la casa su cui cade la torre
+                    let g = Kind::House(4).grid(0);
+                    let at = mid + Vec3::Z * (half.z + g.dims.z as f32 * g.size * 0.5 + 5.0);
+                    v.sim.add(at - (g.origin + g.dims.as_vec3() * g.size * 0.5).with_y(0.0), 0.0, g);
+                }
                 _ = BUILT.set((half, tree));
                 (v.sim.players[0].pos, v.sim.players[0].prev) = (vec3(66.0, 0.0, 74.0), vec3(66.0, 0.0, 74.0));
             }
             let (half, tree) = *BUILT.get().unwrap();
-            let many = [5, 9, 0, 20, 0][nest().min(4)];
-            if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many {
+            let many = [5, 9, 0, 20, 0, 20][nest().min(5)];
+            // la torre si mina finché non parte, e poi basta
+            let gone = nest() == 5 && v.sim.chunks.iter().any(|c| c.body.grid.count > 3000);
+            if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many && !gone {
                 let k = ((f - 30) / 14) as f32 / 8.0;
                 let (mut from, mut dir) = (vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0), Vec3::NEG_Z);
                 if nest() == 3 {
                     let turn = Quat::from_rotation_y(k * 8.0 / many as f32 * std::f32::consts::TAU);
                     (from, dir) = (turn * vec3(0.0, 0.9, half.length() + 4.0), turn * dir);
+                }
+                if nest() == 5 {
+                    // solo il muro verso la casa, da tutte e due le parti insieme, finché la torre non parte
+                    let spots = (0..16).map(|k| vec3(half.x * [0.7, -0.7, 0.5, -0.5, 0.3, -0.3, 0.1, -0.1][k % 8], 0.9 + 0.7 * (k / 8) as f32, half.z + 0.9));
+                    from = spots.into_iter().find(|p| v.sim.raycast(mid + *p, dir, 40.0).0 < 2.2).unwrap_or(from);
                 }
                 let from = mid + from;
                 let far = v.sim.raycast(from, dir, 40.0).0;
@@ -3740,7 +3753,8 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 (tree + vec3(12.0, 1.9, 7.0), tree + vec3(0.0, 4.6, -4.0)),
                 (vec3(51.5, 1.9, 61.0), vec3(63.0, 4.0, 48.5)),
                 (tree + vec3(15.0, 1.7, -1.0), tree + vec3(0.0, 4.4, -4.5)),
-            ][nest().min(4)];
+                (mid + vec3(-26.0, 2.2, 19.0), mid + vec3(0.0, 8.6, 8.0)),
+            ][nest().min(5)];
             l.fixed = Some((Transform::from_translation(eye).looking_at(to, Vec3::Y), 1.1));
         }
         // tre scoppi: uno solo nel prato, una fila che corre, uno grosso contro una baracca

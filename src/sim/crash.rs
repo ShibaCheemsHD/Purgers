@@ -23,15 +23,17 @@ use rapier3d::prelude::{
 ///
 /// E le scatole con cui il motore vede un pezzo sono più larghe del muro vero: una casa ci restava appoggiata con venti
 /// centimetri d'aria sotto. Ogni contatto si misura quindi sul muro che c'è davvero.
-pub struct Loose<'a>(Vec<Option<&'a Grid>>);
+pub struct Loose<'a>(Vec<Option<&'a Grid>>, Vec<bool>);
 impl<'a> Loose<'a> {
     pub fn new(chunks: &'a [Chunk]) -> Self {
         let big = |c: &&Chunk| c.body.grid.count as f32 * c.body.grid.size.powi(3) > SOLID && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter);
         // si chiede migliaia di volte per passo: un posto per corpo, senza cercare
         let place = |c: &Chunk| c.rb.into_raw_parts().0 as usize;
-        let mut all = vec![None; chunks.iter().map(place).max().map_or(0, |n| n + 1)];
+        let many = chunks.iter().map(place).max().map_or(0, |n| n + 1);
+        let (mut all, mut tight) = (vec![None; many], vec![false; many]);
+        chunks.iter().for_each(|c| tight[place(c)] = c.pinch > 0.0);
         chunks.iter().filter(big).for_each(|c| all[place(c)] = Some(&c.body.grid));
-        Loose(all)
+        Loose(all, tight)
     }
     /// Quanti metri di vuoto ci sono fra il bordo della scatola e il primo cubetto vero, andando verso `d`.
     fn air(&self, c: &ContactModificationContext, rb: Option<RigidBodyHandle>, p: Vec3, d: Vec3) -> Option<f32> {
@@ -45,11 +47,17 @@ impl<'a> Loose<'a> {
             let (sin, cos) = AROUND[k % 8];
             (u * cos + v * sin) * [0.0, 0.12, 0.25][(k + 7) / 8]
         };
-        let full = |q: Vec3| matter::firm(g.get(((q - g.origin) / g.size).floor().as_ivec3()));
-        (-1..=steps).map(|k| k as f32 * g.size).find(|t| {
-            let q = p + d * *t;
-            (0..17).any(|k| full(q + ring(k)))
-        }).map(|t| t.max(0.0))
+        // dove il raggio entra davvero nel cubetto: contare a passi di un cubetto faceva sparire e tornare il contatto per un
+        // millimetro di spostamento, e le macerie tremavano per sempre
+        let enters = |q: Vec3, t: f32| {
+            let c = ((q + d * t - g.origin) / g.size).floor().as_ivec3();
+            matter::firm(g.get(c)).then(|| {
+                let lo = g.origin + c.as_vec3() * g.size;
+                let near = (Vec3::select(d.cmpgt(Vec3::ZERO), lo, lo + g.size) - q) / d;
+                Vec3::select(d.abs().cmpgt(Vec3::splat(1e-4)), near, Vec3::splat(f32::MIN)).max_element().clamp(t - g.size, t)
+            })
+        };
+        (-1..=steps).map(|k| k as f32 * g.size).find_map(|t| (0..17).filter_map(|k| enters(p + ring(k), t)).reduce(f32::min)).map(|t| t.max(0.0))
     }
 }
 impl PhysicsHooks for Loose<'_> {
@@ -65,12 +73,29 @@ impl PhysicsHooks for Loose<'_> {
         let real: Vec<Option<f32>> = m.solver_contacts.iter().map(real).collect();
         let Some(m) = c.rigid_mut() else { return };
         let mut k = 0;
+        // due macerie incastrate a fondo si tengono, ma non si cacciano via: coi denti dell'una in quelli dell'altra il motore
+        // spingeva da due parti insieme, con centinaia di tonnellate, e scuoteva tutto il mucchio
+        let stuck = !ground && m.solver_contacts.iter().zip(&real).any(|(s, air)| air.is_some_and(|a| s.dist + a < -WEDGE));
+        let side = ground && n.y.abs() < 0.6;
+        let tight = side && one.or(two).is_some_and(|b| self.1.get(b.into_raw_parts().0 as usize) == Some(&true));
         m.solver_contacts.retain_mut(|s| {
             let air = real[k];
             k += 1;
             s.dist += air.unwrap_or(0.0);
-            air.is_some() && (ground || n.y.abs() >= 0.6 || s.dist > -WEDGE)
+            let keep = air.is_some() && (ground || n.y.abs() >= 0.6 || s.dist > -WEDGE);
+            if stuck {
+                s.dist = s.dist.max(0.0);
+            }
+            // col moncone da cui si è appena staccato è nato incastrato: di lato lo ferma, ma non lo caccia via
+            if side {
+                s.dist = s.dist.max(if tight { 0.0 } else { -SLIP });
+            }
+            keep
         });
+        // e di striscio non lo regge: infilzata su un pilastro, mezza casa ci restava appesa per attrito
+        if tight {
+            *m.friction = 0.0;
+        }
     }
 }
 /// Seno e coseno di otto direzioni in giro.
@@ -83,6 +108,9 @@ const SOLID: f32 = 0.1;
 const DEEP: f32 = 0.8;
 /// Metri oltre i quali due pezzi non si sono scontrati: sono nati incastrati.
 const WEDGE: f32 = 0.12;
+const SLIP: f32 = 0.01;
+/// Quante volte il suo peso: un appoggio vero di lato non ci arriva mai.
+const PINCH: f32 = 4.0;
 
 /// Urti risolti in un passo: gli altri, più deboli, fanno solo rumore.
 const MOST: usize = 5;
@@ -568,6 +596,29 @@ pub fn shape(g: &Grid) -> Option<(ColliderBuilder, f32)> {
     Some((ColliderBuilder::compound(parts).mass_properties(heft(g)), vol))
 }
 
+/// Stretto fra due facce che lo spingono una contro l'altra con molte volte il suo peso: è incastrato, non appoggiato.
+pub(super) fn pinched(phys: &rapier3d::prelude::PhysicsWorld, rb: RigidBodyHandle) -> bool {
+    let b = &phys.bodies[rb];
+    let (mut all, mut net) = (0.0, Vec3::ZERO);
+    for own in b.colliders() {
+        for pair in phys.narrow_phase.contact_pairs_with(*own) {
+            let far = if pair.collider1 == *own { pair.collider2 } else { pair.collider1 };
+            if phys.colliders.get(far).is_none_or(|c| c.parent().is_some()) {
+                continue;
+            }
+            let sign = if pair.collider1 == *own { -1.0 } else { 1.0 };
+            for m in pair.solver_manifolds().iter().filter(|m| m.data.normal.y.abs() < 0.6) {
+                let push = m.data.normal * sign * m.points.iter().map(|p| p.data.impulse).sum::<f32>();
+                (all, net) = (all + push.length(), net + push);
+            }
+        }
+    }
+    all > PINCH * b.mass() * 9.8 * DT && net.length() < 0.5 * all
+}
+/// Un pezzo di muro ancora alto: coricato per terra non ha più dove cadere.
+pub(super) fn tall_wall(c: &Chunk) -> bool {
+    wall(c) && height(c) > STAND && c.tips.is_empty() && c.held.is_none()
+}
 /// Mezzo edificio.
 fn huge(c: &Chunk) -> bool {
     c.body.grid.count as f32 * c.body.grid.size.powi(3) > HOUSE
@@ -1397,6 +1448,10 @@ impl World {
             return;
         }
         let rubble = g.grade(&crushed, 2.4, |p| grain(pose.transform_point(p)) * 0.6);
+        // un sasso sotto un peso è già un sasso: rifarlo uguale a ogni passo scuoteva tutto il mucchio, e per sempre
+        if still && parts.is_empty() && whole.is_empty() && rubble.len() < 2 && crushed.len() as f32 * cube > CRUMB {
+            return;
+        }
         parts.extend(g.extract_parts(&whole));
         let mut grid = g.clone();
         self.remove_chunk(k);

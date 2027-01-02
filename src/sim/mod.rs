@@ -73,6 +73,7 @@ pub mod swarm;
 pub mod spit;
 pub mod strain;
 pub mod throat;
+pub mod truss;
 pub mod tumor;
 pub mod vault;
 pub mod war;
@@ -149,6 +150,15 @@ const CALM: f32 = 3.0;
 const TWIG: f32 = 400.0;
 /// E dopo quanti secondi vale per tutti, con più prudenza.
 const OLD: f32 = 8.0;
+/// Una maceria è posata se in tanti secondi non si è spostata di più di tanto (metri, radianti); e quanto le resta a ogni passo
+/// del suo tremolio.
+const SETTLED: f32 = 0.4;
+const STAY: (f32, f32) = (0.05, 0.05);
+const HUSH: f32 = 0.5;
+/// E dopo quanti secondi così può addormentarsi, e con lei il mucchio.
+const PERCHED: f32 = 1.0;
+/// Fin qui, in chili, è un sasso: il resto, per la stessa regola, aspetta il triplo e non si frena.
+const STONE: f32 = 6000.0;
 
 fn min_cells(size: f32, kind: Break) -> usize {
     let vol = match kind {
@@ -526,6 +536,8 @@ pub struct Chunk {
     numb: f32,
     /// Ciò che gli appoggi gli stanno dando, in m/s²: zero in volo libero. Smussato su qualche passo, o conterebbe il tremolio.
     load: Vec3,
+    /// La stessa spinta, di questo solo passo.
+    jolt: Vec3,
     /// Materia più presente: decide suono, attrito e come si spezza.
     main: u8,
     splits: u8,
@@ -533,6 +545,14 @@ pub struct Chunk {
     /// Solo la carne: i punti con cui tocca terra, e da quanto è ferma.
     tips: Vec<Vec3>,
     rest: f32,
+    /// Dove sta, e da quanti secondi non se ne allontana.
+    perch: (Pose, f32),
+    /// Quante volte, da quando è fermo, si è guardato se regge (`poise`).
+    looks: u8,
+    /// Quante volte ha già ceduto lui, o il pezzo da cui viene (`give_way`).
+    given: u8,
+    /// Per quanto ancora si considera incastrato (`crash::pinched`).
+    pinch: f32,
 }
 struct Link {
     joint: ImpulseJointHandle,
@@ -759,6 +779,8 @@ pub struct World {
     hinges: Vec<crash::Hinge>,
     /// Conti sulla stabilità in corso.
     sums: Vec<stand::Sum>,
+    /// Lo stesso conto, per un pezzo caduto che si è fermato alto.
+    poised: Option<stand::Poise>,
     pub rng: Rng,
     pub time: f32,
     ids: u32,
@@ -921,6 +943,7 @@ impl World {
             links: vec![],
             hinges: vec![],
             sums: vec![],
+            poised: None,
             rng: Rng::new(7),
             time: 0.0,
             ids: block(),
@@ -1451,7 +1474,7 @@ impl World {
         self.ids += 1;
         let tips = gore::tips(&grid, main);
         let body = Body::new(self.ids, grid, pose);
-        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0 });
+        self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, jolt: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0, perch: (pose, 0.0), looks: 0, given: 0, pinch: 0.0 });
         self.ids
     }
 
@@ -1543,11 +1566,31 @@ impl World {
             let b = &self.phys.bodies[c.rb];
             c.body.pose = *b.position();
             c.age += DT;
+            let b = &self.phys.bodies[c.rb];
+            let (now, was) = (*b.position(), c.perch.0);
+            let still = now.translation.distance(was.translation) < STAY.0 && now.rotation.angle_between(was.rotation) < STAY.1;
+            c.perch = if still { (was, c.perch.1 + DT) } else { (now, 0.0) };
+            c.looks = if still { c.looks } else { 0 };
+            let held = c.load.y > 5.0 && c.tips.is_empty();
+            c.pinch = if c.age > 0.5 && c.perch.1 > 0.1 && !b.is_sleeping() && b.mass() > STONE && crash::pinched(&self.phys, c.rb) { 0.3 } else { c.pinch - DT };
             // un ramo tondo su un prato piano rotola pian piano per sempre, e basta lui a tenere sveglio il mucchio che
-            // tocca: dopo un po' anche così è fermo. Il motore guarda la punta più veloce, e lascia passare il doppio
-            let calm = if c.age > CALM && b.mass() < TWIG { 0.9 } else if c.age > OLD { 0.6 } else { 0.0 };
-            if c.tips.is_empty() && b.activation().normalized_linear_threshold < calm {
-                self.phys.bodies[c.rb].activation_mut().normalized_linear_threshold = calm;
+            // tocca: dopo un po' anche così è fermo. Il motore guarda la punta più veloce, e lascia passare il doppio.
+            // Chi poi è appoggiato e non va da nessuna parte da un pezzo può dormire comunque tremi
+            let light = b.mass() < STONE;
+            let calm: f32 = if held && c.perch.1 > if light { PERCHED } else { 3.0 * PERCHED } { 2.5 } else if c.age > CALM && b.mass() < TWIG { 0.9 } else if c.age > OLD { 0.6 } else { 0.0 };
+            if c.tips.is_empty() {
+                let b = self.phys.bodies[c.rb].activation_mut();
+                b.normalized_linear_threshold = calm.max(rapier3d::dynamics::RigidBodyActivation::default_normalized_linear_threshold());
+            }
+            // una maceria posata che non va da nessuna parte ma vibra sugli spigoli: gli urti veri ne mangiano subito l'energia, il
+            // motore no. Se le manca l'appoggio non la porta più niente (`load`), e non la si tocca; e nemmeno un pezzo grosso: una torre
+            // che comincia a piegarsi va piano anche lei, e frenata resterebbe ferma a pensarci
+            let b = &self.phys.bodies[c.rb];
+            let (v, w) = (b.linvel(), b.angvel());
+            if held && light && c.perch.1 > SETTLED && !b.is_sleeping() {
+                let b = &mut self.phys.bodies[c.rb];
+                b.set_linvel(v * HUSH, false);
+                b.set_angvel(w * HUSH, false);
             }
             let b = &self.phys.bodies[c.rb];
             let v = b.linvel();
@@ -1568,7 +1611,8 @@ impl World {
             let b = &self.phys.bodies[c.rb];
             let jerk = (v - c.vel).length();
             let was = (std::mem::replace(&mut c.vel, v), std::mem::replace(&mut c.spin, b.angvel()));
-            c.load = c.load.lerp((v - was.0) / DT - self.phys.gravity, 0.3);
+            c.jolt = (v - was.0) / DT - self.phys.gravity;
+            c.load = c.load.lerp(c.jolt, 0.3);
             // un tronco lungo può battere una punta e girare, senza che il suo mezzo se ne accorga
             let swing = (b.angvel() - was.1).length() * c.body.grid.dims.max_element() as f32 * c.body.grid.size * 0.3;
             let hard = c.tips.is_empty() && c.age > c.numb.max(0.05) && jerk.max(swing) > 1.5;
@@ -1594,6 +1638,8 @@ impl World {
         self.run_crash(knocks, out);
         self.snap(out);
         self.sag(out);
+        self.poise(out);
+        self.lean_on();
         self.mend(out);
     }
 
