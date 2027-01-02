@@ -9,46 +9,46 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Verso di un pezzo tornito: l'asse del tornio guarda avanti (-z).
-fn ahead(c: Vec3) -> Transform {
+pub(super) fn ahead(c: Vec3) -> Transform {
     Transform::from_translation(c).with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
 }
-fn along(c: Vec3, d: Vec3) -> Transform {
+pub(super) fn along(c: Vec3, d: Vec3) -> Transform {
     Transform::from_translation(c).with_rotation(Quat::from_rotation_arc(Vec3::Y, d.normalize()))
 }
 /// Tornito attorno a `t`: profilo (raggio, avanti), dal fondo alla punta.
-fn lathe(s: &mut Smith, t: Transform, p: &[(f32, f32)], n: usize, m: u8) {
+pub(super) fn lathe(s: &mut Smith, t: Transform, p: &[(f32, f32)], n: usize, m: u8) {
     let p: Vec<Vec2> = p.iter().map(|(r, y)| vec2(*r, *y)).collect();
     s.within(t, |s| s.turn(Vec3::ZERO, &p, (0.0, TAU), n, n > 6, 0.0, m));
 }
 /// Fascia con gli spigoli smussati: raggio dentro e fuori, da `a` a `b`.
-fn hoop(s: &mut Smith, t: Transform, (r, q): (f32, f32), (a, b): (f32, f32), n: usize, m: u8) {
+pub(super) fn hoop(s: &mut Smith, t: Transform, (r, q): (f32, f32), (a, b): (f32, f32), n: usize, m: u8) {
     let e = ((q - r) * 0.35).min((b - a) * 0.3);
     lathe(s, t, &[(r, a), (q - e, a), (q, a + e), (q, b - e), (q - e, b), (r, b), (r, a)], n, m);
 }
 /// Teste di ribattino in cerchio sul fianco di un cilindro.
-fn studs(s: &mut Smith, t: Transform, r: f32, y: f32, n: usize, size: f32, m: u8) {
+pub(super) fn studs(s: &mut Smith, t: Transform, r: f32, y: f32, n: usize, size: f32, m: u8) {
     for k in 0..n {
         let d = Vec2::from_angle((k as f32 + 0.5) / n as f32 * TAU);
         let d = vec3(d.x, 0.0, d.y);
         s.within(t * along(d * r + Vec3::Y * y, d), |s| dome(s, size, m));
     }
 }
-fn dome(s: &mut Smith, r: f32, m: u8) {
+pub(super) fn dome(s: &mut Smith, r: f32, m: u8) {
     let p = [vec2(r, 0.0), vec2(r * 0.8, r * 0.5), vec2(r * 0.35, r * 0.72), vec2(0.0, r * 0.75)];
     s.turn(Vec3::ZERO, &p, (0.0, TAU), 8, true, 0.0, m);
 }
 /// Dado esagonale o vite, con la testa verso `d`.
-fn nut(s: &mut Smith, c: Vec3, d: Vec3, r: f32, h: f32, m: u8) {
+pub(super) fn nut(s: &mut Smith, c: Vec3, d: Vec3, r: f32, h: f32, m: u8) {
     let d = d.normalize();
     s.rod(c, c + d * h, r, 6, m);
     s.rod(c, c + d * h * 1.5, r * 0.5, 8, m);
 }
 /// Curva dolce per tre punti.
-fn bend(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
+pub(super) fn bend(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
     (0..=n).map(|k| k as f32 / n as f32).map(|t| a.lerp(b, t).lerp(b.lerp(c, t), t)).collect()
 }
 /// Molla o spirale attorno all'avanti di `t`.
-fn coil(s: &mut Smith, t: Transform, r: f32, (a, b): (f32, f32), turns: f32, w: f32, m: u8) {
+pub(super) fn coil(s: &mut Smith, t: Transform, r: f32, (a, b): (f32, f32), turns: f32, w: f32, m: u8) {
     let n = (turns * 12.0) as usize;
     let p: Vec<Vec3> = (0..=n)
         .map(|k| k as f32 / n as f32)
@@ -60,7 +60,7 @@ fn coil(s: &mut Smith, t: Transform, r: f32, (a, b): (f32, f32), turns: f32, w: 
     s.wire(&p, w, 5, m);
 }
 /// Calcio di pistola: guance di legno zigrinate su un telaio d'acciaio, fondello, viti.
-fn grip(s: &mut Smith, a: Vec3, b: Vec3, r: f32) {
+pub(super) fn grip(s: &mut Smith, a: Vec3, b: Vec3, r: f32) {
     let d = (b - a).normalize();
     let len = a.distance(b);
     let t = Transform::from_translation(a).with_rotation(Quat::from_mat3(&Mat3::from_cols(Vec3::X, d, Vec3::X.cross(d))));
@@ -83,7 +83,7 @@ fn grip(s: &mut Smith, a: Vec3, b: Vec3, r: f32) {
     });
 }
 /// Ponticello e grilletto, attorno a `c`.
-fn trigger(s: &mut Smith, c: Vec3) {
+pub(super) fn trigger(s: &mut Smith, c: Vec3) {
     let p: Vec<Vec3> = (0..=10).map(|k| k as f32 / 10.0 * std::f32::consts::PI).map(|a| c + vec3(0.0, 0.020 - a.sin() * 0.056, -a.cos() * 0.040)).collect();
     s.wire(&p, 0.0050, 6, mat::STEEL);
     s.wire(&bend(c + vec3(0.0, 0.026, 0.006), c + vec3(0.0, 0.002, 0.004), c + vec3(0.0, -0.016, -0.010), 5), 0.0055, 6, mat::STEEL);

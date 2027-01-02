@@ -7,7 +7,7 @@
 use super::flayed::flat;
 use super::pay::{Mod, Mods};
 use super::plow::{Push, Slam};
-use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, Way, World, wrap};
+use super::{Arm, BURST, DT, Ev, Input, Out, Shot, Snd, Target, Way, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
@@ -144,7 +144,11 @@ pub struct Kit {
     /// Una pressione arrivata mentre il colpo di prima stava finendo.
     pub(super) tap: bool,
     /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
-    dry: bool,
+    pub(super) dry: bool,
+    /// Ciò che serve alle armi nuove.
+    pub rack: super::rack::Rack,
+    /// Le tre armi portate: primaria, secondaria, corpo a corpo.
+    pub load: [Arm; 3],
 }
 impl Default for Kit {
     fn default() -> Kit {
@@ -173,6 +177,8 @@ impl Default for Kit {
             since_clean: 9.0,
             tap: false,
             dry: false,
+            rack: Default::default(),
+            load: Arm::KIT,
         }
     }
 }
@@ -219,7 +225,7 @@ impl Kit {
             _ if self.endless => u32::MAX,
             Arm::Boiler => self.spare_tank,
             Arm::Punch => self.spare_drum,
-            _ => u32::MAX,
+            _ => arm.nth().map_or(u32::MAX, |k| self.rack.spare[k]),
         }
     }
     /// Quanti colpi di riserva ci stanno: Caldaia, Punzone.
@@ -302,8 +308,12 @@ impl World {
                 _ => {}
             }
             (p.kit.reload, p.kit.swing, p.kit.push, p.kit.slam) = (0.0, None, None, None);
+            p.kit.rack.stow();
             p.held = inp.arm;
             p.cd = p.cd.max(GRIP);
+        }
+        if inp.arm.feed().is_some() {
+            return self.wield(i, inp, out);
         }
         let k = &mut p.kit;
         // chi torna a sparare ricomincia la ricarica da capo

@@ -121,7 +121,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     let scouted = |p: Vec2| s.scouted.iter().any(|q| q.distance(p) < SCOUT);
     // a corto di colpi le casse si vedono da più lontano
     let kit = &sim.players[0].kit;
-    let short = kit.spare_tank * 3 < kit.most().0 || kit.spare_drum * 3 < kit.most().1;
+    let short = kit.low(0.34);
     out.extend(sim.boxes.iter().filter(|b| !b.open).map(|b| Place {
         at: b.at,
         icon: if b.station { Icon::Drop } else { Icon::Crate },

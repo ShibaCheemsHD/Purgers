@@ -48,6 +48,69 @@ def scraper():
     return turn(o, -45)
 
 
+# ---- le nove armi nuove, come sono modellate in src/view/arsenal.rs
+def mixer():
+    """Betoniera: il tamburo inclinato, con la bocca in avanti."""
+    o = line("M12 56H40", 11) + line("M16 62L8 86", 9) + line("M44 70V90", 7) + fill("M14 48L8 30H34L28 48Z", INK, 1.4)
+    drum = fill("M34 36Q34 30 42 27L60 22H72L86 32H97V68H86L72 78H60L42 73Q34 70 34 64Z", INK, 2)
+    drum += line("M60 23V77M72 23V77", 2.6, GAP, cap="butt") + line("M86 33V67", 2.4, GAP, cap="butt")
+    drum += cut(44, 64, 56, 36, 3) + line("M63 64L69 36", 2.4, GAP)
+    return turn(o + drum, -14)
+
+
+def seraph():
+    """Serafino: il beccuccio tra le ali, e la lingua di fuoco."""
+    o = fill("M8 46H46V60H8Z") + line("M14 58L6 86", 10) + fill("M14 44Q6 30 18 18H30Q42 30 34 44Z", INK, 1.5)
+    o += line("M19 24H29", 2.6, GAP) + line("M27 60Q30 72 20 74", 3.6)
+    for x, y, a in ((48, 48, -52), (52, 50, -28), (48, 58, 52), (52, 56, 28)):
+        o += turn(fill(f"M{x - 6} {y}Q{x + 10} {y - 9} {x + 30} {y}Q{x + 10} {y + 5} {x - 6} {y}Z", INK, 1.3), a, x, y)
+    return turn(o + fill("M58 53Q70 40 82 44Q80 38 88 30Q88 42 99 48Q92 52 98 62Q88 58 82 66Q82 60 58 53Z", INK, 2), -12)
+
+
+def storm():
+    """Aureola: la forca, l'anello, e la saetta che salta."""
+    o = fill("M6 42H32V60H6Z") + line("M12 58L6 84", 10) + line("M34 46L54 30L58 38L76 28", 6) + line("M34 56L54 72L58 64L76 74", 6)
+    o += line("M44 51m-7 -22a9 22 0 1 0 14 0", 3.6, INK, 1.3)
+    o += "".join(fill(f"M{x} 38H{x + 4}V64H{x}Z", INK, 1) for x in (33, 40))
+    return turn(o + fill("M60 46L78 42L74 50L98 48L74 62L79 53L60 56Z", INK, 1.8), -10)
+
+
+def grasp():
+    """La Presa: la mano aperta con l'occhio nel palmo."""
+    o = fill("M30 96L26 66Q20 54 24 44H74Q80 56 72 70L70 96Z")
+    for x, y, a, l in ((29, 48, -22, 38), (41, 44, -8, 44), (55, 44, 6, 44), (67, 48, 20, 38)):
+        o += turn(fill(f"M{x - 5.5} {y + 4}L{x - 5} {y - l * 0.6}L{x} {y - l}L{x + 5} {y - l * 0.6}L{x + 5.5} {y + 4}Z", INK, 1.3) + line(f"M{x - 5} {y - l * 0.32}H{x + 5}", 2, GAP), a, x, y)
+    o += turn(fill("M72 64L90 52L99 34L92 62L76 78Z", INK, 1.3), 0)
+    return o + fill("M33 62Q50 44 67 62Q50 80 33 62Z", GAP) + dot(50, 62, 6) + line("M30 86H70", 2.6, GAP, cap="butt")
+
+
+def eclipse():
+    """Eclissi: il disco nero nella raggiera."""
+    o = ""
+    for k in range(16):
+        o += turn(fill("M45.5 24L50 1L54.5 24Z" if k % 2 == 0 else "M46.5 24L50 11L53.5 24Z"), k * 22.5)
+    o += dot(50, 50, 30) + dot(50, 50, 24, GAP) + dot(50, 50, 18.5)
+    return o + line("M37 44Q40 35 49 34", 2.6, GAP)
+
+
+def jack():
+    """Martello pneumatico: il manubrio a T, le alette, lo scalpello che spacca."""
+    o = line("M22 8H78", 9) + fill("M43 8H57V22H43Z") + fill("M34 20H66V56H34Z", INK, 1.6)
+    o += "".join(line(f"M30 {y}H70", 3.6, INK) + line(f"M34 {y + 3.6}H66", 1.9, GAP, cap="butt") for y in (26, 34, 42, 50))
+    o += fill("M40 58H60Q62 66 72 70H28Q38 66 40 58Z", INK, 1.5) + fill("M45 72H55V82L50 99L45 82Z", INK, 1.5)
+    return turn(o, 16) + line("M12 92L26 84L22 96M70 98L62 88L78 90", 3.4)
+
+
+def founder():
+    """Guanto da fonditore: il pugno di ferro che cola."""
+    o = fill("M4 34H34V74H4Z") + line("M14 35V73", 2.6, GAP, cap="butt")
+    o += fill("M32 28Q60 20 74 26V78Q56 84 32 78Z", INK, 1.5)
+    o += "".join(fill(f"M70 {y}H88Q92 {y + 5.5} 88 {y + 11}H70Z", INK, 1.4) for y in (25, 38.5, 52, 65.5))
+    o += fill("M38 62Q36 52 48 50L66 52Q70 58 64 63L48 66Q40 68 38 62Z", INK, 2)
+    o += line("M46 30Q50 40 46 46", 2.4, GAP)
+    return turn(o, -8) + fill("M84 80Q92 92 84 97Q76 92 84 80Z") + fill("M68 86Q73 94 68 98Q63 94 68 86Z")
+
+
 # ---- luoghi
 def womb():
     """Grembo: la bocca dell'inferno delle miniature, una bestia che spalanca le fauci."""
@@ -271,7 +334,7 @@ def flame():
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
     wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast, charge, bell, shield, eye, medal, horde, tower,
-    horn, moon, flame,
+    horn, moon, flame, mixer, seraph, storm, grasp, eclipse, jack, founder,
 ]
 
 

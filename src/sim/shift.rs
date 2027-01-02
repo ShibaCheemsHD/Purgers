@@ -2,7 +2,6 @@
 //!
 //! `Zone` è solo una pianta e costa niente: la mostra anche il tavolo del deposito. `World::shift` la costruisce
 //! davvero, e può volerci qualche secondo.
-use super::arms::Kit;
 use super::otre;
 use super::mind::Mind;
 use super::nest::Kind;
@@ -784,7 +783,7 @@ impl World {
     /// Gli spari si sentono lontano: le pattuglie attorno accorrono, una alla volta. I nidi vivi ne mandano fuori di nuove.
     fn rally(&mut self, s: &mut Shift, inputs: &[Input], here: Vec3, out: &mut Out) {
         let me = vec2(here.x, here.z);
-        s.noise = if inputs.iter().any(|i| i.fire && i.arm != super::Arm::Scraper) { 2.5 } else { (s.noise - DT).max(0.0) };
+        s.noise = if inputs.iter().any(|i| i.fire && !i.arm.melee()) { 2.5 } else { (s.noise - DT).max(0.0) };
         s.rally -= DT;
         if s.noise > 0.0 && s.rally < 0.0 && s.down.is_none() && self.alive() + self.due.len() < RALLY.1 {
             s.rally = 1.0;

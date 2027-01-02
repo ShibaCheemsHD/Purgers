@@ -521,6 +521,20 @@ impl Flea {
         self.set(Act::Tumble((9.0 + 5.0 * rng.f()) * if rng.f() < 0.5 { -1.0 } else { 1.0 }));
     }
 
+    /// Sparisce e basta: non resta niente da far cadere.
+    pub fn vanish(&mut self) {
+        self.alive = false;
+        self.bits.iter_mut().for_each(|b| *b = None);
+    }
+
+    /// Qualcosa la tiene per aria e la porta a questa velocità.
+    pub fn lift(&mut self, v: Vec3) {
+        if !matches!(self.act, Act::Tumble(_)) {
+            self.set(Act::Tumble(5.0));
+        }
+        (self.vel, self.y_v) = (flat(v), v.y + G * super::DT);
+    }
+
     /// `force` alta: si disfa del tutto. Bassa: il corpo resta intero attorno al buco.
     /// Tagliata in due di netto: i pezzi volano dalla parte della lama.
     pub fn cleave(&mut self, v: Vec3, rng: &mut Rng, out: &mut Out) {

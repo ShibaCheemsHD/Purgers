@@ -47,9 +47,17 @@ pub enum Icon {
     Horn,
     Moon,
     Flame,
+    // le armi nuove
+    Mixer,
+    Seraph,
+    Storm,
+    Grasp,
+    Eclipse,
+    Jack,
+    Founder,
 }
 impl Icon {
-    pub const COUNT: usize = Icon::Flame as usize + 1;
+    pub const COUNT: usize = Icon::Founder as usize + 1;
 }
 pub const WOOD: &[u8] = include_bytes!("../../assets/icone.png");
 /// I tre modi di stampare un segno.

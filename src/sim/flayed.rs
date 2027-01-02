@@ -1219,6 +1219,29 @@ impl Flayed {
         out.ev.push(Ev::Sound(Snd::Grunt, self.pos, 0.6));
     }
 
+    /// Sparisce e basta: non resta niente da far cadere.
+    pub fn vanish(&mut self) {
+        self.alive = false;
+        self.bits.iter_mut().for_each(|b| *b = None);
+    }
+
+    /// Qualcosa lo tiene per aria e lo porta a questa velocità: lui può solo annaspare.
+    pub fn lift(&mut self, v: Vec3) {
+        if !matches!(self.act, Act::Toss(_)) {
+            self.set(Act::Toss(2.2));
+        }
+        (self.vel, self.kb) = (flat(v), Vec3::ZERO);
+        // la gravità di questo passo si paga in anticipo
+        self.y_v = v.y + 13.0 * super::DT;
+        self.numb = 1.0;
+    }
+    /// Una scarica: perde il colpo che preparava e le zampe si piegano.
+    pub fn jolt(&mut self, rng: &mut Rng, out: &mut Out) {
+        self.numb = 1.0;
+        self.tilt_v += vec2(rng.s(), rng.s()) * 5.0;
+        self.reel(0.45, "Lightning runs through it: every muscle locks", out);
+    }
+
     /// Fuoco sul corpo. Restituisce dove far vedere le fiamme.
     pub fn blaze(&mut self, dt: f32, rng: &mut Rng, out: &mut Out) -> Vec<Vec3> {
         let (mut flames, mut eaten, mut hot) = (vec![], false, 0);

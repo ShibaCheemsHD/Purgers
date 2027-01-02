@@ -19,6 +19,8 @@ mod foot;
 mod forge;
 mod furnish;
 mod fx;
+mod arsenal;
+mod brandish;
 mod gunsmith;
 mod harness;
 mod hud;
@@ -510,7 +512,7 @@ impl Plugin for ViewPlugin {
                 ((hulk::update, rite::update, nest::floor, nest::caves, foot::update).chain(), pace::mark::<7>, (meadow::grow, wake::update).chain(), pace::mark::<13>).chain(),
                 ((gloom::show, fauna::show, ranges::show).chain(), pace::mark::<16>, (nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<17>).chain(),
                 ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
-                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
+                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show, fx::rack::voids).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
                 (sound::play, pace::mark::<11>).chain(),
                 ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
@@ -643,6 +645,11 @@ fn controls(
     let ring = view.sim.players[0].halo.busy();
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+    let load = view.sim.players[0].kit.load;
+    // chi ha cambiato dotazione alla rastrelliera si trova in mano l'arma nuova dello stesso posto
+    if !load.contains(&look.arm) {
+        look.arm = load[look.arm.slot()];
+    }
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
@@ -651,10 +658,10 @@ fn controls(
         look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
     } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
-        let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
-        look.arm = Arm::KIT[(now + step) % 3];
+        let now = load.iter().position(|a| *a == look.arm).unwrap_or(0);
+        look.arm = load[(now + step) % 3];
     }
-    for (k, arm) in digits.into_iter().zip(Arm::KIT) {
+    for (k, arm) in digits.into_iter().zip(load) {
         if !round && keys.just_pressed(k) {
             look.arm = arm;
         }
@@ -678,7 +685,8 @@ fn controls(
     let held = mouse.pressed(MouseButton::Right) && armed;
     // nel lancio il destro esce, e non deve portare in prima persona
     let right = held && !ring;
-    let blade = look.arm == Arm::Scraper;
+    // col Martello, coi Guanti e con la Presa il destro fa altro
+    let blade = look.arm.melee() || look.arm == Arm::Grasp;
     look.cmd = Input {
         mv: vec2(ax(Do::Right, Do::Left), ax(Do::Ahead, Do::Back)),
         sprint: keys.pressed(opts.key(Do::Run)),

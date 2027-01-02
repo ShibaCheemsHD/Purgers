@@ -12,7 +12,7 @@
 //! - il rigattiere bada alla sua roba, avverte una volta, e poi viene avanti dritto senza più fermarsi.
 use super::flayed::{Act, flat};
 use super::flea::{self, Goal};
-use super::{Arm, DT, Ev, Mode, Out, Player, Snd, World, wrap};
+use super::{DT, Ev, Mode, Out, Player, Snd, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -370,7 +370,7 @@ impl World {
         }
         // da lontano ci mette un paio di secondi, da vicino un attimo
         m.hunch += if m.seen { 0.5 + 4.0 * (1.0 - d / SIGHT).max(0.0).powi(2) } else { -0.35 } * DT;
-        let loud = if p.arm == Arm::Scraper { HEAR_BLADE } else { HEAR } * self.air.hearing();
+        let loud = if p.arm.melee() { HEAR_BLADE } else { HEAR } * self.air.hearing();
         if std::mem::take(&mut m.stung) || there && p.since_shot == 0.0 && d < loud {
             m.hunch = 1.0;
         }

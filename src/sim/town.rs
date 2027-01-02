@@ -167,12 +167,11 @@ impl World {
         match help {
             Help::Shop => {
                 let kit = &mut self.players[who].kit;
-                let most = kit.most();
-                if kit.spare_tank >= most.0 && kit.spare_drum >= most.1 && self.players[who].hurt.full() {
+                if kit.full(1) && self.players[who].hurt.full() {
                     return;
                 }
                 let kit = &mut self.players[who].kit;
-                (kit.spare_tank, kit.spare_drum) = (kit.spare_tank.max(most.0), kit.spare_drum.max(most.1));
+                kit.restock(1);
                 self.players[who].hurt.gauze = super::hurt::GAUZE;
                 s.town[k].rest = RESTOCK;
                 out.ev.push(Ev::Label("Reserves full. The shop restocks in a minute".into()));

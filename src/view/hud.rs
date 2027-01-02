@@ -12,7 +12,7 @@ use super::icons::Icon;
 use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
-use crate::sim::arms::{DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
+use crate::sim::arms::{DRUM, REFILL, RELOAD, TANK};
 use crate::sim::deck::{SEATS as DECK, Wonder};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{PERCH, Sign as Mark};
@@ -810,7 +810,11 @@ fn stock(p: &Player, arm: Arm) -> Option<Stock> {
     match arm {
         Arm::Boiler => Some(Stock { mag: p.kit.tank, size: TANK, spare: spare(p.kit.spare_tank) }),
         Arm::Punch => Some(Stock { mag: p.kit.drum, size: DRUM, spare: spare(p.kit.spare_drum) }),
-        _ => None,
+        _ => {
+            let k = arm.nth()?;
+            let size = arm.feed()?.size;
+            (size > 0).then(|| Stock { mag: p.kit.rack.mag[k], size, spare: spare(p.kit.rack.spare[k]) })
+        }
     }
 }
 
@@ -1037,8 +1041,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     let arm = look.arm;
     let dry = |a: Arm| stock(p, a).is_some_and(|s| s.mag == 0 && s.spare == Some(0));
     // finita un'arma, si accende quella con cui andare avanti
-    let next = Arm::KIT.into_iter().position(|a| a != arm && !dry(a)).filter(|_| dry(arm));
-    for (i, a) in Arm::KIT.into_iter().enumerate() {
+    let next = k.load.into_iter().position(|a| a != arm && !dry(a)).filter(|_| dry(arm));
+    for (i, a) in k.load.into_iter().enumerate() {
         let on = a == arm;
         let dry = dry(a);
         let call = if next == Some(i) { 0.35 + b.dry } else { 0.0 };
@@ -1054,10 +1058,11 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     let busy = k.reload > 0.0;
     c.icon(Tag::ArmIcon, arm.icon(), if busy { LAMP } else { BONE });
     // la pressione conta solo quando sale
-    c.show(Tag::Press, !matches!(arm, Arm::Punch | Arm::Scraper) && k.press > 0.03);
+    let press = if arm == Arm::Grasp { k.rack.heat } else if arm == Arm::Boiler { k.press } else { 0.0 };
+    c.show(Tag::Press, press > 0.03);
     c.skin(Tag::Press, |s| {
-        s.dial.y = k.press;
-        s.hue(if k.press > 0.75 { ALARM } else { LAMP });
+        s.dial.y = press;
+        s.hue(if press > 0.75 || k.rack.hot { ALARM } else { LAMP });
     });
     let left = stock(p, arm);
     let mut low = String::new();
@@ -1077,10 +1082,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
-                low = match next.map(|i| (i + 1, Arm::KIT[i])) {
-                    Some((n, Arm::Scraper)) => format!("NO AMMO: {n} SCRAPER"),
-                    Some((n, Arm::Punch)) => format!("NO AMMO: {n} PUNCH"),
-                    Some((n, _)) => format!("NO AMMO: {n} BOILER"),
+                low = match next.map(|i| (i + 1, k.load[i])) {
+                    Some((n, a)) => format!("NO AMMO: {n} {}", a.name().to_uppercase()),
                     None => "NO AMMO".into(),
                 };
             } else if few && !busy && s.spare != Some(0) {
@@ -1103,8 +1106,8 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     // ricarica, colpi rimasti o rotolo: sempre la stessa barra sotto il numero
     let (v, cells, color) = match (arm, &left) {
         (Arm::Punch, _) if busy => (1.0 - k.reload / RELOAD, 0, BONE),
-        (_, Some(_)) if busy => (1.0 - k.reload / REFILL, 0, BONE),
-        (Arm::Punch, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
+        (_, Some(_)) if busy => (1.0 - k.reload / arm.feed().map_or(REFILL, |f| f.reload), 0, BONE),
+        (Arm::Punch | Arm::Storm, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
         (_, Some(s)) => (s.mag as f32 / s.size as f32, 0, LAMP),
         _ if roll.is_some() => (roll.unwrap_or(0.0), 0, LAMP),
         _ => (0.0, 0, SKY),
@@ -1593,7 +1596,7 @@ fn feed(c: &mut Canvas, b: &Brief, cast: bool) {
 fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let far = |s: &crate::sim::shift::Shift| vec2(p.pos.x, p.pos.z).distance(s.zone.lift);
     let near = sim.near_box(0).filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).map(|k| sim.boxes[k].station);
-    let full = p.kit.spare_tank >= p.kit.most().0 && p.kit.spare_drum >= p.kit.most().1;
+    let full = p.kit.full(1);
     let post = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).filter(|s| s.near_post(p.pos).is_some());
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let house = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.town[s.near_house(p.pos)?]));
@@ -1660,7 +1663,7 @@ fn tips(
     let shift = flow.stage == Stage::Shift && ground;
     let close = |far: f32| sim.pack.iter().any(|f| f.pos.distance(p.pos) < far);
     let dirty = here(sim, p).is_some();
-    let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
+    let short = !p.kit.endless && p.kit.low(0.5);
     let all: [(bool, bool, String); 13] = [
         (
             flow.stage == Stage::Depot,

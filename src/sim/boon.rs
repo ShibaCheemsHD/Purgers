@@ -1,6 +1,5 @@
 //! Ciò che si ottiene in cinque dei luoghi unici, una volta sola per turno: dal mulino si segna la zona, al mercato
 //! c'è una scorta doppia, l'albero cavo ha la linfa, il cimitero presta un miracolo, le pietre ricaricano gli altri.
-use super::arms::{SPARE_DRUM, SPARE_TANK};
 use super::deck::Wonder;
 use super::mind::Mind;
 use super::miracle::GRACE;
@@ -243,10 +242,10 @@ impl World {
             }
             (Place::Market, _) => {
                 let kit = &mut self.players[i].kit;
-                if kit.spare_tank >= 2 * SPARE_TANK && kit.spare_drum >= 2 * SPARE_DRUM {
+                if kit.full(2) {
                     return;
                 }
-                (kit.spare_tank, kit.spare_drum) = (2 * SPARE_TANK, 2 * SPARE_DRUM);
+                kit.restock(2);
                 b.state = State::Spent;
                 say("Ammo doubled".into());
                 b.prop = self.trade(b.prop, at, yaw, Some(hoard(true)));

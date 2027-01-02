@@ -12,6 +12,8 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
+pub mod rack;
+
 const MAX_BITS: usize = 1100;
 /// Fiamme nuove al massimo per fotogramma, da tutto ciò che brucia.
 const MAX_FLAMES: usize = 7;
@@ -858,6 +860,7 @@ pub fn spawn(
             Ev::Organ(s) => organ(&mut spray, &mut look, s),
             Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
             Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
+            Ev::Rack(s) => rack::sign(&mut spray, &mut look, &view, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);
                 spray.c.sparks(*p + Vec3::Y * 0.6, Vec3::Y, 24, 4.0, 4.0, gold * 2.0);

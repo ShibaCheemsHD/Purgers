@@ -6,7 +6,7 @@
 use super::motion::{Pose, Spring, blend, reach, span};
 use super::mitt::{self, BLESS, CLAW, CUP, FIST, FLAT, GRIP, Grasp, LOOSE, PINCH, POINT, WIDE};
 use super::suit::{ARM, PALM};
-use super::tools;
+use super::{brandish, tools};
 use crate::sim::arms;
 use crate::sim::deck::Wonder;
 use crate::sim::miracle::Leap;
@@ -743,6 +743,8 @@ pub struct Own {
     twist: Spring<Vec3>,
     fired: f32,
     count: u32,
+    /// Il guanto sinistro di chi ne porta due: ha il suo peso.
+    other: Option<(Spring<Vec3>, Quat, Vec3)>,
     /// Dov'era la sinistra nello spazio dell'arma, e quanto corre: chi si sposta apre le dita.
     slide: (Vec3, f32),
 }
@@ -1023,7 +1025,12 @@ impl Own {
             self.blade(c).gun()
         } else {
             (self.shaft, self.deed) = (None, tools::Deed::Guard);
+            let fists = (shown == Arm::Founder).then(|| brandish::fists(k, p.since_shot, c.now));
             let (hip, sight, low) = match shown {
+                _ if shown.nth().is_some() => {
+                    let [a, b, c] = brandish::poses(shown).unwrap().map(|p| set(p[0], p[1].x, p[1].y, p[1].z));
+                    fists.map_or((a, b, c), |f| (f[0], f[0], c))
+                }
                 // il mirino sopra la canna arriva sul punto che si guarda
                 Arm::Punch => (set(vec3(0.225, -0.225, -0.70), 0.060, 0.035, 0.09), set(vec3(0.0, -0.126, -0.70), 0.0, 0.0, 0.0), set(vec3(0.22, -0.36, -0.62), 0.50, 0.55, 0.20)),
                 _ => (set(vec3(0.31, -0.355, -0.84), 0.085, 0.045, -0.06), set(vec3(0.21, -0.36, -0.86), 0.022, 0.015, 0.0), set(vec3(0.24, -0.48, -0.70), 0.75, -0.12, 0.22)),
@@ -1035,16 +1042,26 @@ impl Own {
                 g = blend(g, set(pose[0], pose[1].x, pose[1].y, pose[1].z), much);
             }
             // la ricarica si fa in faccia a chi guarda, e ogni suo tempo ha la sua posa
-            for (pose, much) in tools::nurse(shown, k) {
+            let timed = if shown.nth().is_some() { brandish::nurse(shown, k, p.since_shot, c.now) } else { tools::nurse(shown, k) };
+            for (pose, much) in timed {
                 g = blend(g, set(pose[0], pose[1].x, pose[1].y, pose[1].z), much);
             }
             // ha una massa: ci arriva dopo, passa oltre di poco, e si assesta. In mira no, o non si colpirebbe niente
             let g = g * moves.gun;
             let (at, turn, spin) = self.carry.get_or_insert((Spring { x: g.translation, v: Vec3::ZERO }, g.rotation, Vec3::ZERO));
-            let (w, z) = if shown == Arm::Punch { (17.0, 0.62) } else { (14.0, 0.66) };
+            let (w, z) = brandish::heft(shown).unwrap_or(if shown == Arm::Punch { (17.0, 0.62) } else { (14.0, 0.66) });
             let (w, z) = (w + 35.0 * aim, z + 0.3 * aim);
             at.to(g.translation, w * w, 2.0 * w * z, dt);
             swivel(turn, spin, g.rotation, w * w, 2.0 * w * z, dt);
+            if let Some([_, l]) = fists {
+                // di corsa i pugni pompano coi passi
+                let l = blend(l, set(vec3(-0.30, -0.38, -0.42), -0.45, 0.50, 0.50), soft(run));
+                let (at, turn, spin) = self.other.get_or_insert((Spring { x: l.translation, v: Vec3::ZERO }, l.rotation, Vec3::ZERO));
+                at.to(l.translation, w * w, 2.0 * w * z, dt);
+                swivel(turn, spin, l.rotation, w * w, 2.0 * w * z, dt);
+            } else {
+                self.other = None;
+            }
             Transform::from_translation(at.x).with_rotation(*turn)
         };
         if blade {
@@ -1060,14 +1077,15 @@ impl Own {
             }
         }
         self.beat = beats.len();
-        let jerk = if blade { 0.0 } else { kick };
+        let jerk = if blade || matches!(shown, Arm::Grasp | Arm::Jack | Arm::Founder) { 0.0 } else { kick };
         // ---- il rinculo: un calcio secco indietro e in alto, ogni volta un po' diverso, che le braccia riportano giù
         if p.since_shot < self.fired && !blade {
             self.count = self.count.wrapping_add(1);
             let odd = ((self.count as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
             let calm = 1.0 - 0.45 * aim;
-            self.strain.v += if shown == Arm::Punch { 0.9 } else { 9.0 * arms::cadence(k.press) };
-            let (back, lift, roll) = if shown == Arm::Punch { (3.0, 8.6, 3.2) } else { (1.5, 1.7, 1.1) };
+            let new = brandish::recoil(shown);
+            self.strain.v += new.map_or(if shown == Arm::Punch { 0.9 } else { 9.0 * arms::cadence(k.press) }, |r| r.3);
+            let (back, lift, roll) = new.map_or(if shown == Arm::Punch { (3.0, 8.6, 3.2) } else { (1.5, 1.7, 1.1) }, |r| (r.0, r.1, r.2));
             self.push.v += vec3(0.16 * odd, 0.10, 1.0) * back * calm;
             self.twist.v += vec3(lift, odd * lift * if shown == Arm::Punch { 0.18 } else { 0.40 }, (0.45 + 0.75 * odd) * roll) * calm;
         }
@@ -1119,8 +1137,15 @@ impl Own {
         let left = blend(grip[1], moves.left.0, moves.left.1);
         let hint = [vec3(0.46, -0.80, -0.12), vec3(-0.44, -0.80, -0.20)];
         let mut held = [gun * grip[0], gun * left];
-        let belt = moves.belt * (1.0 - moves.left.1);
+        let belt = (moves.belt * (1.0 - moves.left.1)).max(1.0 - brandish::helped(shown, k));
         held[1].translation = held[1].translation.lerp(vec3(-0.34, -0.78, -0.24), belt);
+        if let Some((at, turn, _)) = &self.other {
+            // va via dal quadro insieme all'altro
+            let mut l = Transform::from_translation(at.x + bob * vec3(1.0, -0.6, 1.0) + breath).with_rotation(*turn);
+            l.translation += vec3(-0.10, -deep, 0.10) * stow;
+            held[1] = l * Transform::from_translation(vec3(0.42, 0.0, 0.0)) * grip[1];
+        }
+        let worn = brandish::worn(shown);
         let mut hand = [0, 1].map(|n| {
             // la mano gira sull'impugnatura finché il polso è dritto con l'avambraccio
             let d = held[n].rotation.inverse() * (hint[n] - held[n].translation);
@@ -1135,10 +1160,11 @@ impl Own {
         self.slide = (there, self.slide.1 + (pace - self.slide.1) * ease(26.0));
         let loose = ((self.slide.1 - 0.25) / 0.9).clamp(0.0, 1.0).max(belt);
         let mut hold = [GRIP, GRIP.to(CLAW, loose)];
-        if moves.fed {
+        if moves.fed.is_some() {
             hold[1] = GRIP.to(PINCH, 0.45);
         }
-        if !blade {
+        if shown == Arm::Jack || blade {
+        } else {
             let pull = (1.0 - p.since_shot / 0.11).clamp(0.0, 1.0);
             // corre col dito fuori dal grilletto, come si deve
             let rest = Grasp { base: [0.36, 0.13, 0.13, 0.13], curl: [0.50, 1.0, 1.0, 1.0], ..GRIP };
@@ -1208,6 +1234,8 @@ impl Own {
         });
 
         let tips = [0, 1].map(|n| mitt::tips(&bits[n]));
+        // dentro un guanto la mano nuda non si vede; la destra lo lascia quando fa un gesto
+        let bits = [0, 1].map(|n| if worn[n] && (n == 1 || self.free[0] < 0.05) { bits[n].map(|t| t.with_scale(Vec3::ZERO)) } else { bits[n] });
         if let Some(c) = &mut charm
             && let Some(t) = c.gone
         {
@@ -1425,7 +1453,7 @@ mod tests {
             let mut s = banco::Sheet::new();
             let moves = tools::moves(arm, &p.kit, p.since_shot, n as f32 * DT);
             let mut parts = moves.parts;
-            if moves.fed {
+            if moves.fed.is_some() {
                 let grip = o.gun.compute_affine().inverse() * o.hand[1].compute_affine();
                 parts[4].translation = grip.transform_point3(PALM).lerp(parts[4].translation, moves.left.1);
             }
