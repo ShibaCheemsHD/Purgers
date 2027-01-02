@@ -54,6 +54,8 @@ pub enum Stop {
     Altar,
     /// La porta del campo prova.
     Range,
+    /// Il sigillo da cui si parte.
+    Seal,
 }
 pub const STOPS: [(Stop, Vec3); 3] = [
     (Stop::Rack, Vec3::new(-12.5, 0.0, BAYS[1])),
@@ -64,7 +66,19 @@ pub const STOPS: [(Stop, Vec3); 3] = [
 pub const START: Vec3 = Vec3::new(0.0, DAIS, 24.0);
 pub const BACK: Vec3 = Vec3::new(0.0, 0.0, -21.0);
 
+/// Il sigillo davanti alle porte d'oro: ci si raduna lì, e si parte tutti insieme. Centro, raggio, e dove sta ognuno.
+pub const SEAL: (Vec3, f32) = (Vec3::new(0.0, 0.0, -48.0), 2.7);
+pub fn seat(k: usize) -> Vec3 {
+    // il primo sta davanti, verso la mappa
+    SEAL.0 + Vec3::new([0.0, -1.35, 1.35, 0.0][k % 4], 0.0, [1.35, 0.0, 0.0, -1.35][k % 4])
+}
+pub fn on_seal(p: Vec3) -> bool {
+    vec2(p.x - SEAL.0.x, p.z - SEAL.0.z).length() < SEAL.1
+}
 pub fn stop(k: Stop) -> Vec3 {
+    if k == Stop::Seal {
+        return SEAL.0;
+    }
     STOPS.iter().find(|s| s.0 == k).map_or(DOME.0, |s| s.1)
 }
 /// In un ottagono coi lati verso gli assi: quanto manca al muro.
@@ -348,10 +362,17 @@ impl World {
         }
         w
     }
+    /// Quanti sono sul sigillo, e quanti sono in tutto.
+    pub fn gathered(&self) -> (usize, usize) {
+        (self.players.iter().filter(|p| on_seal(p.pos)).count(), self.players.len())
+    }
     /// Ciò che chi gioca ha davanti nella cattedrale.
     pub fn stop(&self) -> Option<Stop> {
         self.fence?;
         let p = self.players[0].pos;
+        if on_seal(p) {
+            return Some(Stop::Seal);
+        }
         if on_map(p) {
             return Some(Stop::Map);
         }

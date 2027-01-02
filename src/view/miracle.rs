@@ -1032,7 +1032,7 @@ pub fn update(
     } else if let Some((_, t)) = h.last {
         c.snap(t + ago, &look.cam);
     }
-    if let Some(Leap::Perch { from, t }) = p.leap {
+    if let Some(Leap::Perch { from, t }) = p.leap.filter(|_| sim.fence.is_none()) {
         c.aloft(from, p.prev.lerp(p.pos, view.alpha), t + ago - LOAD);
         // dal cielo: fin dove si può cadere, e dove si cadrebbe adesso
         let at = sim.landing(0, look.cam.translation, *look.cam.forward());

@@ -47,6 +47,8 @@ pub struct Plunge {
     aim: (f32, f32),
     grand: f32,
     sway: Spring<f32>,
+    /// Batte le ali volando.
+    beat: bool,
 }
 
 fn turn(yaw: f32, pitch: f32, roll: f32) -> Quat {
@@ -184,7 +186,7 @@ impl Plunge {
             }
             // ad ali aperte sta appeso come quando sceglie dove cadere
             Some(Leap::Fall { open: Some((_, t)), .. }) => (Some(Step::Hang), t),
-            Some(Leap::Fall { t, .. }) => {
+            Some(Leap::Fall { t, .. } | Leap::Soar { t, .. }) => {
                 // tutto il corpo tirato lungo la corsa: in salita è dritto, in piano disteso, in picchiata a testa in giù
                 let d = super::launch::course(p, alpha).map_or(Vec3::Y, |c| c.1);
                 let d = Quat::from_rotation_y(-yaw) * d;
@@ -204,6 +206,7 @@ impl Plunge {
                 _ => (None, 0.0),
             },
         };
+        self.beat = matches!(p.leap, Some(Leap::Soar { beat: true, .. }));
         if step != self.step {
             self.from = self.last.or(Some(*stood)).filter(|_| step.is_some());
             if step == Some(Step::Rise) {
@@ -315,6 +318,12 @@ impl Plunge {
             Step::Wind => (1.0, -1.0),
             Step::Dive => (0.12, 0.15),
             // ali raccolte che tremano nel vento
+            Step::Haul if self.beat => {
+                // colpi pieni: giù di schianto, su più piano, e la punta si richiude risalendo
+                let u = (t / super::launch::BEAT + 0.15).fract();
+                let down = span(u, 0.0, 0.38) - span(u, 0.42, 1.0);
+                (1.0 - 0.22 * span(u, 0.45, 0.65) * (1.0 - span(u, 0.75, 1.0)), -0.90 + 1.75 * down)
+            }
             Step::Haul => (0.30 + 0.05 * (t * 23.0).sin(), 0.10),
             // si spalancano per frenare, restano su, poi si richiudono una piega alla volta
             Step::Land => (1.05 - 0.85 * span(t, 0.60, 1.40), -0.95 * (1.0 - span(t, 0.45, 1.20))),

@@ -10,7 +10,7 @@ use super::flayed::{Bit, flat};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
 use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
-use bevy::math::{EulerRot, IVec3, Quat, Vec3, vec3};
+use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 use std::sync::OnceLock;
@@ -536,12 +536,16 @@ pub enum Leap {
     Plunge { from: Vec3, to: Vec3, t: f32 },
     /// Sul Carro di fuoco: dove sono i piedi lo dice lui, a ogni passo.
     Ride { seat: Vec3 },
-    /// Il Tuffo dentro la mappa: a testa in giù dal cielo, guidato con lo sguardo (`World::steer`). `open` = quanto si era
-    /// alti quando si sono aperte le ali, e da quanti secondi.
-    Fall { at: Vec3, vel: Vec3, t: f32, open: Option<(f32, f32)> },
+    /// Dal cielo al punto scelto sulla mappa, a testa in giù (`World::steer`): `to` è quel punto, `off` di quanto lo si è
+    /// corretto strada facendo. `open` = quanto si era alti quando si sono aperte le ali, e da quanti secondi.
+    Fall { at: Vec3, vel: Vec3, t: f32, to: Vec2, off: Vec2, open: Option<(f32, f32)> },
+    /// Nella cattedrale: lo porta la scena (`view/launch.rs`, `view/birth.rs`). `beat` = batte le ali.
+    Soar { at: Vec3, vel: Vec3, t: f32, beat: bool },
 }
-/// Da quanto in alto comincia il Tuffo.
+/// Da quanto in alto si arriva, da quanto indietro, e di quanto si può correggere il punto.
 pub const SKY: f32 = 300.0;
+const BACK: f32 = 130.0;
+const DRIFT: f32 = 40.0;
 /// A che velocità si va ad ali chiuse, e aperte.
 const DIVE: f32 = 64.0;
 const GLIDE: f32 = 19.0;
@@ -578,10 +582,14 @@ impl Leap {
             }
             Leap::Ride { seat } => (*seat, false),
             // dove si è lo ha già deciso `World::steer`, che conosce il terreno
-            Leap::Fall { at, .. } => (*at, false),
+            Leap::Fall { at, .. } | Leap::Soar { at, .. } => (*at, false),
         }
     }
     /// Secondi che restano in cielo, se si sta scegliendo dove cadere.
+    /// Lo porta qualcos'altro attraverso l'aria: si guarda da fuori.
+    pub fn flies(&self) -> bool {
+        matches!(self, Leap::Fall { .. } | Leap::Soar { .. })
+    }
     pub fn aloft(&self) -> Option<f32> {
         match self {
             Leap::Perch { t, .. } => Some(RISE + PERCH - t),
@@ -1016,24 +1024,17 @@ impl World {
         true
     }
 
-    /// Si entra in zona di testa, sopra il punto lasciato sulla miniatura e guardando dove si guardava.
-    pub fn launch_fall(&mut self, i: usize, at: bevy::math::Vec2, yaw: f32) {
-        let at = self.soil.on(vec3(at.x, 0.0, at.y)) + Vec3::Y * SKY;
+    /// Si entra in zona di testa, di sbieco, verso il punto scelto sulla mappa. Arriva guardando il centro della zona.
+    pub fn launch_fall(&mut self, i: usize, to: Vec2) {
+        let d = (-to).normalize_or(Vec2::NEG_Y);
+        let at = self.soil.on(vec3(to.x, 0.0, to.y)) + Vec3::Y * SKY - vec3(d.x, 0.0, d.y) * BACK;
         let p = &mut self.players[i];
-        (p.pos, p.prev, p.vel, p.drop, p.grounded, p.yaw) = (at, at, Vec3::ZERO, false, false, yaw);
-        p.leap = Some(Leap::Fall { at, vel: Vec3::NEG_Y * 48.0, t: 0.0, open: None });
+        (p.pos, p.prev, p.vel, p.drop, p.grounded, p.yaw) = (at, at, Vec3::ZERO, false, false, (-d.x).atan2(-d.y));
+        p.leap = Some(Leap::Fall { at, vel: vec3(d.x * BACK, -SKY, d.y * BACK).normalize() * 48.0, t: 0.0, to, off: Vec2::ZERO, open: None });
     }
-    /// Dove si finisce andando dritti così.
-    pub fn footfall(&self, at: Vec3, vel: Vec3) -> Vec3 {
-        let mut p = at;
-        for _ in 0..4 {
-            p = at + vel * ((at.y - self.soil.at(p)) / (-vel.y).max(6.0)).max(0.0);
-        }
-        self.soil.on(p)
-    }
-    /// Si cade dove si guarda. I nidi e l'orlo della mappa respingono: sotto i primi è scavato, oltre il secondo non c'è niente.
+    /// Si va dritti sul punto scelto; i tasti lo spostano di poco. I nidi e l'orlo della mappa respingono.
     pub(super) fn steer(&mut self, i: usize, inp: &Input, out: &mut Out) {
-        let Some(Leap::Fall { at, mut vel, mut t, mut open }) = self.players[i].leap else { return };
+        let Some(Leap::Fall { at, mut vel, mut t, to, mut off, mut open }) = self.players[i].leap else { return };
         t += DT;
         let high = at.y - self.soil.at(at);
         match &mut open {
@@ -1044,29 +1045,22 @@ impl World {
             }
             None => {}
         }
-        let (fast, grip, flat_most) = if open.is_some() { (GLIDE, 4.2, -0.45) } else { (DIVE, 1.7, -0.62) };
-        let look = Quat::from_euler(EulerRot::YXZ, inp.yaw, inp.pitch.clamp(-1.50, flat_most), 0.0) * Vec3::NEG_Z;
-        // anche i tasti spostano: di lato e avanti rispetto a dove si guarda
+        let (fast, grip) = if open.is_some() { (GLIDE, 4.2) } else { (DIVE, 1.7) };
         let (s, c) = inp.yaw.sin_cos();
         let mv = inp.mv.clamp_length_max(1.0);
-        let side = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c) * fast * 0.35;
-        vel += ((look + Vec3::NEG_Y * 0.25).normalize() * fast + side - vel) * (1.0 - (-grip * DT).exp());
-        let end = self.footfall(at, vel);
-        let left = (high / (-vel.y).max(6.0)).max(0.12);
-        let mut push = flat(end.clamp(Vec3::splat(12.0 - super::ARENA), Vec3::splat(super::ARENA - 12.0)) - end);
-        for n in self.nests.iter().filter(|n| !n.lone()) {
-            let (d, r) = (flat(end - n.at), n.reach + 9.0);
-            if d.length() < r {
-                push += d.normalize_or(Vec3::X) * (r - d.length());
-            }
-        }
-        vel += push / left * (1.0 - (-9.0 * DT).exp());
+        off = (off + vec2(mv.x * c - mv.y * s, -mv.x * s - mv.y * c) * 16.0 * DT).clamp_length_max(DRIFT);
+        let end = super::shift::clear(to + off, self.nests.iter().filter(|n| !n.lone()).map(|n| (vec2(n.at.x, n.at.z), n.reach)));
+        let goal = self.soil.on(vec3(end.x, 0.0, end.y));
+        // da vicino la mira si stringe, o passerebbe accanto al punto
+        let grip = grip * (1.0 + 60.0 / (high + 12.0));
+        vel += ((goal - at).normalize_or(Vec3::NEG_Y) * fast - vel) * (1.0 - (-grip * DT).exp());
+        vel.y = vel.y.min(-4.0);
         let (far, what, ..) = self.look(at, vel.normalize_or(Vec3::NEG_Y), vel.length() * DT * 1.5);
         if matches!(what, super::Target::Prop(_) | super::Target::Chunk(_)) {
             // tetti e rami non fermano nessuno
             self.blast(at + vel.normalize_or(Vec3::NEG_Y) * far, out);
         }
-        self.players[i].leap = Some(Leap::Fall { at: at + vel * DT, vel, t, open });
+        self.players[i].leap = Some(Leap::Fall { at: at + vel * DT, vel, t, to, off: end - to, open });
     }
     /// Chi si tuffava ha toccato terra? Dove, e con che forza; niente se non ha mai aperto le ali.
     pub(super) fn crashed(&mut self, i: usize) -> Option<(Vec3, Option<(f32, f32)>)> {

@@ -849,7 +849,7 @@ pub fn update(
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
     let riding = sim.shift.as_ref().is_some_and(|s| s.riding());
-    let dove = matches!(sim.players[0].leap, Some(crate::sim::miracle::Leap::Fall { .. }));
+    let dove = sim.players[0].leap.is_some_and(|l| l.flies());
     let fight = live && !dove && matches!(flow.stage, Stage::Shift | Stage::Range);
     let map = look.map && live && flow.stage == Stage::Shift;
     c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
@@ -861,7 +861,7 @@ pub fn update(
     c.back(Tag::Hood, Color::srgba(0.0, 0.0, 0.0, (p.dark * 1.7).min(1.0)));
     c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
-    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4 && flow.dive <= 0.0);
+    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > if flow.range { 0.4 } else { 1.5 } && flow.dive <= 0.0);
 
     events(&view, &mut b, dt);
     b.fps.0 += dt;
@@ -1376,7 +1376,10 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
     let (title, task): (String, String) = match (flow.stage, &sim.shift) {
         (Stage::Depot, _) => {
             match flow.errand() {
-                Some(what) => (what, format!("{}. {}. Walk onto the map and drop", flow.zone.goal().name(), flow.sky())),
+                Some(what) => {
+                    let next = if flow.crash.is_some() { "Gather on the golden seal to take off" } else { "Choose where to land, on the map" };
+                    (what, format!("{}. {}. {next}", flow.zone.goal().name(), flow.sky()))
+                }
                 None => ("Cathedral".into(), format!("Pick a mission on the war map, under the dome. {} obols, {} medals", flow.ledger.bank, flow.ledger.medals)),
             }
         }
@@ -1626,8 +1629,14 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
-            _ if flow.scope => (true, "Dive", "Fly over the map first. You steer all the way down"),
-            Some(Stop::Map) if flow.here().is_some() => (true, "Drop here", "Or walk onto another mission"),
+            Some(Stop::Seal) if !flow.ready() => (false, "No mission yet: choose one on the map", ""),
+            Some(Stop::Seal) if flow.crash.is_none() => (false, "Choose where to land, on the map", ""),
+            Some(Stop::Seal) => match sim.gathered() {
+                (here, all) if here < all => (false, "Waiting for the other angels", "Everyone must stand on the seal"),
+                _ => (true, "Take off", "Spread your wings and leap through the dome"),
+            },
+            Some(Stop::Map) if flow.here().is_some() => (true, "Choose where to land", "Or walk onto another mission"),
+            Some(Stop::Map) if flow.crash.is_some() => (true, "See the whole war", "Ready: gather on the golden seal, by the doors"),
             Some(Stop::Map) => (true, "Rise to the dome", "See the whole war from above, and choose"),
             Some(Stop::Rack) => (true, "Weapon rack", "What each weapon does, and its mods"),
             Some(Stop::Altar) => (true, "Miracle bench", "Choose the four to carry, and unlock more"),
@@ -1647,9 +1656,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         }
         _ => (false, "", ""),
     };
-    c.show(Tag::Prompt, key);
+    c.show(Tag::Prompt, !say.is_empty());
+    c.show(Tag::PromptKey, key);
     // chi è in aria sta in mezzo allo schermo: la scritta gli lascia il posto
-    let low = flow.scope || matches!(p.leap, Some(crate::sim::miracle::Leap::Fall { .. }));
+    let low = p.leap.is_some_and(|l| l.flies());
     c.pose(Tag::Prompt, UiTransform::from_translation(Val2::px(0.0, if low { 105.0 } else { 0.0 })));
     c.say(Tag::PromptText, say, BONE);
     c.say(Tag::PromptWarn, warn, if warn.starts_with("Objective not") { LAMP } else { COLD });

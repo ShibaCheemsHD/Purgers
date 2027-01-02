@@ -858,11 +858,10 @@ pub fn petal(k: usize) -> [Mesh; 2] {
     });
     [sheet, s.done()]
 }
-/// La lanterna in cima: quando la cupola si apre vola via per prima.
-pub fn crown() -> Mesh {
-    let mut s = Smith::default();
-    lantern(&mut s, DOME.0 + Vec3::Y * (SPRING + rise()), EYE * 1.12, 4.5);
-    s.done()
+/// Quanto è larga la sala a quest'altezza, dall'asse ai lati: sopra l'imposta la volta si stringe.
+#[cfg(test)]
+pub fn room(y: f32) -> f32 {
+    if y < SPRING { DOME.1 } else { profile(DOME.1, QUINT, ((y - SPRING) / (DOME.1 * QUINT)).min(1.0).asin()).x.max(EYE) }
 }
 /// Il portone di bronzo dorato, a dieci formelle come quello del Ghiberti.
 fn doors(s: &mut Smith) {

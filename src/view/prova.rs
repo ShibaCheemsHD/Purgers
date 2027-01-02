@@ -1947,33 +1947,65 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         return;
     }
     if name == "calata" {
-        // il Tuffo per intero: ci si alza sulla miniatura, si cerca il posto, giù, e le ali all'ultimo
-        let q = if brisk() { 2 } else { 1 };
-        let g = f * q;
+        // la partenza per intero: si guarda la mappa dall'alto, si sceglie, si va sul sigillo, si vola fuori, si atterra
+        use super::flow::Act;
+        let g = if brisk() { f * 2 } else { f };
+        // parte 1 = solo la mappa, parte 2 = dal sigillo in poi: si filmano insieme
+        let g = if part() == 2 && g > 20 { g + 680 } else { g };
         if flow.stage == Stage::Shift {
             let p = &v.sim.players[0];
             let fall = matches!(p.leap, Some(crate::sim::miracle::Leap::Fall { .. }));
             let high = p.pos.y - v.sim.soil.at(p.pos);
-            if fall {
-                l.pitch += (if high > 130.0 { -0.80 } else { -1.15 } - l.pitch) * 0.05;
-                l.yaw += if high > 130.0 { 0.006 } else { 0.0 };
-            }
             l.cmd = Input { jump: fall && high < 34.0, yaw: l.yaw, pitch: l.pitch, ..default() };
             return;
         }
-        let to = super::launch::inked(vec2(zone().land.x * 0.4, zone().land.y * 0.4));
-        if g <= 40 {
+        let c = crate::sim::depot::DOME.0;
+        if g <= 20 {
             let w = &mut v.sim.players[0];
-            (w.pos, l.yaw, l.pitch) = (to + vec3(5.0, 0.0, 4.0), 0.45, -0.62);
+            (w.pos, l.yaw, l.pitch) = (c + vec3(0.0, 0.0, 10.5), 0.0, -0.30);
             w.prev = w.pos;
         }
-        if g == 42 {
-            (flow.scope, flow.dirty) = (true, true);
+        if g == 30 {
+            flow.overlook(false);
         }
-        let off = Quat::from_rotation_y(-l.yaw) * (to - v.sim.players[0].pos);
-        l.cmd.mv = if (110..230).contains(&g) { vec2(off.x, -off.z).clamp_length_max(0.6) } else { Vec2::ZERO };
-        if g == 236 {
-            (flow.scope, flow.launch) = (false, true);
+        if flow.sheet == Sheet::Landing {
+            // il puntatore passa su tre posti che si spiegano, e si ferma dove si atterra
+            use crate::sim::{outpost::Spot, places::Place};
+            let z = flow.zone.clone();
+            let find = |want: &dyn Fn(&Spot) -> bool| z.yards.iter().find(|y| want(&y.2)).map(|y| y.0);
+            let one = find(&|s| matches!(s, Spot::Only(Place::Graves | Place::Henge | Place::Mill))).unwrap_or(z.lift);
+            let two = z.nests[0].at;
+            let three = find(&|s| matches!(s, Spot::Shrine)).unwrap_or(z.town);
+            let last = z.landing(z.land * 0.4);
+            let stops = [(150, vec2(0.0, 300.0)), (190, one), (300, one), (330, two), (430, two), (460, three), (550, three), (590, last)];
+            let k = stops.iter().position(|s| s.0 > g).unwrap_or(stops.len());
+            let at = match k {
+                0 => stops[0].1,
+                k if k == stops.len() => last,
+                k => stops[k - 1].1.lerp(stops[k].1, super::motion::span(g as f32, stops[k - 1].0 as f32, stops[k].0 as f32)),
+            };
+            if flow.landing.point != Some(at) && g >= 150 {
+                (flow.landing.point, flow.dirty) = (Some(at), true);
+            }
+            flow.landing.press = g == 606;
+            if g == 690 {
+                flow.force = Some(Act::Land);
+            }
+            return;
+        }
+        // a piedi fin sul sigillo: si arriva da ponente, girando attorno ai monti
+        if (692..870).contains(&g) {
+            let u = super::motion::span(g as f32, 745.0, 855.0);
+            let w = &mut v.sim.players[0];
+            w.pos = c + vec3(-9.5 * (1.0 - u), 0.0, -11.0 - 1.65 * u);
+            w.prev = w.pos;
+            (l.yaw, l.pitch) = (-std::f32::consts::FRAC_PI_2, -0.30);
+        }
+        if g >= 700 && part() == 2 && flow.stage == Stage::Depot && flow.crash.is_none() {
+            flow.crash = Some(flow.zone.landing(flow.zone.land * 0.4));
+        }
+        if g == 930 && part() != 1 {
+            flow.take_off();
         }
         return;
     }

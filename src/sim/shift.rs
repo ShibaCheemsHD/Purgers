@@ -113,6 +113,23 @@ fn aside(p: Vec2, r: f32) -> bool {
 }
 const MORE: usize = 3;
 
+/// Il punto più vicino in cui si può atterrare: fuori dai nidi (sotto è scavato) e dentro la mappa.
+pub fn clear(p: Vec2, nests: impl Iterator<Item = (Vec2, f32)> + Clone) -> Vec2 {
+    let mut p = p;
+    for k in 0..12 {
+        for (at, r) in nests.clone() {
+            let d = p - at;
+            if d.length() < r + 10.0 {
+                // fra un nido e l'orlo non c'è posto: a ogni giro si scivola un po' di più verso il centro
+                let d = d.normalize_or(-at.normalize_or(Vec2::X)) - p.normalize_or(Vec2::ZERO) * 0.12 * k as f32;
+                p = at + d.normalize_or(Vec2::X) * (r + 10.5);
+            }
+        }
+        let q = super::gloom::hold(vec3(p.x, 0.0, p.y), 14.0);
+        p = vec2(q.x, q.z);
+    }
+    p
+}
 /// I cerchi che un nido occupa, per tenergli lontano il resto.
 pub(super) fn footprint(s: &Site) -> Vec<(Vec2, f32)> {
     let p = s.kind.plan().turn(s.dir);
@@ -133,6 +150,10 @@ fn inside(a: &[(Vec2, f32)]) -> bool {
 }
 
 impl Zone {
+    /// Dove si finisce scegliendo `p` sulla mappa.
+    pub fn landing(&self, p: Vec2) -> Vec2 {
+        clear(p, self.nests.iter().map(|n| (n.at, n.kind.plan().reach())))
+    }
     pub fn roll(seed: u32) -> Zone {
         // qualche pianta non riesce: si riprova, sempre nello stesso modo per lo stesso seme
         Zone::of(seed, Biome::ALL[seed as usize % 3])

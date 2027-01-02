@@ -64,7 +64,7 @@ pub fn run(
         // non c'è ancora: aspetta sotto il pavimento
         p.pos = START - Vec3::Y * 9.0;
         (p.prev, p.vel, p.air, p.grounded) = (p.pos, Vec3::ZERO, 1.0, false);
-        p.leap = Some(Leap::Fall { at: p.pos, vel: Vec3::Y * 50.0, t: 1.0, open: None });
+        p.leap = Some(Leap::Soar { at: p.pos, vel: Vec3::Y * 50.0, t: 1.0, beat: false });
     } else if made {
         (p.pos, p.prev, p.vel, p.leap) = (START, START, Vec3::ZERO, None);
     }

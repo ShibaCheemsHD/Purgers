@@ -1,7 +1,7 @@
-//! La zona in miniatura, viva, dentro la vasca sotto il vetro: terra vera (`Zone::shape`), case, alberi, luoghi e nidi, per
+//! La zona in miniatura, viva, che sorge sopra la mappa della guerra: terra vera (`Zone::shape`), case, alberi, luoghi e nidi, per
 //! scegliere dove schiantarsi guardando un paese e non un disegno. Si prepara in sottofondo appena la missione è scelta.
 use super::burst::Cloud;
-use super::flow::{Flow, Stage};
+use super::flow::{Flow, Sheet, Stage};
 use super::realm::{self, Piece};
 use super::scene::Scene;
 use super::smith::Smith;
@@ -29,8 +29,9 @@ use std::sync::mpsc::{Receiver, channel};
 
 /// Metri della vasca per ogni metro della zona.
 const S: f32 = launch::WIDE / ARENA;
-/// Il fondo della miniatura, e fin dove possono salire le cime: il vetro sta a zero.
-const LOW: f32 = -1.28;
+/// A che altezza sta la miniatura, e fin dove possono salire le cime. Sorge sopra il pavimento: la vasca è più stretta, e
+/// le taglierebbe via il nord e il sud.
+pub const LOW: f32 = 0.34;
 const TALL: f32 = 0.86;
 /// Case e alberi sono più grandi del vero, o dall'alto sarebbero briciole.
 const BIG: f32 = 2.7;
@@ -301,7 +302,7 @@ pub fn build(
         }
         return;
     }
-    if relief.seed != Some(flow.zone.seed) && relief.job.is_none() && flow.stage == Stage::Depot && (flow.ready() || flow.scope) {
+    if relief.seed != Some(flow.zone.seed) && relief.job.is_none() && flow.stage == Stage::Depot && (flow.ready() || flow.sheet == Sheet::Landing) {
         if let Some(e) = relief.root.take() {
             cmd.entity(e).despawn();
         }
@@ -389,8 +390,7 @@ pub fn run(
     mut parts: Query<(&Part, &mut Transform, Option<&MeshMaterial3d<Beam>>)>,
 ) {
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
-    // chi parte se la vede sotto i piedi finché non esce dal tetto
-    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone) || relief.up > 0.0 && flow.leaving();
+    let on = flow.sheet == Sheet::Landing && flow.stage == Stage::Depot && relief.ready(&flow.zone);
     relief.was = relief.up;
     relief.up = (relief.up + if on { dt / 1.15 } else { -dt / 0.30 }).clamp(0.0, 1.0);
     for mut v in &mut glass {
@@ -409,7 +409,7 @@ pub fn run(
         for k in 0..46 {
             let d = Vec2::from_angle(k as f32 * 2.4) * (k as f32 / 46.0).sqrt() * launch::WIDE * 0.95;
             let v = vec3(d.x, 0.0, d.y) * 0.25 + Vec3::Y * 0.3;
-            cloud.smoke((DOME.0 + vec3(d.x, 0.0, d.y)).with_y(-0.55), v, 3.0, 1.1, vec4(0.92, 0.80, 0.56, 0.75));
+            cloud.smoke((DOME.0 + vec3(d.x, 0.0, d.y)).with_y(0.25), v, 3.0, 1.1, vec4(0.92, 0.80, 0.56, 0.75));
         }
     }
     let base = DOME.0.with_y(LOW);

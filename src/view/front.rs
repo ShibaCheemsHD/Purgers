@@ -248,7 +248,7 @@ impl Flow {
         board.aims.clear();
         board.posts.clear();
         let me = view.sim.players[0].pos;
-        let walk = self.stage == super::flow::Stage::Depot && self.sheet == Sheet::None && view.sim.fence.is_some() && depot::on_map(me);
+        let walk = self.stage == super::flow::Stage::Depot && self.sheet == Sheet::None && view.sim.fence.is_some() && depot::on_map(me) && !depot::on_seal(me);
         if walk != self.walk {
             (self.walk, self.front.show, self.dirty) = (walk, Show::None, true);
         }
@@ -284,7 +284,7 @@ impl Flow {
                 let zone = self.ledger.war.as_ref().unwrap().zone(k);
                 self.aim(zone);
                 self.sheet = Sheet::None;
-                self.launch = true;
+                (self.launch, self.sudden) = (true, true);
                 view.pending.push(Ev::Sound(Snd::Latch, look.cam.translation, 0.8));
             }
             return;
@@ -379,10 +379,14 @@ impl Flow {
     }
     /// Si parte da dove si è.
     pub fn depart(&mut self, k: usize) {
+        self.launch = true;
+        if self.front.mission == Some(k) {
+            // già scelta: il punto di atterraggio resta
+            return;
+        }
         self.front.mission = Some(k);
         let zone = self.ledger.war.as_ref().unwrap().zone(k);
         self.aim(zone);
-        self.launch = true;
     }
     fn aim(&mut self, zone: Zone) {
         self.take_zone(zone);
@@ -468,9 +472,9 @@ fn caption(b: &Beat, name: &dyn Fn(usize) -> &'static str) -> (String, String, C
 /// Un pezzo del foglio che si muove da solo.
 #[derive(Component)]
 pub struct Fly {
-    what: Moves,
+    pub(super) what: Moves,
 }
-enum Moves {
+pub(super) enum Moves {
     /// Il pannello di destra, e la riga `k` che ci entra.
     Desk,
     Line(usize),
@@ -489,15 +493,15 @@ enum Moves {
     Tip(usize),
     /// Il sigillo della missione che vola sulla mappa.
     Seal,
-    /// Un punto del mondo, col segno che gli sta sopra.
-    Spot(Vec3),
+    /// Un segno sulla mappa dall'alto (`landing.rs`): dove, e se è quello sotto il puntatore.
+    Poi(Vec3, bool),
     /// La scritta di ciò che succede.
     Say,
 }
 /// Una faccia di una carta che si gira: `true` quella scritta.
 #[derive(Component)]
 pub struct Side(bool);
-fn fly(what: Moves) -> impl Bundle {
+pub(super) fn fly(what: Moves) -> impl Bundle {
     (Fly { what }, UiTransform::IDENTITY)
 }
 
@@ -508,73 +512,9 @@ const SEAL: Vec2 = vec2(1200.0, 420.0);
 
 /// Chi cammina sulla mappa legge solo ciò che ha attorno: a che punto è la guerra in alto, i segni delle missioni sulla
 /// terra, e la scheda della contrada sotto i piedi.
-fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
-    use super::{chart, ui::Sign};
-    let z = l.flow.zone.clone();
-    p.spawn(stage()).with_children(|p| {
-        title(l, p, "CHOOSE WHERE TO DIVE");
-        // ciò che c'è laggiù, scritto sopra la pianta; l'obiettivo più grande degli altri
-        let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), n.kind.name(), ALARM));
-        let posts = z.stations().into_iter().map(|k| (z.yards[k].0, chart::goal_icon(z.goal()), "OBJECTIVE", LAMP));
-        let beast = z.route.first().map(|p| (*p, Icon::Beast, "THE BEAST", ALARM));
-        for (at, icon, name, tone) in nests.chain(posts).chain(beast).chain([(z.lift, Icon::Lift, "WAY OUT", GRACE)]) {
-            let aimed = name == "WOMB" && z.goal() == crate::sim::quest::Goal::Purge;
-            let (tone, name) = if aimed { (LAMP, "OBJECTIVE") } else { (tone, name) };
-            let node = Node { position_type: PositionType::Absolute, left: px(-90), top: px(-62), width: px(180), align_items: AlignItems::Center, ..column(0.0) };
-            p.spawn((fly(Moves::Spot(super::launch::inked(at) - Vec3::Y * 0.55)), Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() })).with_children(|p| {
-                p.spawn(node).with_children(|p| {
-                    p.spawn(l.kit.icon(icon, if tone == LAMP { 52.0 } else { 38.0 }, tone));
-                    let tag = Node { padding: UiRect::new(px(8), px(8), px(0), px(2)), border_radius: BorderRadius::all(px(4)), ..default() };
-                    p.spawn((tag, BackgroundColor(Color::srgba(0.03, 0.02, 0.015, 0.82)))).with_children(|p| l.head(p, name, 16.0, tone));
-                });
-            });
-        }
-        // in basso a destra, quanto si cammina da lì a ciò che conta
-        let node = Node { right: px(34), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(38)), ..column(6.0) };
-        hide(l, p, node, |l, p| {
-            let goal = z.goal();
-            heading(l, p, chart::goal_icon(goal), goal.name(), "From right below you");
-            for (k, (icon, what, tone)) in [(Icon::Check, "to the objective", LAMP), (Icon::Horde, "to the nearest nest", ALARM), (Icon::Lift, "to the way out", GRACE)].into_iter().enumerate() {
-                p.spawn(row(12.0)).with_children(|p| {
-                    p.spawn(l.kit.icon(icon, 32.0, tone));
-                    p.spawn(Node { width: px(96), ..default() }).with_children(|p| _ = p.spawn((Gauge(k), l.kit.head("0 m", 24.0, tone))));
-                    l.say(p, what, 20.0, BONE);
-                });
-            }
-        });
-    });
-}
-/// Un numero che segue i passi di chi sceglie.
-#[derive(Component)]
-pub struct Gauge(usize);
-pub fn gauge(flow: Res<Flow>, view: Res<super::View>, mut all: Query<(&Gauge, &mut Text)>) {
-    if !flow.scope {
-        return;
-    }
-    let (z, at) = (&flow.zone, super::launch::ashore(view.sim.players[0].pos));
-    let goal = z.stations().into_iter().map(|k| z.yards[k].0).chain(z.route.first().copied().filter(|_| z.goal() == crate::sim::quest::Goal::Hunt));
-    let near = |it: &mut dyn Iterator<Item = Vec2>| it.map(|p| p.distance(at)).min_by(f32::total_cmp);
-    let nests = near(&mut z.nests.iter().map(|n| n.at));
-    for (g, mut t) in &mut all {
-        let far = match g.0 {
-            // dove non c'è un posto, l'obiettivo sono i nidi
-            0 => near(&mut goal.clone()).or(nests),
-            1 => nests,
-            2 => Some(z.lift.distance(at)),
-            _ => None,
-        };
-        let say = far.map_or("-".into(), |f| format!("{:.0} m", (f / 5.0).round() * 5.0));
-        if t.0 != say {
-            t.0 = say;
-        }
-    }
-}
 pub fn walk(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     let f = &l.flow.front;
     let (foot, here) = (f.foot, l.flow.here());
-    if l.flow.scope {
-        return scope(l, p);
-    }
     let Some(w) = l.flow.ledger.war.clone() else {
         p.spawn(stage()).with_children(|p| {
             title(l, p, "WAR ROOM");
@@ -662,11 +602,11 @@ pub fn page(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     });
 }
 /// Una striscia di cuoio con dentro qualcosa.
-fn hide(l: &mut Leaf, p: &mut ChildSpawnerCommands, node: Node, f: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands)) {
+pub(super) fn hide(l: &mut Leaf, p: &mut ChildSpawnerCommands, node: Node, f: impl FnOnce(&mut Leaf, &mut ChildSpawnerCommands)) {
     let skin = l.skin(Panel::plate(1.0));
     p.spawn((skin, node)).with_children(|p| f(l, p));
 }
-fn title(l: &mut Leaf, p: &mut ChildSpawnerCommands, s: &str) {
+pub(super) fn title(l: &mut Leaf, p: &mut ChildSpawnerCommands, s: &str) {
     p.spawn(spot(34.0, 22.0, 900.0, 80.0)).with_children(|p| l.sash(p, s, 36.0, 80.0));
 }
 fn shaded(l: &Leaf, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f32, c: Color) {
@@ -803,7 +743,7 @@ fn line(l: &mut Leaf, p: &mut ChildSpawnerCommands, k: usize, on: bool, band: Co
     });
 }
 /// Quanti demoni ci sono: tre facce, piene o vuote.
-fn horde(l: &Leaf, p: &mut ChildSpawnerCommands, crowd: u8, size: f32, full: Color, none: Color) {
+pub(super) fn horde(l: &Leaf, p: &mut ChildSpawnerCommands, crowd: u8, size: f32, full: Color, none: Color) {
     p.spawn(row(0.0)).with_children(|p| {
         for i in 0..3 {
             p.spawn(l.kit.icon(Icon::Flayed, size, if i < crowd.max(1) { full } else { none }));
@@ -821,7 +761,7 @@ fn stake(l: &Leaf, p: &mut ChildSpawnerCommands, icon: Icon, head: &str, say: &s
     });
 }
 /// Il bottone grande in fondo al pannello.
-fn go(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, s: &str) {
+pub(super) fn go(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, s: &str) {
     let at = free(|n| (n.left, n.right, n.bottom) = (px(34), px(36), px(26)));
     p.spawn(at).with_children(|p| {
         let node = Node { width: percent(100), height: px(72), justify_content: JustifyContent::Center, padding: UiRect::bottom(px(6)), ..row(14.0) };
@@ -832,7 +772,7 @@ fn go(l: &mut Leaf, p: &mut ChildSpawnerCommands, act: Act, s: &str) {
     });
 }
 /// Il titolo di ciò che si è scelto: figura grande, nome, dove.
-fn heading(l: &mut Leaf, p: &mut ChildSpawnerCommands, icon: Icon, name: &str, place: &str) {
+pub(super) fn heading(l: &mut Leaf, p: &mut ChildSpawnerCommands, icon: Icon, name: &str, place: &str) {
     p.spawn(row(14.0)).with_children(|p| {
         p.spawn(l.kit.icon(icon, 92.0, LAMP));
         p.spawn(column(0.0)).with_children(|p| {
@@ -1117,13 +1057,13 @@ pub fn animate(
     mut all: Query<(&Fly, &mut UiTransform, Option<&Children>)>,
     mut sides: Query<(&Side, &mut Visibility)>,
 ) {
-    if flow.sheet != Sheet::Table && !flow.walk {
+    if !matches!(flow.sheet, Sheet::Table | Sheet::Landing) && !flow.walk {
         return;
     }
     let f = &flow.front;
     let t = f.clock;
     let half = window.size() * 0.5 / ui.0;
-    let (pose, fov) = if flow.walk {
+    let (pose, fov) = if flow.walk || flow.sheet == Sheet::Landing {
         (*cam.0, if let Projection::Perspective(p) = cam.1 { p.fov } else { 1.25 })
     } else {
         board.shot()
@@ -1182,11 +1122,12 @@ pub fn animate(
                 at = project(k) + vec2(0.0, -16.0 - 5.0 * big - hop - 90.0 * (1.0 - e));
                 size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.3 || !seen(k) { 0.0 } else { 0.82 + 0.26 * big });
             }
-            Moves::Spot(p) => {
+            Moves::Poi(p, big) => {
                 let v = pose.rotation.inverse() * (p - pose.translation);
-                let ahead = v.z < -0.8 && v.x.abs() < -v.z * 1.7;
                 at = vec2(800.0, 450.0) + vec2(v.x, -v.y) / (-v.z).max(0.1) / (fov * 0.5).tan() * half.y;
-                size = Vec2::splat(if ahead { (7.0 / -v.z).clamp(0.55, 1.05) } else { 0.0 });
+                // si leggono a miniatura ferma
+                let here = flow.landing.shot().translation.distance(pose.translation) < 0.5;
+                size = if here { Vec2::splat(if big { 1.3 } else { 1.0 }) } else { Vec2::ZERO };
             }
             Moves::Tip(k) => {
                 let q = project(k);

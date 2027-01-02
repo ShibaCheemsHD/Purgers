@@ -1,7 +1,7 @@
 //! I fogli che si aprono sopra al gioco: menu, pausa, opzioni, comandi, tavolo della zona, rastrelliera, banco dei
 //! miracoli, rapporto. Qui si disegnano; cosa fa ogni voce lo decide `flow.rs`.
 use super::board::Board;
-use super::{bench, front};
+use super::{bench, front, landing};
 use super::flow::{Act, Ask, Flow, Sheet, Stage};
 use super::icons::Icon;
 use super::opts::{KEYS, LIST, Opts, name};
@@ -242,7 +242,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
     // il deposito resta in vista dietro al menu; altrove si scurisce, perché ciò che si legge venga prima
     let dark = match sheet {
         // la mappa della guerra È il foglio
-        Sheet::Main | Sheet::Table | Sheet::None => 0.0,
+        Sheet::Main | Sheet::Table | Sheet::Landing | Sheet::None => 0.0,
         Sheet::Wonders | Sheet::Wonder => 0.80,
         _ => 0.66,
     };
@@ -268,6 +268,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
             Sheet::Wonder => bench::one(l, p),
             Sheet::Table => front::page(l, p, war),
             Sheet::Rack => rack(l, p),
+            Sheet::Landing => landing::page(l, p),
             Sheet::None => front::walk(l, p, war),
         }
     });

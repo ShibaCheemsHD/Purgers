@@ -5,6 +5,7 @@ use super::opts::{self, Do, Opts};
 use super::sheet::{Row, Track};
 use super::board::Board;
 use super::front::Front;
+use super::landing::Landing;
 use super::{Look, View, prova};
 use crate::sim::deck::Wonder;
 use crate::sim::depot::{self, Stop};
@@ -44,6 +45,8 @@ pub enum Sheet {
     Wonder,
     Table,
     Rack,
+    /// La mappa dall'alto, dove si sceglie il punto di atterraggio.
+    Landing,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ask {
@@ -84,6 +87,8 @@ pub enum Act {
     /// Compra un miracolo; compra o monta una modifica.
     Buy(Wonder),
     Fit(Mod),
+    /// Il punto di atterraggio va bene così.
+    Land,
     /// Dal rapporto: al tavolo della guerra, a vedere che cosa è cambiato.
     Front,
 }
@@ -118,7 +123,7 @@ pub struct Flow {
     pub stage: Stage,
     pub sheet: Sheet,
     /// Da che foglio si è arrivati alle opzioni.
-    from: Sheet,
+    came: Sheet,
     /// Secondi da quando è cominciata questa fase.
     pub t: f32,
     pub zone: Zone,
@@ -155,11 +160,13 @@ pub struct Flow {
     pub force: Option<Act>,
     /// La missione è scelta e confermata: si parte.
     pub launch: bool,
-    /// Si sta scegliendo dove schiantarsi, sulla pianta stesa sotto la cupola; e il punto scelto.
-    pub scope: bool,
+    /// Dove si è scelto di atterrare, e la mappa dall'alto su cui si sceglie; `sudden` = ci si arriva dal tavolo, già in alto.
     pub crash: Option<Vec2>,
-    /// Da quanto ci si è buttati nella miniatura; zero finché si sta appesi sopra.
+    pub landing: Landing,
+    pub sudden: bool,
+    /// Da quanto si è saltati dal sigillo, e da dove; zero finché si sta chini ad aspettare.
     pub dive: f32,
+    pub from: Vec3,
     /// Si cammina sulla mappa della guerra: le scritte stanno attorno a chi cammina.
     pub walk: bool,
     pub spoils: f32,
@@ -187,7 +194,7 @@ impl Flow {
         Flow {
             stage: if range { Stage::Range } else { Stage::Menu },
             sheet: if range { Sheet::None } else { Sheet::Main },
-            from: Sheet::Main,
+            came: Sheet::Main,
             t: 0.0,
             zone,
             ledger,
@@ -195,9 +202,11 @@ impl Flow {
             spoils: 1.0,
             force: None,
             launch: false,
-            scope: false,
             crash: None,
+            landing: Landing::default(),
+            sudden: false,
             dive: 0.0,
+            from: Vec3::ZERO,
             walk: false,
             kept: None,
             keeps: !scripted,
@@ -244,7 +253,7 @@ impl Flow {
     }
     /// La prossima discesa si fa qui.
     pub fn take_zone(&mut self, zone: Zone) {
-        (self.job, self.baked, self.picked, self.zone) = (None, None, 0.0, zone);
+        (self.job, self.baked, self.picked, self.zone, self.crash) = (None, None, 0.0, zone, None);
     }
     /// La stessa missione da un'altra parte: questa pianta non riesce.
     fn another(&mut self) {
@@ -253,11 +262,24 @@ impl Flow {
         (z.brief, z.rank) = (brief, rank);
         self.take_zone(z);
     }
-    /// Si sta tuffando nella miniatura.
-    pub fn leaving(&self) -> bool {
-        self.stage == Stage::Drop && !self.range || self.launch
+    /// Si apre la mappa dall'alto.
+    pub fn overlook(&mut self, sudden: bool) {
+        self.open(Sheet::Landing);
+        (self.t, self.toured, self.sudden) = (0.0, true, sudden);
     }
-    /// Ci si può buttare: la missione è scelta. Nelle prove automatiche la zona c'è già.
+    /// Si sta partendo dal sigillo.
+    pub fn leaving(&self) -> bool {
+        self.stage == Stage::Drop && !self.range
+    }
+    /// Via tutti dal sigillo.
+    pub fn take_off(&mut self) {
+        self.range = false;
+        if self.job.is_none() && self.baked.is_none() {
+            self.job = Some(Job::start(Order::Shift(self.zone.clone())));
+        }
+        self.go(Stage::Drop);
+    }
+    /// La missione è scelta. Nelle prove automatiche la zona c'è già.
     pub fn ready(&self) -> bool {
         self.front.mission.is_some() || !self.keeps
     }
@@ -371,13 +393,13 @@ pub fn run(
         Sheet::Pause if esc => flow.sheet = Sheet::None,
         Sheet::Options | Sheet::Keys if esc => {
             opts.save();
-            flow.open(flow.from)
+            flow.open(flow.came)
         }
         Sheet::Sure(Ask::Reset) if esc => flow.open(Sheet::Options),
         Sheet::Sure(Ask::Retreat) if esc => flow.open(Sheet::Table),
         Sheet::Sure(_) if esc => flow.open(Sheet::Pause),
         Sheet::Wonder if esc => flow.wonders(),
-        Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
+        Sheet::Wonders | Sheet::Table | Sheet::Rack | Sheet::Landing if esc || hand => {
             opts.save();
             flow.sheet = Sheet::None;
         }
@@ -391,8 +413,8 @@ pub fn run(
         let spots: Vec<_> = rows.iter().map(|r| (r.0.k, r.2.translation, r.1.size)).collect();
         let mut step = None;
         let (left, right) = (go(KeyCode::ArrowLeft, KeyCode::KeyA), go(KeyCode::ArrowRight, KeyCode::KeyD));
-        if flow.listing() {
-            // qui i tasti li prende il pannello, più sotto
+        if flow.listing() || flow.sheet == Sheet::Landing {
+            // qui i tasti li prende il pannello, o spostano la mappa
         } else if go(KeyCode::ArrowDown, KeyCode::KeyS) {
             step = Some(Vec2::Y);
         } else if go(KeyCode::ArrowUp, KeyCode::KeyW) {
@@ -513,7 +535,7 @@ pub fn run(
             }
             Act::Open(s) => {
                 if !matches!(s, Sheet::Sure(_)) {
-                    flow.from = flow.sheet;
+                    flow.came = flow.sheet;
                 }
                 flow.open(s);
             }
@@ -581,8 +603,12 @@ pub fn run(
                     Sheet::Sure(Ask::Reset) => flow.open(Sheet::Options),
                     Sheet::Sure(Ask::Retreat) => flow.open(Sheet::Table),
                     Sheet::Sure(_) => flow.open(Sheet::Pause),
-                    _ => flow.open(flow.from),
+                    _ => flow.open(flow.came),
                 }
+            }
+            Act::Land => {
+                flow.sheet = Sheet::None;
+                view.pending.push(Ev::Sound(Snd::Latch, at, 0.8));
             }
             Act::Turn(k) => {
                 opts.turn(k, by);
@@ -632,27 +658,32 @@ pub fn run(
         // al campo prova il banco si apre dovunque: è lì che si provano tutti
         flow.open(Sheet::Wonders);
     }
-    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
+    if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack | Sheet::Landing) {
         flow.picked += dt;
         // la zona si costruisce mentre si gira per il deposito
         if flow.ready() && flow.picked > 1.0 && flow.job.is_none() && flow.baked.is_none() && !flow.block {
             flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
         }
         let near = view.sim.stop();
-        if flow.scope && (!flow.ready() || flow.sheet != Sheet::None || near != Some(Stop::Map)) {
-            (flow.scope, flow.dirty) = (false, true);
-        }
-        if flow.scope && keys.just_pressed(opts.key(Do::Map)) {
-            (flow.scope, flow.dirty) = (false, true);
-        } else if flow.walk && flow.sheet == Sheet::None && keys.just_pressed(opts.key(Do::Map)) {
-            flow.open(Sheet::Table);
-            (flow.t, flow.toured) = (0.0, true);
+        if flow.walk && flow.sheet == Sheet::None && keys.just_pressed(opts.key(Do::Map)) {
+            if flow.ready() {
+                flow.overlook(false);
+            } else {
+                flow.open(Sheet::Table);
+                (flow.t, flow.toured) = (0.0, true);
+            }
         }
         if std::mem::take(&mut look.hand) {
             match near {
-                Some(Stop::Map) if flow.scope => {
-                    let p = super::launch::ashore(view.sim.players[0].pos);
-                    (flow.crash, flow.launch, flow.scope, flow.dirty) = (Some(p), true, false, true);
+                // tutti sul sigillo, e si sa dove si va: si parte
+                Some(Stop::Seal) => {
+                    let (here, all) = view.sim.gathered();
+                    let at = depot::SEAL.0;
+                    if flow.ready() && flow.crash.is_some() && here == all {
+                        flow.take_off();
+                    } else {
+                        view.pending.push(Ev::Sound(Snd::Wood, at, 0.6));
+                    }
                 }
                 Some(Stop::Map) if let Some(k) = flow.here() => flow.depart(k),
                 Some(Stop::Map) => {
@@ -680,23 +711,18 @@ pub fn run(
                 None => {}
             }
         }
-        // la missione è scelta: prima di partire si sceglie dove cadere. Le prove automatiche partono e basta
-        if flow.launch && flow.crash.is_none() && !scripted && near == Some(Stop::Map) {
-            (flow.launch, flow.scope, flow.dirty) = (false, true, true);
-            let at = view.sim.players[0].pos;
-            view.pending.push(Ev::Sound(Snd::Wood, at, 0.9));
-        }
+        // la missione è scelta: adesso si sceglie dove atterrare. Le prove automatiche partono e basta
         if flow.stage == Stage::Depot && std::mem::take(&mut flow.launch) && flow.ready() {
-            flow.range = false;
-            if flow.job.is_none() && flow.baked.is_none() {
-                flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
+            if scripted {
+                flow.take_off();
+            } else {
+                let sudden = flow.sudden;
+                flow.overlook(sudden);
             }
-            let at = view.sim.players[0].pos;
-            view.pending.push(Ev::Sound(Snd::Whoosh, at, 1.4));
-            flow.go(Stage::Drop);
         }
+        flow.sudden &= flow.sheet == Sheet::Landing;
     }
-    let ready = flow.stage == Stage::Drop && if flow.range { flow.t > PLUNGE } else { flow.dive > super::launch::DIVE };
+    let ready = flow.stage == Stage::Drop && if flow.range { flow.t > PLUNGE } else { flow.dive > super::launch::OUT };
     if let Some(j) = &flow.job {
         match j.news(flow.block && flow.stage == Stage::Drop && flow.t > 0.9) {
             News::Wait => {}
@@ -728,8 +754,12 @@ pub fn run(
                 (p.kit.spare_tank, p.kit.spare_drum) = (p.kit.spare_tank * 2, p.kit.spare_drum * 2);
             }
             if let Some(c) = flow.crash.take().filter(|_| !flow.range) {
-                // si continua a guardare dove si guardava sulla miniatura
-                view.sim.launch_fall(0, c, look.yaw);
+                // chi arriva con altri atterra accanto a loro, non sopra
+                for i in 0..view.sim.players.len() {
+                    let side = if i == 0 { Vec2::ZERO } else { Vec2::from_angle(i as f32 * 2.1) * 6.0 };
+                    view.sim.launch_fall(i, c + side);
+                }
+                look.pitch = -0.95;
             }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;

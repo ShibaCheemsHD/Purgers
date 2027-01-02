@@ -1981,15 +1981,16 @@ mod turno {
 
     /// Il Tuffo va dove si guarda, non finisce nei nidi, e picchia secondo quando si aprono le ali.
     #[test]
-    fn il_tuffo_cade_dove_si_guarda() {
+    fn si_atterra_dove_si_e_scelto() {
         let mut w = zone(3);
-        let at = w.shift.as_ref().unwrap().zone.land * 0.5;
-        let fall = |w: &mut World, at: Vec2, pitch: f32, brink: f32| {
-            w.launch_fall(0, at, 0.0);
+        let z = w.shift.as_ref().unwrap().zone.clone();
+        let fall = |w: &mut World, to: Vec2, mv: Vec2, brink: f32| {
+            w.launch_fall(0, to);
+            let yaw = w.players[0].yaw;
             let (mut last, mut n) = (w.players[0].pos, 0);
             while w.players[0].leap.is_some() {
                 let high = last.y - w.soil.at(last);
-                w.step(&[Input { pitch, jump: high < brink, ..Default::default() }]);
+                w.step(&[Input { yaw, mv, jump: high < brink, ..Default::default() }]);
                 let p = w.players[0].pos;
                 assert!(p.distance(last) < 4.0, "salta: {last} {p}");
                 (last, n) = (p, n + 1);
@@ -1997,24 +1998,26 @@ mod turno {
             }
             (last, n as f32 * DT)
         };
-        let before = w.soil.at(vec3(at.x, 0.0, at.y));
-        let (p, t) = fall(&mut w, at, -1.5, miracle::BRINK);
-        println!("a piombo: {t:.1} s, a {:.1} m", Vec2::new(p.x, p.z).distance(at));
-        assert!(t < 7.0 && Vec2::new(p.x, p.z).distance(at) < 30.0);
-        idle(&mut w, 60);
-        let _ = before;
-        assert!(w.players[0].hp == 100.0 && !w.players[0].drop && w.players[0].limp.is_none());
-        // guardando avanti si va avanti
-        let (p, t) = fall(&mut w, at, -0.7, miracle::BRINK);
-        println!("in avanti: {t:.1} s, {:.0} m", at.y - p.z);
-        assert!(at.y - p.z > 150.0, "{}", at.y - p.z);
-        // su un nido si scivola di fianco; e aprendo presto non si rompe niente
-        let (c, r) = w.nests.iter().find(|n| !n.lone()).map(|n| (n.at, n.reach)).unwrap();
-        let (p, t) = fall(&mut w, Vec2::new(c.x, c.z), -1.5, 170.0);
-        println!("sul nido: {t:.1} s, a {:.0} m su {r:.0}", (p - c).with_y(0.0).length());
-        assert!((p - c).with_y(0.0).length() > r);
+        let off = |p: Vec3, to: Vec2| Vec2::new(p.x, p.z).distance(to);
+        // in mezzo, verso l'orlo, sopra un nido: sempre dove dice la mappa
+        for to in [z.land * 0.5, z.lift, Vec2::new(600.0, -560.0), z.nests[0].at, z.town] {
+            let to = z.landing(to);
+            let (p, t) = fall(&mut w, to, Vec2::ZERO, miracle::BRINK);
+            println!("{to}: {t:.1} s, a {:.1} m", off(p, to));
+            assert!(t < 8.0 && off(p, to) < 4.0, "voleva {to}, è finito in {p}");
+            assert!(w.players[0].hp == 100.0 && w.players[0].limp.is_none());
+            idle(&mut w, 60);
+        }
+        // coi tasti si corregge, ma non di più di così
+        let to = z.landing(z.land * 0.5);
+        let (p, _) = fall(&mut w, to, Vec2::X, miracle::BRINK);
+        assert!((25.0..46.0).contains(&off(p, to)), "{}", off(p, to));
+        // ali aperte subito: si plana fino allo stesso punto
+        let (p, t) = fall(&mut w, to, Vec2::ZERO, 900.0);
+        println!("planando: {t:.1} s, a {:.1} m", off(p, to));
+        assert!(off(p, to) < 4.0);
         // chi non apre si pianta, ma si rialza intero
-        fall(&mut w, at, -1.5, -1.0);
+        fall(&mut w, to, Vec2::ZERO, -1.0);
         assert!(w.players[0].limp.is_some());
         idle(&mut w, 400);
         assert!(w.players[0].limp.is_none() && w.players[0].hp > 99.0, "{}", w.players[0].hp);
