@@ -66,6 +66,15 @@ fn shell(s: &mut Smith) {
             if k >= 2 {
                 altar(s, k);
             }
+            if k == 0 {
+                // ai lati della porta, due croci più strette: chi esce ce le ha davanti
+                for x in [-6.1f32, 6.1] {
+                    for (c, w) in [(vec3(x, 4.9, 0.24), vec3(0.20, 2.6, 0.08)), (vec3(x, 5.9, 0.24), vec3(0.85, 0.20, 0.08))] {
+                        s.bx(c - Vec3::Z * 0.04, w + vec3(0.05, 0.05, -0.04), 0.0, mat::EMBER);
+                        s.bx(c, w, 0.02, mat::CAST);
+                    }
+                }
+            }
         });
     }
     // volta bassa di travi di ferro, e le catene
@@ -84,7 +93,7 @@ fn shell(s: &mut Smith) {
         chain(s, c + vec3(a.cos() * 2.5, HIGH, a.sin() * 2.5), WHEEL);
     }
     // lastre nere consumate, e in mezzo la stella di marmo rosso chiusa in due cerchi d'ottone: nessuna luce da sotto
-    s.bx(c - Vec3::Y * 0.11, vec3(h, 0.05, h), 0.0, mat::CAST);
+    s.bx(c - Vec3::Y * 0.11, vec3(h + 0.3, 0.05, h + 0.3), 0.0, mat::CAST);
     let (n, step) = (11, h * 2.0 / 11.0);
     for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
         let worn = 0.008 * ((i * 7 + j * 13) % 5) as f32;
@@ -298,6 +307,7 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         cmd.spawn((Scene, Part::Ember, glow(BLOOD, 0.0, 10.0), Transform::from_translation(CLUB.0 + vec3(0.0, 6.6, z * 6.6))));
         cmd.spawn((Scene, Part::Ember, glow(COALS, 0.0, 9.0), Transform::from_translation(DECKS + vec3(1.9, 2.6, z * 4.4))));
     }
+    cmd.spawn((Scene, Part::Ember, glow(BLOOD, 0.0, 13.0), Transform::from_translation(CLUB.0 + vec3(6.4, 5.2, 0.0))));
     cmd.spawn((Scene, glow(vec3(1.0, 0.60, 0.30), 600_000.0, 6.0), Transform::from_translation(DECKS + vec3(1.3, 3.0, 0.0))));
 }
 
@@ -362,7 +372,7 @@ pub fn pulse(
             }
             Part::Ember => {
                 if let Some(mut l) = lamp {
-                    l.intensity = 2.6e6 * (0.45 + on * (0.25 + 0.65 * heave * (0.4 + 0.6 * hard)));
+                    l.intensity = 4.2e6 * (0.45 + on * (0.25 + 0.65 * heave * (0.4 + 0.6 * hard)));
                 }
             }
             Part::Shaft => {
@@ -432,8 +442,8 @@ fn flames(cloud: &mut Cloud, decks: &Decks, now: f32, was: &mut (f32, f32, f32))
     }
     if step {
         // fumo d'incenso: resta alle ginocchia
-        let (a, r) = (cloud.r() * TAU, 2.0 + 5.2 * cloud.r());
-        let at = CLUB.0 + vec3(a.cos() * r, 0.10, a.sin() * r);
-        cloud.smoke(at, vec3(-a.sin(), 0.02, a.cos()) * 0.5, 2.0, 2.6, vec4(0.34, 0.22, 0.20, 0.20));
+        let (a, r) = (cloud.r() * TAU, 4.4 + 2.8 * cloud.r());
+        let at = CLUB.0 + vec3(a.cos() * r, 0.75, a.sin() * r);
+        cloud.smoke(at, vec3(-a.sin(), 0.02, a.cos()) * 0.5, 1.5, 2.4, vec4(0.42, 0.20, 0.16, 0.10));
     }
 }
