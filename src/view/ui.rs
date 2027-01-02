@@ -337,6 +337,8 @@ impl Sign for Arm {
             Arm::Eclipse => Icon::Eclipse,
             Arm::Jack => Icon::Jack,
             Arm::Founder => Icon::Founder,
+            Arm::Surge => Icon::Surge,
+            Arm::Snare => Icon::Snare,
             _ => Icon::Boiler,
         }
     }

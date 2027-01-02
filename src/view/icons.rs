@@ -55,9 +55,12 @@ pub enum Icon {
     Eclipse,
     Jack,
     Founder,
+    // le classi dell'aureola
+    Surge,
+    Snare,
 }
 impl Icon {
-    pub const COUNT: usize = Icon::Founder as usize + 1;
+    pub const COUNT: usize = Icon::Snare as usize + 1;
 }
 pub const WOOD: &[u8] = include_bytes!("../../assets/icone.png");
 /// I tre modi di stampare un segno.

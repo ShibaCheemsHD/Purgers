@@ -36,8 +36,12 @@ pub enum Model {
     Pipe,
     /// Un brandello di carne, lungo 1 verso l'alto: teso fra le mandibole e la ferita, o in bocca.
     Shred,
+    /// Uno spicchio della lama dell'Onda, un pezzo di corda del Cappio, e le zolle: `true` ha l'erba sopra.
+    Scythe,
+    Cord,
+    Clod(u8, bool),
 }
-const MODELS: [Model; 23] = [
+const MODELS: [Model; 31] = [
     Model::Coal,
     Model::Stone(0),
     Model::Stone(1),
@@ -61,6 +65,14 @@ const MODELS: [Model; 23] = [
     Model::Wing(false),
     Model::Wing(true),
     Model::Shred,
+    Model::Scythe,
+    Model::Cord,
+    Model::Clod(0, false),
+    Model::Clod(1, false),
+    Model::Clod(2, false),
+    Model::Clod(0, true),
+    Model::Clod(1, true),
+    Model::Clod(2, true),
 ];
 
 /// Chi si vede in questo fotogramma. Chi disegna i miracoli lo riempie, `show` lo svuota.
@@ -91,6 +103,9 @@ pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
 pub fn shape(m: Model) -> Mesh {
     let mut s = Smith::default();
     match m {
+        Model::Scythe => return super::arsenal::scythe(),
+        Model::Cord => return super::arsenal::cord(),
+        Model::Clod(k, grass) => return super::arsenal::clod(k as usize, if grass { mat::GRASS } else { mat::PLOW }),
         Model::Crow => crow(&mut s),
         Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
         Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
@@ -126,19 +141,6 @@ pub fn shape(m: Model) -> Mesh {
         }
     }
     s.done()
-}
-/// Il colore con cui lo mostra il banco (`banco.rs`), che non ha la pelle vera.
-#[cfg(test)]
-pub fn tone(m: Model) -> Vec3 {
-    match m {
-        Model::Coal => vec3(0.95, 0.42, 0.10),
-        Model::Stone(_) | Model::Tooth => vec3(0.52, 0.47, 0.42),
-        Model::Clot => vec3(0.70, 0.03, 0.05),
-        Model::Ooze => vec3(0.45, 0.85, 0.05),
-        Model::Pipe => vec3(0.85, 0.65, 0.25),
-        Model::Crow | Model::Inner(_) | Model::Outer(_) => vec3(0.10, 0.10, 0.13),
-        _ => vec3(0.50, 0.42, 0.12),
-    }
 }
 
 /// Un corpo tondo e irregolare di raggio uno: ognuno col suo materiale e le sue gobbe.

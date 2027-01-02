@@ -186,6 +186,8 @@ pub struct Gait {
     held: Arm,
     old: Arm,
     swap: f32,
+    /// Quanto dura il cambio in corso.
+    brisk: f32,
     feet: [Foot; 2],
     /// Sta frenando: il passo in corso diventa quello che ferma il corpo.
     halt: bool,
@@ -562,16 +564,18 @@ impl Gait {
         let lame = (self.sore[1] > self.sore[0]) as usize;
         if c.arm != self.held {
             // dal punto in cui è arrivato il cambio: chi scorre in fretta le armi non riparte da capo
-            if self.swap > SWAP * 0.42 {
+            if self.swap > self.brisk * 0.42 {
                 (self.old, self.swap) = (self.held, 0.0);
             }
+            // la mischia e l'aureola escono al volo
+            self.brisk = SWAP * if c.arm.melee() || c.arm.ring() { 0.36 } else { 1.0 };
             self.held = c.arm;
         }
         self.swap += dt;
-        let away = self.swap < SWAP * 0.42;
+        let away = self.swap < self.brisk * 0.42;
         let shown = if away { self.old } else { c.arm };
         // 1 = arma abbassata al fianco, a metà del cambio
-        let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
+        let stow = span(self.swap, 0.0, self.brisk * 0.42) * (1.0 - span(self.swap, self.brisk * 0.42, self.brisk * 1.15));
         let blade = shown == Arm::Scraper;
         let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.slam.is_some();
         let up = if p.air > 0.09 && !p.grounded { 1.0 } else { 0.0 };

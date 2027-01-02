@@ -117,7 +117,7 @@ pub struct Ledger {
     parts: u8,
     pub mods: Mods,
     /// Le tre armi che si porta in missione.
-    pub load: [Arm; 3],
+    pub load: [Arm; 4],
     /// Medaglie da spendere e colombe da mandare.
     pub medals: u32,
     pub eyes: u32,
@@ -246,7 +246,7 @@ fn la_paga_si_salva_e_si_spende() {
     assert!(!l.take(Mod::Bore) && l == was);
     l.war = Some(War::new(2, 77, None));
     l.stale = Some(Finale::Belfry);
-    l.load = [Arm::Mixer, Arm::Grasp, Arm::Founder];
+    l.load = [Arm::Mixer, Arm::Grasp, Arm::Founder, Arm::Snare];
     assert_eq!(Ledger::load(&l.save()), l);
     // rimontarla o toglierla non costa
     assert!(l.take(Mod::Teeth) && l.bank == was.bank && !l.mods.has(Mod::Teeth));

@@ -5,13 +5,19 @@ use super::motion::{blend, span};
 use super::tools::{Moves, PARTS};
 use crate::sim::Arm;
 use crate::sim::arms::Kit;
+use crate::sim::aureole::LOAD;
+use super::arsenal::HOOP;
 use bevy::math::{EulerRot, Mat3, Quat, Vec3, vec3};
 use bevy::prelude::Transform;
 use std::f32::consts::{PI, TAU};
 
 /// Il modello di un'arma nuova.
 pub fn made(arm: Arm) -> Option<Made> {
-    arm.nth().map(|k| Made::ALL[k])
+    match arm {
+        Arm::Surge => Some(Made::Halo),
+        Arm::Snare => Some(Made::Lasso),
+        _ => arm.nth().map(|k| Made::ALL[k]),
+    }
 }
 /// Una presa: dove sta il palmo, verso dove guarda, verso dove vanno le dita. `side` 1 = destra.
 fn lay(at: Vec3, palm: Vec3, tips: Vec3, side: f32) -> Transform {
@@ -44,6 +50,8 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
         q.with_translation(q.rotation * super::suit::PALM)
     };
     match arm {
+        // come un volante: una mano per parte, il pollice sopra
+        Arm::Surge | Arm::Snare => [lay(Vec3::ZERO, vec3(-1.0, 0.25, 0.0), vec3(-0.15, -0.55, -0.85), 1.0), lay(vec3(-2.0 * HOOP, 0.0, 0.0), vec3(1.0, 0.25, 0.0), vec3(0.15, -0.55, -0.85), -1.0)],
         Arm::Mixer => [at(vec3(0.0, -0.140, 0.079), up - 0.23), at(vec3(0.0, -0.175, -0.337), up)],
         Arm::Seraph => [at(vec3(0.0, -0.080, 0.043), up - 0.21), at(vec3(-0.040, -0.100, 0.020), up - 0.21)],
         Arm::Storm => [at(vec3(0.0, -0.082, 0.043), up - 0.21), at(vec3(-0.040, -0.102, 0.020), up - 0.21)],
@@ -56,6 +64,7 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
 }
 pub fn play(arm: Arm) -> [f32; 2] {
     match arm {
+        Arm::Surge | Arm::Snare => [0.3, 0.3],
         Arm::Mixer => [0.45, 1.4],
         Arm::Grasp => [0.0, 0.6],
         Arm::Founder => [0.0, 0.0],
@@ -65,6 +74,7 @@ pub fn play(arm: Arm) -> [f32; 2] {
 }
 pub fn bulk(arm: Arm) -> &'static [(Vec3, f32)] {
     match arm {
+        Arm::Surge | Arm::Snare => const { &[(vec3(-HOOP, 0.0, -HOOP), 0.05), (vec3(-HOOP, 0.0, HOOP), 0.05)] },
         Arm::Mixer => const { &[(vec3(0.0, 0.08, 0.06), 0.13), (vec3(0.0, 0.08, -0.37), 0.20)] },
         Arm::Jack => const { &[(vec3(0.0, 0.0, 0.10), 0.08), (vec3(0.0, 0.0, -0.12), 0.09), (vec3(0.0, 0.0, -0.40), 0.14)] },
         Arm::Grasp | Arm::Founder => const { &[(vec3(0.0, 0.0, 0.10), 0.09)] },
@@ -73,6 +83,7 @@ pub fn bulk(arm: Arm) -> &'static [(Vec3, f32)] {
 }
 pub fn tip(arm: Arm) -> Vec3 {
     match arm {
+        Arm::Surge | Arm::Snare => vec3(-HOOP, 0.0, -HOOP),
         Arm::Mixer => vec3(0.0, 0.14, -0.74),
         Arm::Seraph => vec3(0.0, 0.030, -0.35),
         Arm::Storm => vec3(0.0, 0.030, -0.50),
@@ -86,6 +97,12 @@ pub fn tip(arm: Arm) -> Vec3 {
 /// Prima persona, nello spazio di chi guarda: al fianco, in mira, di corsa. Dove sta l'arma; giro, alzata, inclinazione.
 pub fn poses(arm: Arm) -> Option<[[Vec3; 2]; 3]> {
     Some(match arm {
+        // davanti al petto, inclinata: si vede tutto l'anello
+        Arm::Surge | Arm::Snare => [
+            [vec3(HOOP, -0.30, -0.66), vec3(0.0, 0.42, 0.0)],
+            [vec3(HOOP, -0.28, -0.66), vec3(0.0, 0.36, 0.0)],
+            [vec3(HOOP, -0.42, -0.58), vec3(0.10, 0.20, 0.0)],
+        ],
         Arm::Mixer => [
             [vec3(0.36, -0.37, -0.74), vec3(0.200, 0.030, -0.10)],
             [vec3(0.27, -0.39, -0.74), vec3(0.070, 0.035, -0.04)],
@@ -124,6 +141,7 @@ pub fn poses(arm: Arm) -> Option<[[Vec3; 2]; 3]> {
 /// Quanto pesa: svelta ad arrivare in posa, e quanto passa oltre.
 pub fn heft(arm: Arm) -> Option<(f32, f32)> {
     Some(match arm {
+        Arm::Surge | Arm::Snare => (15.0, 0.62),
         Arm::Mixer => (12.0, 0.66),
         Arm::Seraph | Arm::Storm | Arm::Eclipse => (17.0, 0.62),
         Arm::Grasp => (19.0, 0.60),
@@ -140,7 +158,7 @@ pub fn recoil(arm: Arm) -> Option<(f32, f32, f32, f32)> {
         Arm::Storm => (1.6, 4.2, 2.6, 0.5),
         Arm::Eclipse => (4.0, 8.0, 3.0, 1.0),
         // questi il colpo lo danno col corpo, non lo prendono
-        Arm::Grasp | Arm::Jack | Arm::Founder => (0.0, 0.0, 0.0, 0.0),
+        Arm::Grasp | Arm::Jack | Arm::Founder | Arm::Surge | Arm::Snare => (0.0, 0.0, 0.0, 0.0),
         _ => return None,
     })
 }
@@ -211,6 +229,20 @@ fn done(arm: Arm, k: &Kit) -> f32 {
 pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
     let u = done(arm, k);
     match arm {
+        // la carica: dal petto scende alla vita, e trema; poi la si batte giù di colpo
+        Arm::Surge => {
+            let Some(t) = k.ring.load else {
+                return vec![([vec3(HOOP, -0.50, -0.70), vec3(0.0, 0.05, 0.0)], hill(k.ring.since, 0.0, 0.03, 0.16, 0.5))];
+            };
+            let on = span(t, 0.0, LOAD * 0.7);
+            let buzz = vec3((now * 79.0).sin(), (now * 93.0).cos(), (now * 87.0).sin()) * 0.005 * span(t, LOAD * 0.4, LOAD);
+            vec![([vec3(HOOP, -0.19, -0.56) + buzz, vec3(0.0, 0.62, 0.0) + buzz], hill(t, 0.0, 0.12, 0.16, 0.34)), ([vec3(HOOP, -0.37, -0.60) + buzz, vec3(0.0, 0.18, 0.0) + buzz], on * span(t, 0.16, 0.34))]
+        }
+        // lanciato di lato come un lazo; finché è aperto le mani tengono il cerchio a distanza, poi tirano a sé
+        Arm::Snare if k.ring.away => vec![
+            ([vec3(HOOP + 0.10, -0.10, -0.82), vec3(-0.25, 0.70, -0.30)], hill(k.ring.since, 0.0, 0.07, 0.14, 0.34)),
+            ([vec3(HOOP, -0.24 + 0.006 * (now * 5.0).sin(), -0.78), vec3(0.0, 0.50, 0.0)], span(k.ring.since, 0.14, 0.34)),
+        ],
         // la si tiene sul ginocchio e si pompa: una canna a ogni colpo di mantice
         Arm::Mixer if u > 0.0 => vec![
             // la tramoggia verso chi guarda
@@ -290,6 +322,17 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
         (Moves { left: (at, feed), belt, fed: (u > 0.18 && u < drop).then_some((item, point)), ..still }, u > 0.18 && u < drop)
     };
     match arm {
+        Arm::Surge | Arm::Snare => {
+            // il cerchio sta nella mano destra, il centro gli sta di lato: gira su di sé. Quando è via, in mano non resta niente
+            let out = k.ring.away || k.ring.wait > 0.0;
+            let c = vec3(-HOOP, 0.0, 0.0);
+            let fast = k.ring.load.map_or(0.0, |t| t * t * 40.0);
+            parts[1] = Transform::from_translation(c).with_rotation(Quat::from_rotation_y(now * 0.6 + fast));
+            if out {
+                parts[1] = gone(parts[1]);
+            }
+            Moves { left: (grip, 1.0), heave: vec3(0.16 * k.ring.load.map_or(0.0, |t| span(t, 0.0, LOAD)), 0.0, 0.0), parts, ..still }
+        }
         Arm::Mixer => {
             parts[1].rotation *= Quat::from_rotation_y(now * 1.3 + 7.0 * since.min(0.1) + TAU * 3.0 * span(u, 0.50, 0.98));
             // il blocco di calce, calcato a fondo nella tramoggia

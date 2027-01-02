@@ -64,11 +64,12 @@ impl Arm {
 }
 
 impl Arm {
-    /// Le scelte per ogni posto: primaria, secondaria, corpo a corpo.
-    pub const SLOTS: [&[Arm]; 3] = [
+    /// Le scelte per ogni posto: primaria, secondaria, corpo a corpo (col suo tasto), classe dell'aureola.
+    pub const SLOTS: [&[Arm]; 4] = [
         &[Arm::Boiler, Arm::Mixer],
         &[Arm::Punch, Arm::Seraph, Arm::Storm, Arm::Grasp, Arm::Eclipse],
         &[Arm::Scraper, Arm::Jack, Arm::Founder],
+        &[Arm::Surge, Arm::Snare],
     ];
     pub fn slot(self) -> usize {
         Arm::SLOTS.iter().position(|s| s.contains(&self)).unwrap_or(0)
@@ -86,6 +87,8 @@ impl Arm {
             Arm::Eclipse => "Eclipse",
             Arm::Jack => "Jackhammer",
             Arm::Founder => "Founder's Gloves",
+            Arm::Surge => "Surge",
+            Arm::Snare => "Snare",
             _ => "Test",
         }
     }
@@ -102,17 +105,19 @@ impl Arm {
             Arm::Eclipse => "A black hole. Pulls everything in and erases what it passes through. You included.",
             Arm::Jack => "Plant it in the ground: each shock wave is wider and knocks the crowd off its feet. On something big it cracks armour open. You cannot move while it works.",
             Arm::Founder => "Fast punches that splash molten metal on whoever stands behind. Hold right click to grab, then left click crushes, letting go throws.",
+            Arm::Surge => "Makes room. The halo drops to your waist and bursts: the ground itself rises and hurls everyone away. Whoever hits a wall breaks.",
+            Arm::Snare => "Gathers. Throw the ring, hold to widen it, let go to pull it tight: everyone inside is dragged into one bundle. The more you catch, the harder it crushes.",
             _ => "",
         }
     }
     fn key(self) -> String {
         self.name().to_lowercase().replace([' ', '\''], "-")
     }
-    pub fn write(load: [Arm; 3]) -> String {
+    pub fn write(load: [Arm; 4]) -> String {
         load.map(Arm::key).join(" ")
     }
-    /// Tre armi da una riga salvata: ciò che non si capisce torna quello di base.
-    pub fn read(text: &str) -> [Arm; 3] {
+    /// Le armi da una riga salvata: ciò che non si capisce torna quello di base.
+    pub fn read(text: &str) -> [Arm; 4] {
         let mut load = Arm::KIT;
         for w in text.split_whitespace() {
             for (k, s) in Arm::SLOTS.iter().enumerate() {
@@ -229,6 +234,11 @@ pub struct Hold {
     numb: f32,
     hit: BTreeMap<u32, u32>,
 }
+impl Hold {
+    pub(super) fn new(id: u32, at: Vec3, v: Vec3) -> Hold {
+        Hold { id, at, v, far: 0.0, t: 0.0, numb: 0.0, hit: BTreeMap::new() }
+    }
+}
 /// Ciò che serve alle armi nuove di chi gioca.
 #[derive(Clone, Debug)]
 pub struct Rack {
@@ -337,6 +347,9 @@ impl Hole {
 }
 #[derive(Default)]
 pub struct Yard {
+    /// Le onde e i Cappi dell'aureola: vedi `aureole.rs`.
+    pub waves: Vec<super::aureole::Wave>,
+    pub nooses: Vec<super::aureole::Noose>,
     pub lobs: Vec<Lob>,
     pub splats: Vec<Splat>,
     pub coats: BTreeMap<u32, Coat>,

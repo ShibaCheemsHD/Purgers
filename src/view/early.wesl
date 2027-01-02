@@ -27,6 +27,7 @@ struct Dents {
     count: vec4<f32>,
     at: array<vec4<f32>, 12>,
     dir: array<vec4<f32>, 12>,
+    waves: array<vec4<f32>, 42>,
 }
 // 1 carne, 0 pietra e metallo; l'osso segue appena, perché ci sta piantato dentro
 fn soft(m: f32) -> f32 {
@@ -54,6 +55,32 @@ fn give(p: vec3<f32>) -> vec3<f32> {
     return sum;
 }
 
+// La terra che si alza davanti a un'onda dell'aureola (`dent.rs`): un tappeto battuto, rotto in zolle. Le stesse righe in
+// skin.wesl e early.wesl, o la profondità non torna.
+fn heave(p: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var w = 0; w < i32(dents.count.y); w++) {
+        let a = dents.waves[w * 14];
+        let b = dents.waves[w * 14 + 1];
+        let off = p.xz - a.xy;
+        let d = length(off);
+        // 0 sul fronte, 1 in coda
+        let x = (a.z - d) * b.y / b.x;
+        if (x < -0.12 || x > 1.0 || d < 0.05 || abs(p.y - b.w) > 7.0) { continue; }
+        let s = fract(atan2(off.y, off.x) / 6.2831853 + 1.0) * 48.0;
+        let k = i32(s);
+        let j = (k + 1) % 48;
+        let m = 1.0 - smoothstep(-0.7, 0.1, d - dents.waves[w * 14 + 2 + k / 4][k % 4]);
+        let n = 1.0 - smoothstep(-0.7, 0.1, d - dents.waves[w * 14 + 2 + j / 4][j % 4]);
+        let cell = floor(p.xz / 0.62 + b.z);
+        let clod = fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.547);
+        let h = a.w * smoothstep(-0.12, 0.20, x) * (1.0 - smoothstep(0.22, 1.0, x)) * (0.66 + 0.68 * clod) * mix(m, n, fract(s));
+        let out = off / d * b.y;
+        sum += vec3<f32>(out.x * h * 0.5, h, out.y * h * 0.5);
+    }
+    return sum;
+}
+
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> dents: Dents;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
@@ -71,6 +98,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     // le mappe d'ombra restano com'erano: ferme, senza vento né botte. La camera si riconosce dal suo piano vicino (`EYE` in mod.rs)
     if (abs(view.clip_from_view[3].z - 0.05) > 0.004) { return done(packed.instance_index, v, world, false); }
     if (dents.count.x > 0.0) { world += vec4<f32>(give(world.xyz) * soft(v.color.r * 255.0), 0.0); }
+    if (dents.count.y > 0.0 && (abs(v.color.r * 255.0 - 20.0) < 0.5 || abs(v.color.g * 255.0 - 57.0) < 0.5)) { world += vec4<f32>(heave(world.xyz), 0.0); }
     if (abs(v.color.g * 255.0 - 57.0) < 0.5) {
         // spighe e steli: il vento passa a onde larghe, e muove solo le cime
         let at = world.xz;

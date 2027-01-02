@@ -458,11 +458,11 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     });
                 }
                 p.spawn((l.kit.head("HOW TO CAST A MIRACLE", 20.0, LAMP), Node { margin: UiRect::top(px(10)), ..default() }));
-                let how = "Press the halo key to start casting: you see right away where the miracle will land. Pick one, \
-                           aim and click. Right click, or the same key, takes you out.";
+                let how = "Press the prayer key and your hands leave the gun: you see right away where the miracle will land. Pick a \
+                           prayer, aim and click. Right click, or the same key, takes you out.";
                 p.spawn((l.kit.say(how, 19.0, BONE), Node { max_width: px(510), ..default() }));
                 p.spawn(row(6.0)).with_children(|p| {
-                    for (k, what) in [(halo, "goes in"), ("1", ""), ("4", "choose"), ("LEFT CLICK", "cast"), ("RIGHT CLICK", "leave")] {
+                    for (k, what) in [(halo, "prays"), ("1", ""), ("4", "choose"), ("LEFT CLICK", "cast"), ("RIGHT CLICK", "leave")] {
                         l.key(p, k, 27.0);
                         if k == "1" {
                             l.say(p, "-", 19.0, COLD);
@@ -479,6 +479,7 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 
 // ----------------------------------------------------------------------------------------------- il deposito
 
+use crate::sim::aureole::REST;
 fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let foot = [("ESC", "close")];
     board(l, p, "WEAPON RACK", &foot, |l, p| {
@@ -487,8 +488,9 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             l.say(p, "Pick one weapon for each slot. One mod per weapon: once bought it is yours.", 21.0, COLD);
             l.head(p, format!("{bank} obols"), 26.0, LAMP);
         });
-        p.spawn(Node { column_gap: px(18), ..default() }).with_children(|p| {
-            for (slot, (key, post)) in [("1", "Primary"), ("2", "Secondary"), ("3", "Melee")].into_iter().enumerate() {
+        let melee = l.opts.say(super::opts::Do::Melee).to_string();
+        p.spawn(Node { column_gap: px(14), ..default() }).with_children(|p| {
+            for (slot, (key, post)) in [("1", "Primary"), ("2", "Secondary"), (melee.as_str(), "Melee"), ("3", "Halo class")].into_iter().enumerate() {
                 let arm = l.flow.ledger.load[slot];
                 let (icon, name, what) = (arm.icon(), arm.name(), arm.what());
                 let how: String = match (arm, arm.feed()) {
@@ -497,11 +499,12 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     (Arm::Scraper, _) => "Never runs out. Shovel and smash cost breath, like running and wing beats.".into(),
                     (_, Some(f)) if f.size > 0 => format!("{} loaded and {} spare.", f.size, f.spare),
                     (Arm::Grasp, _) => "No ammo. Let it cool down.".into(),
+                    (a, _) if a.ring() => format!("No ammo, no Grace. Back in {:.0} seconds.", if a == Arm::Surge { REST.0 } else { REST.1 }),
                     (Arm::Jack, _) => "Never runs out. The tremor shakes filth off the ground.".into(),
                     _ => "Never runs out. Hot metal melts filth.".into(),
                 };
                 let skin = l.skin(Panel::sign(1.0));
-                let node = Node { width: px(340), padding: UiRect::new(px(20), px(22), px(14), px(20)), ..column(8.0) };
+                let node = Node { width: px(316), padding: UiRect::new(px(18), px(18), px(14), px(20)), ..column(8.0) };
                 p.spawn((skin, node)).with_children(|p| {
                     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }).with_children(|p| {
                         // grande, e un po' fuori dal suo spazio: attorno alla figura c'è già del vuoto
@@ -526,7 +529,7 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     for m in PARTS.iter().filter(|m| m.arm == arm) {
                         let (has, on) = (l.flow.ledger.has(m.part), l.flow.ledger.mods.has(m.part));
                         let node = Node {
-                            width: px(298),
+                            width: px(280),
                             padding: UiRect::new(px(14), px(16), px(5), px(8)),
                             ..column(0.0)
                         };

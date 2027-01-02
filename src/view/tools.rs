@@ -290,7 +290,7 @@ pub fn made(arm: Arm, part: usize) -> Option<Mesh> {
 pub fn form(arm: Arm, part: usize) -> Option<(Vec3, Vec3, f32, fn(Vec3) -> Shape)> {
     let cut = |lo: Vec3, hi: Vec3, size: f32, f: fn(Vec3) -> Shape| Some((lo, hi, size, f));
     match (arm, part) {
-        _ if arm.nth().is_some() => None,
+        _ if brandish::made(arm).is_some() => None,
         (Arm::Scraper, 0) => cut(vec3(-0.54, -0.08, -1.80), vec3(0.54, 0.08, 0.67), 0.016, scraper),
         (Arm::Scraper, _) => None,
         (Arm::Punch, 0) => cut(vec3(-0.08, -0.24, -0.40), vec3(0.08, 0.13, 0.16), 0.011, punch),
@@ -313,7 +313,7 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
     let at = |p: Vec3, r: f32| Transform::from_translation(p).with_rotation(Quat::from_rotation_x(r));
     let up = std::f32::consts::FRAC_PI_2;
     match arm {
-        _ if arm.nth().is_some() => brandish::grips(arm),
+        _ if brandish::made(arm).is_some() => brandish::grips(arm),
         Arm::Scraper => [at(vec3(0.0, 0.0, 0.30), 0.0), at(vec3(0.0, 0.0, -0.12), 0.0)],
         // il Punzone si tiene con una mano sola: la seconda presa è dov'è comoda per ricaricare
         Arm::Punch => [at(vec3(0.0, -0.115, 0.066), up - 0.15), at(vec3(-0.040, -0.135, 0.040), up - 0.15)],
@@ -323,7 +323,7 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
 /// Quanto ogni mano può girare attorno alla sua impugnatura: poco su un calcio, quanto vuole su un manico tondo.
 pub fn play(arm: Arm) -> [f32; 2] {
     match arm {
-        _ if arm.nth().is_some() => brandish::play(arm),
+        _ if brandish::made(arm).is_some() => brandish::play(arm),
         Arm::Scraper => [std::f32::consts::PI; 2],
         Arm::Punch => [0.35, 1.0],
         _ => [0.50, 1.40],
@@ -344,7 +344,7 @@ pub fn bulk(arm: Arm) -> &'static [(Vec3, f32)] {
         (vec3(0.0, 0.0, -0.70), 0.12),
     ];
     match arm {
-        _ if arm.nth().is_some() => brandish::bulk(arm),
+        _ if brandish::made(arm).is_some() => brandish::bulk(arm),
         Arm::Punch => PUNCH,
         Arm::Scraper => SCRAPER,
         _ => BOILER,
@@ -352,7 +352,7 @@ pub fn bulk(arm: Arm) -> &'static [(Vec3, f32)] {
 }
 /// La bocca, da cui partono scie e vampe.
 pub fn tip(arm: Arm) -> Vec3 {
-    if arm.nth().is_some() {
+    if brandish::made(arm).is_some() {
         return brandish::tip(arm);
     }
     if arm == Arm::Punch { vec3(0.0, 0.045, -0.60) } else { vec3(0.0, 0.0, -0.76) }
@@ -430,7 +430,7 @@ pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
 
 /// I colpi secchi della ricarica già avvenuti: quanto alzano la canna, quanto la spingono indietro, quanto li sente lo sguardo.
 pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
-    if arm.nth().is_some() {
+    if brandish::made(arm).is_some() {
         return brandish::beats(arm, k);
     }
     let (u, all): (f32, &[(f32, (f32, f32, f32))]) = match arm {
@@ -451,7 +451,7 @@ pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
 }
 
 pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
-    if arm.nth().is_some() {
+    if brandish::made(arm).is_some() {
         return brandish::moves(arm, k, since, now);
     }
     let mut parts = [Transform::IDENTITY; PARTS];

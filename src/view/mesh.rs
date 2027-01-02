@@ -977,6 +977,32 @@ fn rough(soil: &Soil, zone: usize) -> Option<Mesh> {
     b.mouths(soil, zone);
     b.mesh()
 }
+/// Un lembo di terreno fitto attorno a `mid`, un filo sotto quello vero: dove è piatto il terreno è un riquadro solo, e non
+/// avrebbe punti da alzare quando passa un'onda (`heave` in skin.wesl). `keep` dice quali punti servono.
+pub fn carpet(soil: &Soil, mid: Vec3, far: f32, keep: impl Fn(Vec2) -> bool) -> Option<Mesh> {
+    const STEP: f32 = 0.38;
+    let n = (far * 2.0 / STEP).ceil() as usize;
+    let mut b = Buf::default();
+    let mut ids = vec![u32::MAX; (n + 1) * (n + 1)];
+    let at = |k: usize| vec2((k % (n + 1)) as f32, (k / (n + 1)) as f32) * STEP - far;
+    for k in 0..n * n {
+        let i = k % n + k / n * (n + 1);
+        let all = [i, i + n + 1, i + n + 2, i + 1];
+        if !all.iter().all(|i| keep(at(*i))) {
+            continue;
+        }
+        let v = all.map(|i| {
+            if ids[i] == u32::MAX {
+                let p = soil.bare_on(mid + vec3(at(i).x, 0.0, at(i).y));
+                ids[i] = b.pos.len() as u32;
+                b.vertex(p - Vec3::Y * 0.05, soil.bare_normal(p), [GROUND, mat::PLOW, mat::MUSCLE], [0.0, 0.0], 0.5, 0.0);
+            }
+            ids[i]
+        });
+        b.idx.extend([v[0], v[1], v[2], v[0], v[2], v[3]]);
+    }
+    b.mesh()
+}
 /// L'angolo di una zona, e il suo centro.
 fn corner_of(zone: usize) -> Vec2 {
     vec2((zone % ZONES) as f32, (zone / ZONES) as f32) * ZONE - HALF

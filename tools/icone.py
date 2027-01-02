@@ -331,10 +331,29 @@ def flame():
     return o + fill("M44 98V78Q50 70 56 78V98Z", GAP)
 
 
+# ---- le classi dell'aureola
+def surge():
+    """L'Onda: l'aureola bassa, e la terra che le si alza attorno in zolle."""
+    o = '<ellipse cx="50" cy="56" rx="21" ry="8" fill="none" stroke="%s" stroke-width="7"/>' % INK
+    for x, y, r, a in ((6, 54, 26, -38), (21, 34, 27, -22), (39, 22, 26, -8), (61, 22, 26, 8), (79, 34, 27, 22), (94, 54, 26, 38)):
+        o += tooth(x, y, r, a, 7.5)
+    o += fill("M0 66Q18 62 24 74Q50 84 76 74Q82 62 100 66Q96 92 50 96Q4 92 0 66Z")
+    return o + line("M12 78Q50 94 88 78", 3, GAP)
+
+
+def snare():
+    """Il Cappio: l'anello stretto attorno a un fascio di corpi, e il capo che tira."""
+    o = "".join(tooth(x, y, r, a, 8) for x, y, r, a in ((22, 24, 32, -20), (40, 14, 34, -7), (60, 14, 34, 7), (78, 24, 32, 20)))
+    o += fill("M18 34H82L70 56L84 92Q50 102 16 92L30 56Z")
+    o += '<ellipse cx="50" cy="56" rx="33" ry="12" fill="none" stroke="%s" stroke-width="15"/>' % GAP
+    o += '<ellipse cx="50" cy="56" rx="33" ry="12" fill="none" stroke="%s" stroke-width="8"/>' % INK
+    return o + line("M82 54Q96 44 98 22", 6) + line("M34 72L30 88M50 74V92M66 72L70 88", 3, GAP)
+
+
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
     wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast, charge, bell, shield, eye, medal, horde, tower,
-    horn, moon, flame, mixer, seraph, storm, grasp, eclipse, jack, founder,
+    horn, moon, flame, mixer, seraph, storm, grasp, eclipse, jack, founder, surge, snare,
 ]
 
 

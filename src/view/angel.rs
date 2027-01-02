@@ -453,7 +453,8 @@ pub fn animate(
             Limb::Halo => {
                 t.translation += float;
                 // staccata dalla testa la disegna `miracle.rs`, attorno al mirino
-                t.scale = if p.halo.open.is_some() || first { Vec3::ZERO } else { Vec3::ONE };
+                let hand = look.arm.ring() || p.kit.ring.away || p.kit.ring.load.is_some() || !p.kit.ring.ready();
+                t.scale = if hand || first { Vec3::ZERO } else { Vec3::ONE };
                 ring
             }
             Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => {

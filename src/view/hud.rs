@@ -52,6 +52,9 @@ pub enum Tag {
     Station,
     StationIcon,
     StationText,
+    Class,
+    ClassIcon,
+    ClassText,
     // vita
     Quills,
     Life,
@@ -410,6 +413,12 @@ fn arms(b: &mut Build, p: &mut ChildSpawnerCommands) {
             b.key(p, b.opts.say(Do::Supply), 23.0);
             b.icon(p, Tag::StationIcon, Icon::Drop, 24.0, COLD);
             b.say(p, Tag::StationText, 18.0, COLD);
+        });
+        // l'aureola: pronta o fra quanto, sempre in vista
+        b.group(p, Some(Tag::Class), row(7.0), |b, p| {
+            b.key(p, "3", 23.0);
+            b.icon(p, Tag::ClassIcon, Icon::Surge, 28.0, LAMP);
+            b.say(p, Tag::ClassText, 18.0, LAMP);
         });
         b.group(p, None, row(14.0), |b, p| {
             b.icon(p, Tag::ArmIcon, Icon::Boiler, 58.0, BONE);
@@ -1036,6 +1045,14 @@ fn streak(c: &mut Canvas, sim: &Sim, p: &Player, b: &Brief) {
     let big = 1.0 + 0.05 * n.min(8) as f32 + 0.35 * (b.patch / 0.25).powi(2);
     c.pose(Tag::Streak, UiTransform::from_scale(Vec2::splat(big)));
 }
+/// Il tasto che mette in mano l'arma del posto `i`.
+fn hold(opts: &Opts, i: usize) -> String {
+    match i {
+        2 => opts.say(Do::Melee).into(),
+        3 => "3".into(),
+        _ => (i + 1).to_string(),
+    }
+}
 fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, dt: f32) {
     let k = &p.kit;
     let arm = look.arm;
@@ -1044,11 +1061,11 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     let next = k.load.into_iter().position(|a| a != arm && !dry(a)).filter(|_| dry(arm));
     for (i, a) in k.load.into_iter().enumerate() {
         let on = a == arm;
-        let dry = dry(a);
+        let dry = dry(a) || a.ring() && !k.ring.ready();
         let call = if next == Some(i) { 0.35 + b.dry } else { 0.0 };
         c.skin(Tag::Rack(i), |s| s.glow.w = if on { 1.0 } else { call.min(0.9) });
         let ink = if on { COAL } else { SOOT };
-        c.say(Tag::RackKey(i), (i + 1).to_string(), ink);
+        c.say(Tag::RackKey(i), hold(opts, i), ink);
         c.icon(Tag::RackIcon(i), a.icon(), if dry { BLOOD } else { ink });
     }
     // le altre armi si vedono quando si cambia, e quando quella in mano è a secco
@@ -1064,6 +1081,13 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
         s.dial.y = press;
         s.hue(if press > 0.75 || k.rack.hot { ALARM } else { LAMP });
     });
+    let (say, tone) = match &k.ring {
+        r if r.away => ("Out".into(), LAMP),
+        r if r.wait > 0.0 => (format!("{:.0}", r.wait.ceil()), COLD),
+        _ => ("Ready".into(), LAMP),
+    };
+    c.icon(Tag::ClassIcon, k.load[3].icon(), tone);
+    c.say(Tag::ClassText, say, tone);
     let left = stock(p, arm);
     let mut low = String::new();
     match &left {
@@ -1082,7 +1106,7 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
             };
             c.say(Tag::Reserve, rest, tone);
             if s.mag == 0 && s.spare == Some(0) {
-                low = match next.map(|i| (i + 1, k.load[i])) {
+                low = match next.map(|i| (hold(opts, i), k.load[i])) {
                     Some((n, a)) => format!("NO AMMO: {n} {}", a.name().to_uppercase()),
                     None => "NO AMMO".into(),
                 };
@@ -1689,7 +1713,7 @@ fn tips(
         (
             shift && close(26.0),
             p.halo.last.is_some(),
-            format!("Miracles: {} starts casting. Pick with the wheel or 1-4, aim and click", k(Do::Halo)),
+            format!("Miracles: {} joins your hands. Pick a prayer with the wheel or 1-4, aim and click", k(Do::Halo)),
         ),
         (shift, p.kit.since_wing < 0.3, format!("Wing beat with {}: dash the way you move, or where you look, even upwards. Chain them while you have breath", k(Do::Wing))),
         (

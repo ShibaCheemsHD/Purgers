@@ -2,6 +2,7 @@
 //!
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
+pub mod aureole;
 pub mod arms;
 pub mod boon;
 pub mod bot;
@@ -85,6 +86,8 @@ pub mod voxel;
 mod tests;
 #[cfg(test)]
 mod scavi;
+#[cfg(test)]
+mod cerchio;
 #[cfg(test)]
 mod rastrelliera;
 
@@ -235,6 +238,8 @@ pub enum Snd {
 
 /// Cosa è successo in questo passo: particelle, suoni, scritte.
 pub enum Ev {
+    /// Un momento dell'aureola.
+    Aureole(aureole::Omen),
     Voxels {
         cells: Vec<(Vec3, u8)>,
         size: f32,
@@ -457,10 +462,13 @@ pub enum Arm {
     // corpo a corpo
     Jack,
     Founder,
+    // le classi dell'aureola: vedi `aureole.rs`
+    Surge,
+    Snare,
 }
 impl Arm {
     /// Ciò che porta chi gioca. Le prime quattro sono solo armi di misura, per test e prove automatiche.
-    pub const KIT: [Arm; 3] = [Arm::Boiler, Arm::Punch, Arm::Scraper];
+    pub const KIT: [Arm; 4] = [Arm::Boiler, Arm::Punch, Arm::Scraper, Arm::Surge];
     pub fn shot(self) -> &'static Shot {
         match self {
             Arm::Burst => &BURST,
@@ -1311,6 +1319,7 @@ impl World {
         self.run_hands(&mut out);
         self.run_stars(&mut out);
         self.run_yard(&mut out);
+        self.run_aureole(inputs, &mut out);
         self.run_organs(&mut out);
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);

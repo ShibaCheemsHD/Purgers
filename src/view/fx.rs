@@ -12,6 +12,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
+pub mod aureole;
 pub mod rack;
 
 const MAX_BITS: usize = 1100;
@@ -860,6 +861,7 @@ pub fn spawn(
             Ev::Organ(s) => organ(&mut spray, &mut look, s),
             Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
             Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
+            Ev::Aureole(o) => aureole::sign(&mut spray, &mut look, &view, o),
             Ev::Rack(s) => rack::sign(&mut spray, &mut look, &view, s),
             Ev::Supplied(p) => {
                 let gold = vec4(3.2, 2.0, 0.7, 1.0);

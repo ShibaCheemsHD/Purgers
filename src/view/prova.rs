@@ -2,6 +2,7 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
+use crate::sim::aureole::Crest;
 use crate::sim::boon::State;
 use crate::sim::places::Place;
 use crate::sim::Mode;
@@ -66,12 +67,18 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
 /// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
 const ARMED: u32 = 330;
 /// Quali armi mostra, e in che ordine: tutte, o quelle numerate in `ARMI=4,5`.
+/// Le riprese della scena `aureola`: 0-2 le tre Onde, 3 il Cappio. `GIRI=1,3` ne fa solo alcune.
+fn turns() -> Vec<usize> {
+    let some: Vec<usize> = std::env::var("GIRI").unwrap_or_default().split(',').filter_map(|k| k.trim().parse().ok()).collect();
+    if some.is_empty() { vec![0, 1, 2, 3] } else { some }
+}
 fn armed() -> Vec<Arm> {
     let some = std::env::var("ARMI").unwrap_or_default();
     let some: Vec<Arm> = some.split(',').filter_map(|k| Arm::NEW.get(k.trim().parse::<usize>().ok()?).copied()).collect();
     if some.is_empty() { Arm::NEW.to_vec() } else { some }
 }
-const GAME: [&str; 36] = [
+const GAME: [&str; 37] = [
+    "aureola",
     "rastrelliera",
     "quadretti",
     "guerra",
@@ -752,6 +759,7 @@ pub fn from_args() -> Option<Script> {
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
         // le nove armi nuove in prima persona, una dopo l'altra: vedi `armed`
+        "aureola" => (0..turns().len() as u32).flat_map(|k| [70, 92, 100, 108, 118, 130, 150, 200].map(|t| 300 + k * ARMED + t)).collect(),
         "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [90, 150, 260].map(|t| 300 + k * ARMED + t)).collect(),
         "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
@@ -2912,6 +2920,63 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             l.pitch = -0.16;
             l.arm = Arm::Scraper;
             l.cmd = Input { fire: f > 400 && (f < 500 || f % 45 < 16), mv: vec2(0.0, if f > 500 { 0.7 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        // le classi dell'aureola: una folla addosso da tutte le parti, la carica, l'onda; poi una sparsa, e il Cappio
+        "aureola" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[std::env::var("POSTO").ok().and_then(|p| p.parse().ok()).unwrap_or(0) % all.len()];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let home = (-d.x).atan2(-d.z);
+            let (k, t) = (f.saturating_sub(300) / ARMED, f.saturating_sub(300) % ARMED);
+            let list = turns();
+            let take = list[(k as usize).min(list.len() - 1)];
+            let class = if take == 3 { Arm::Snare } else { Arm::Surge };
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
+            v.sim.calm = 9.0;
+            v.sim.players[0].kit.load[3] = class;
+            if f <= 300 || t == 0 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                p.kit.ring = default();
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                v.sim.yard = default();
+                (l.yaw, l.pitch) = (home, -0.10);
+            }
+            if take < 3 {
+                v.sim.players[0].kit.ring.crest = Crest::ALL[take];
+            }
+            let me = v.sim.players[0].pos;
+            if t == 2 {
+                for n in 0..34 {
+                    // davanti fitti, ai lati e dietro qualcuno
+                    let u = (n as f32 * 0.618).fract() - 0.5;
+                    let (a, r) = if take == 3 { (u * 1.0, 13.0 + (n % 7) as f32 * 1.3) } else if n % 5 == 4 { (u * 5.5, 13.0) } else { (u * 1.9, 12.0 + (n % 6) as f32 * 1.5) };
+                    let q = v.sim.soil.on(me + Quat::from_rotation_y(a) * d * r);
+                    if n % 2 == 0 {
+                        v.sim.spawn_flayed(q, home + a + std::f32::consts::PI, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, home + a + std::f32::consts::PI, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            // usata, in mano torna l'arma: nel gioco lo fa da sola
+            let r = &v.sim.players[0].kit.ring;
+            l.arm = if r.wait > 0.0 && r.since > 0.35 { Arm::Boiler } else { class };
+            let (hold, yaw, pitch) = if take == 3 {
+                // lanciato in mezzo, tenuto finché si apre, poi stretto
+                (t > 50 && t < 112, home + 0.10 * (t as f32 * 0.02).sin(), if t < 112 { -0.16 } else { -0.12 })
+            } else {
+                // dopo il colpo lo sguardo segue chi vola
+                (t > 62 && t < 70, home + if t > 120 { 0.25 * ((t - 120) as f32 * 0.02).sin() } else { 0.0 }, if (92..130).contains(&t) { -0.20 } else { -0.10 })
+            };
+            l.yaw += (yaw - l.yaw) * 0.10;
+            l.pitch += (pitch - l.pitch) * 0.10;
+            l.cmd = Input { fire: hold, yaw: l.yaw, pitch: l.pitch, ..default() };
         }
         "rastrelliera" => {
             if v.sim.players[0].drop && f < 300 {

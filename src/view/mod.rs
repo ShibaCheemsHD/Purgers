@@ -55,6 +55,7 @@ mod own;
 mod pace;
 mod plow;
 mod plunge;
+mod prayer;
 pub mod prova;
 mod ranges;
 mod real;
@@ -294,6 +295,9 @@ pub struct Look {
     right: bool,
     /// Q appena premuto.
     halo: bool,
+    /// L'arma da fuoco a cui si torna dopo la mischia o l'aureola, e da quanto è fuori la lama.
+    pub last: Arm,
+    pub blade: Option<f32>,
     hand: bool,
     /// Chiama la stazione di rifornimento.
     call: bool,
@@ -457,6 +461,8 @@ impl Plugin for ViewPlugin {
             fire: false,
             right: false,
             halo: false,
+            last: Arm::Boiler,
+            blade: None,
             hand: false,
             call: false,
             digit: 0,
@@ -512,7 +518,7 @@ impl Plugin for ViewPlugin {
                 ((hulk::update, rite::update, nest::floor, nest::caves, foot::update).chain(), pace::mark::<7>, (meadow::grow, wake::update).chain(), pace::mark::<13>).chain(),
                 ((gloom::show, fauna::show, ranges::show).chain(), pace::mark::<16>, (nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<17>).chain(),
                 ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
-                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show, fx::rack::voids).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
+                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show, fx::rack::voids, fx::aureole::show, fx::aureole::carpets).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
                 (sound::play, pace::mark::<11>).chain(),
                 ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
@@ -550,10 +556,10 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    // solo sulle cose vive e sul mondo che si rompe la superficie rientra ai colpi
+    // solo sulle cose vive, sul mondo che si rompe e sul terreno la superficie si muove: rientra ai colpi, si alza con l'Onda
     let mut live = skin.clone();
     live.extension.dents = dent::LIVE;
-    let m = Mats(skins.add(live), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()));
+    let m = Mats(skins.add(live.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(live), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()));
     let cam = cmd
         .spawn((
             Cam,
@@ -650,6 +656,14 @@ fn controls(
     if !load.contains(&look.arm) {
         look.arm = load[look.arm.slot()];
     }
+    // ciò che si tiene in mano coi numeri: primaria, secondaria, aureola. La mischia ha il suo tasto
+    let [first, second, blade, class] = load;
+    if ![first, second].contains(&look.last) {
+        look.last = first;
+    }
+    if [first, second].contains(&look.arm) {
+        look.last = look.arm;
+    }
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
@@ -657,13 +671,37 @@ fn controls(
     if round && wheel.delta.y.abs() > 0.1 {
         look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
     } else if wheel.delta.y.abs() > 0.1 {
-        let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
-        let now = load.iter().position(|a| *a == look.arm).unwrap_or(0);
-        look.arm = load[(now + step) % 3];
+        look.arm = if look.last == first { second } else { first };
+        look.blade = None;
     }
-    for (k, arm) in digits.into_iter().zip(load) {
+    for (k, arm) in digits.into_iter().zip([first, second, class]) {
         if !round && keys.just_pressed(k) {
-            look.arm = arm;
+            if arm == class && !view.sim.players[0].kit.ring.ready() {
+                view.pending.push(Ev::Dry);
+            } else {
+                (look.arm, look.blade) = (arm, None);
+            }
+        }
+    }
+    // l'aureola usata torna da sola: in mano resta l'arma di prima
+    let kit = &view.sim.players[0].kit;
+    if look.arm == class && !kit.ring.ready() && kit.ring.since > 0.35 && !mouse.pressed(MouseButton::Left) {
+        look.arm = look.last;
+    }
+    // la mischia: un tocco è un colpo, tenendo il tasto la lama resta in mano coi suoi due clic; lasciandolo torna l'arma
+    let melee = opts.key(Do::Melee);
+    if keys.just_pressed(melee) && !round && armed {
+        (look.arm, look.blade) = (blade, Some(0.0));
+    }
+    let mut swing = false;
+    if let Some(t) = &mut look.blade {
+        *t += time.delta_secs();
+        let first_blow = *t < 0.24;
+        let p = &view.sim.players[0];
+        let busy = p.kit.swing.is_some() || p.kit.push.is_some() || p.kit.slam.is_some() || p.kit.rack.hold.is_some() || p.cd > 0.0;
+        swing = (first_blow || keys.pressed(melee)) && !mouse.pressed(MouseButton::Right);
+        if !first_blow && !busy && !keys.pressed(melee) || round {
+            (look.arm, look.blade) = (look.last, None);
         }
     }
     if keys.just_pressed(KeyCode::KeyH) && flow.stage == Stage::Range {
@@ -674,7 +712,7 @@ fn controls(
     }
     let ax = |a, b| keys.pressed(opts.key(a)) as i32 as f32 - keys.pressed(opts.key(b)) as i32 as f32;
     look.jump |= keys.just_pressed(opts.key(Do::Jump)) && !look.hush;
-    look.fire |= mouse.just_pressed(MouseButton::Left) && !look.hush && armed;
+    look.fire |= (mouse.just_pressed(MouseButton::Left) || look.blade.is_some() && keys.just_pressed(melee)) && !look.hush && armed;
     look.right |= mouse.just_pressed(MouseButton::Right) && armed;
     look.hand |= keys.just_pressed(opts.key(Do::Use));
     look.bind |= keys.just_pressed(opts.key(Do::Mend));
@@ -686,13 +724,13 @@ fn controls(
     // nel lancio il destro esce, e non deve portare in prima persona
     let right = held && !ring;
     // col Martello, coi Guanti e con la Presa il destro fa altro
-    let blade = look.arm.melee() || look.arm == Arm::Grasp;
+    let blade = look.arm.melee() || look.arm.ring() || look.arm == Arm::Grasp;
     look.cmd = Input {
         mv: vec2(ax(Do::Right, Do::Left), ax(Do::Ahead, Do::Back)),
         sprint: keys.pressed(opts.key(Do::Run)),
         aim: right && !blade,
         heavy: right && blade,
-        fire: mouse.pressed(MouseButton::Left) && !look.hush && armed,
+        fire: (mouse.pressed(MouseButton::Left) || swing) && !look.hush && armed,
         wings: keys.pressed(opts.key(Do::Wing)),
         right: held,
         ..default()

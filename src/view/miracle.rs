@@ -23,9 +23,8 @@ use std::f32::consts::{PI, TAU};
 mod wonder;
 use wonder::{Lamp, Since};
 
-/// L'aureola davanti alla telecamera: a che distanza, e quanto è larga attorno al mirino.
+/// A che distanza dagli occhi sta il segno della mira.
 const FAR: f32 = 0.5;
-const SHUT: f32 = 0.040;
 
 /// Colore di ogni elemento, uguale a terra, in aria e nelle scritte.
 pub fn hue(el: Element) -> Color {
@@ -331,7 +330,7 @@ impl Canvas<'_> {
         self.inked(Shape::Rod, Paint::Steel, tip + up * 0.66, turn, vec3(0.13, 0.07, 0.13), 0.012);
     }
 
-    // ------------------------------------------------------------------ l'aureola
+    // ------------------------------------------------------------------ la mira
 
     /// Un cerchio di bacchette, col bordo nero: `x` e `y` sono i suoi assi.
     fn ring(&mut self, p: Paint, at: Vec3, x: Vec3, y: Vec3, r: f32, thick: f32, ink: f32) {
@@ -350,25 +349,10 @@ impl Canvas<'_> {
             }
         }
     }
-    /// L'aureola lascia la testa e si ferma attorno al mirino: finché sta lì si è nel lancio. Accesa se il miracolo
-    /// scelto può partire, spenta se no.
-    fn halo(&mut self, h: &Halo, t: f32, cam: &Transform, head: Vec3) {
-        let (x, y) = (*cam.right(), *cam.up());
-        let mid = cam.translation + *cam.forward() * FAR;
-        let fly = ease(t / 0.16);
+    /// Il segno della mira mentre si prega: d'oro se il miracolo scelto può partire, spento se no.
+    fn bead(&mut self, h: &Halo, cam: &Transform) {
         let gold = Paint::Solid(if h.ready(h.pick) { Hue::Gold } else { Hue::Grey });
-        let thick = 0.026 + (0.0022 - 0.026) * fly;
-        self.ring(gold, head.lerp(mid, fly), x, y, RIM + (SHUT - RIM) * fly, thick, 0.0012);
-        self.ring(gold, mid, x, y, 0.0016, 0.0009, 0.0006);
-    }
-    /// Il lampo del lancio: l'aureola si apre e sparisce.
-    fn snap(&mut self, t: f32, cam: &Transform) {
-        let (x, y) = (*cam.right(), *cam.up());
-        let mid = cam.translation + *cam.forward() * FAR;
-        let u = t / 0.30;
-        if u < 1.0 {
-            self.ring(Paint::Solid(Hue::Lamp), mid, x, y, SHUT * (1.0 + 2.6 * u.sqrt()), 0.0030 * (1.0 - u), 0.0);
-        }
+        self.ring(gold, cam.translation + *cam.forward() * FAR, *cam.right(), *cam.up(), 0.0045, 0.0009, 0.0006);
     }
 
     // ------------------------------------------------------------------ l'anteprima
@@ -1012,8 +996,8 @@ pub fn update(
     let h = &p.halo;
     let ago = view.alpha * DT;
     let head = |p: &Player| p.prev.lerp(p.pos, view.alpha) + Vec3::Y * 1.88;
-    if let Some(t) = h.open.filter(|_| p.hp > 0.0) {
-        c.halo(h, t + ago, &look.cam, head(p));
+    if h.open.is_some() && p.hp > 0.0 {
+        c.bead(h, &look.cam);
         let (w, ray) = (h.chosen(), (look.cam.translation, *look.cam.forward()));
         let me = p.prev.lerp(p.pos, view.alpha);
         if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1).filter(|_| !super::omen::rising(h)) {
@@ -1029,8 +1013,6 @@ pub fn update(
                 c.put(Shape::Torus, Paint::Solid(Hue::Gold), f.at, turn, Vec3::splat(f.r * 1.35 + 0.15).with_y(0.35));
             }
         }
-    } else if let Some((_, t)) = h.last {
-        c.snap(t + ago, &look.cam);
     }
     if let Some(Leap::Perch { from, t }) = p.leap {
         c.aloft(from, p.prev.lerp(p.pos, view.alpha), t + ago - LOAD);

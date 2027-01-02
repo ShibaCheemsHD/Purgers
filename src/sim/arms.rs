@@ -23,6 +23,8 @@ pub const RELOAD: f32 = 2.5;
 pub const SWAP: f32 = 0.56;
 /// Da quando si può già usare: sta ancora finendo di salire.
 pub const GRIP: f32 = 0.42;
+/// Lo stesso per la mischia, che ha un tasto suo, e per l'aureola.
+pub const SNATCH: f32 = 0.14;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
@@ -147,8 +149,10 @@ pub struct Kit {
     pub(super) dry: bool,
     /// Ciò che serve alle armi nuove.
     pub rack: super::rack::Rack,
-    /// Le tre armi portate: primaria, secondaria, corpo a corpo.
-    pub load: [Arm; 3],
+    /// L'aureola: vedi `aureole.rs`.
+    pub ring: super::aureole::Ring,
+    /// Ciò che si porta: primaria, secondaria, corpo a corpo, classe dell'aureola.
+    pub load: [Arm; 4],
 }
 impl Default for Kit {
     fn default() -> Kit {
@@ -178,6 +182,7 @@ impl Default for Kit {
             tap: false,
             dry: false,
             rack: Default::default(),
+            ring: Default::default(),
             load: Arm::KIT,
         }
     }
@@ -309,8 +314,13 @@ impl World {
             }
             (p.kit.reload, p.kit.swing, p.kit.push, p.kit.slam) = (0.0, None, None, None);
             p.kit.rack.stow();
+            p.kit.ring.stow();
             p.held = inp.arm;
-            p.cd = p.cd.max(GRIP);
+            // la lama e l'aureola escono al volo: si chiamano nel mezzo di tutto
+            p.cd = p.cd.max(if inp.arm.melee() || inp.arm.ring() { SNATCH } else { GRIP });
+        }
+        if inp.arm.ring() {
+            return self.encircle(i, inp, out);
         }
         if inp.arm.feed().is_some() {
             return self.wield(i, inp, out);
