@@ -597,7 +597,7 @@ const ON: [&str; 2] = ["OFF", "ON"];
 fn missions(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let lab = &l.flow.lab;
     let (here, goal, on) = (lab.here, lab.goal, lab.on);
-    p.spawn(grid(66.0, 240.0, 900.0, 520.0, 10.0)).with_children(|p| {
+    p.spawn(grid(80.0, 240.0, 900.0, 520.0, 10.0)).with_children(|p| {
         for (k, g) in Goal::ALL.into_iter().enumerate() {
             let sub = if here[k] { "Starts at once" } else { "Loads a new map" };
             let rest = if on && g == goal { 0.6 } else { 0.0 };
@@ -605,13 +605,13 @@ fn missions(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         }
         tile(l, p, Test::Arena, Icon::Shield, "The arena", "Loads in a moment", (290.0, 92.0), 0.0);
     });
-    p.spawn(Node { column_gap: px(12), ..spot(66.0, 682.0, 900.0, 60.0) }).with_children(|p| {
+    p.spawn(Node { column_gap: px(12), ..spot(80.0, 682.0, 900.0, 60.0) }).with_children(|p| {
         if on {
             l.button(p, Act::Lab(Test::Win), "COMPLETE IT NOW", 24.0);
             l.button(p, Act::Lab(Test::Fail), "FAIL IT NOW", 24.0);
         }
     });
-    p.spawn(list(1000.0, 234.0, 520.0)).with_children(|p| {
+    p.spawn(list(1004.0, 234.0, 520.0)).with_children(|p| {
         title(l, p, "NEXT MISSION");
         let standing = lab.standing.checked_sub(1).map_or("None", |k| Work::ALL[k].name());
         let map = if lab.stale { "New" } else { "Same" };
@@ -630,9 +630,9 @@ fn missions(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 }
 fn miracles(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     for (k, sort) in Sort::ALL.into_iter().enumerate() {
-        let x = 66.0 + 496.0 * k as f32;
+        let x = 80.0 + 486.0 * k as f32;
         p.spawn(spot(x + 4.0, 230.0, 470.0, 36.0)).with_children(|p| title(l, p, sort.name()));
-        p.spawn(grid(x, 272.0, 476.0, 500.0, 8.0)).with_children(|p| {
+        p.spawn(grid(x, 272.0, 468.0, 500.0, 8.0)).with_children(|p| {
             for c in CARDS.iter().filter(|c| c.sort == sort) {
                 let node = Node { flex_direction: FlexDirection::Column, row_gap: px(2), ..middle(150.0, 118.0) };
                 l.hot(p, Act::Lab(Test::Cast(c.wonder)), node, 1.0, 0.0, |l, p, i| {
@@ -645,7 +645,7 @@ fn miracles(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 }
 fn enemies(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let lab = &l.flow.lab;
-    p.spawn(grid(66.0, 240.0, 900.0, 520.0, 10.0)).with_children(|p| {
+    p.spawn(grid(80.0, 240.0, 900.0, 520.0, 10.0)).with_children(|p| {
         for f in Foe::ALL {
             let (icon, sub) = match f {
                 Foe::Fleas => (Icon::Flea, "Six"),
@@ -659,7 +659,7 @@ fn enemies(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             tile(l, p, Test::Spawn(f), icon, f.name(), sub, (290.0, 100.0), 0.0);
         }
     });
-    p.spawn(list(1000.0, 234.0, 520.0)).with_children(|p| {
+    p.spawn(list(1004.0, 234.0, 520.0)).with_children(|p| {
         title(l, p, "EVERY CLICK");
         line(l, p, Test::Many, "How many", &format!("x{}", MANY[lab.many]), 510.0);
         line(l, p, Test::Still, "Enemies", if lab.still { "Stand still" } else { "Fight" }, 510.0);
@@ -670,7 +670,7 @@ fn enemies(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
 fn places(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let stops = &l.flow.lab.stops;
     let ready = l.flow.testing();
-    p.spawn(grid(66.0, 240.0, 1480.0, 530.0, 8.0)).with_children(|p| {
+    p.spawn(grid(80.0, 240.0, 1480.0, 530.0, 8.0)).with_children(|p| {
         if !ready || stops.is_empty() {
             let text = Node { width: px(1400), ..default() };
             p.spawn(text).with_children(|p| l.say(p, "Start a mission or open the arena: its places will be listed here.", 24.0, BONE));
@@ -678,13 +678,13 @@ fn places(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             return;
         }
         for (k, s) in stops.iter().enumerate() {
-            tile(l, p, Test::Go(k), s.icon, &s.name, &format!("{:.0} m away", s.far), (286.0, 66.0), 0.0);
+            tile(l, p, Test::Go(k), s.icon, &s.name, &format!("{:.0} m away", s.far), (279.0, 66.0), 0.0);
         }
     });
 }
 fn rules(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     let lab = &l.flow.lab;
-    p.spawn(list(66.0, 234.0, 680.0)).with_children(|p| {
+    p.spawn(list(78.0, 234.0, 680.0)).with_children(|p| {
         title(l, p, "WHILE TESTING");
         for (t, name, on) in [
             (Test::God, "You cannot die", lab.rules.god),
