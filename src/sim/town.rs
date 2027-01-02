@@ -193,7 +193,7 @@ impl World {
                 (p.pos, p.prev, p.vel, p.dark, p.fly) = (q, q, Vec3::ZERO, 1.0, None);
                 p.yaw = yaw + std::f32::consts::PI;
                 // chi inseguiva resta a cercare dall'altra parte
-                self.lead_off(at, 90.0, 0.0);
+                self.lead_off(at, 90.0, 0.0, 0.0);
                 out.ev.push(Ev::Label("You come up on the far side of town".into()));
                 out.ev.push(Ev::Sound(Snd::Wood, q, 1.0));
             }
@@ -205,14 +205,14 @@ impl World {
         }
     }
     /// Chi sta entro `far` da `at` ci va, e si scorda di chi gioca, se non gli sta già addosso entro `grip`.
-    fn lead_off(&mut self, at: Vec3, far: f32, grip: f32) {
+    fn lead_off(&mut self, at: Vec3, far: f32, grip: f32, long: f32) {
         let me: Vec<Vec3> = self.players.iter().map(|p| p.pos).collect();
         let free = |p: Vec3| p.distance(at) < far && me.iter().all(|m| m.distance(p) > grip);
         let minds = self.pack.iter_mut().map(|f| (f.pos, &mut f.mind)).chain(self.fleas.iter_mut().map(|f| (f.pos, &mut f.mind)));
         for (n, (p, m)) in minds.enumerate() {
             let to = at + Quat::from_rotation_y(n as f32 * 2.4) * Vec3::X * (2.0 + (n % 7) as f32);
             if free(p) && m.bound().is_none_or(|b| b.distance(at) > 12.0) {
-                *m = Mind::patrol(p, to);
+                *m = Mind::drawn(p, to, long);
             }
         }
     }
@@ -246,7 +246,7 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Bell, at + Vec3::Y * 14.0, 1.6));
         }
         if self.tick % 20 == 0 {
-            self.lead_off(at, HEARD, GRIP);
+            self.lead_off(at, HEARD, GRIP, TOLL - t);
         }
         self.toll = Some((at, t + DT)).filter(|t| t.1 < TOLL && !gone);
     }

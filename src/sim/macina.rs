@@ -440,6 +440,8 @@ pub(super) const KNOTS: [usize; 3] = [3, 8, 13];
 
 pub struct Macina {
     pub parts: Vec<Body>,
+    /// Da quale stampo viene ogni pezzo: serve solo al Mantice.
+    pub kinds: Vec<usize>,
 }
 impl World {
     /// Ferma, per guardarla. `open` = srotolata: la testa sta in `at` e il corpo le va dietro serpeggiando. `torn` = quanti
@@ -505,6 +507,6 @@ impl World {
             Body::new(self.ids, shapes()[kind].clone(), Pose::from_parts(pos, rot))
         });
         let parts = parts.collect();
-        self.macine.push(Macina { parts });
+        self.macine.push(Macina { parts, kinds: vec![] });
     }
 }
