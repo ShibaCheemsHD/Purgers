@@ -536,6 +536,7 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a_schiera().is_some() => vec![14],
+        "campione" if a_nuove() => (0..18).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -1457,6 +1458,37 @@ const IRONS: [(Vec3, Vec3, f32); 6] = [
 fn a_armi() -> bool {
     std::env::args().any(|a| a == "--armi")
 }
+/// Le nove armi nuove appese in cielo, bocca a sinistra, due viste l'una: `--nuove` (con `--solo 3` una sola).
+fn a_nuove() -> bool {
+    std::env::args().any(|a| a == "--nuove")
+}
+fn hung(k: usize) -> Transform {
+    Transform::from_translation(HERO + vec3(12.0 * k as f32 - 48.0, 30.0, 20.0)).with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
+}
+/// Da dove si guarda l'arma `k`: il centro e la distanza nelle sue coordinate, poi davanti di tre quarti o da dietro.
+fn portrait(k: usize, back: bool) -> (Vec3, Vec3, f32) {
+    let (c, far) = [
+        (vec3(0.0, 0.02, -0.28), 1.30),
+        (vec3(0.0, 0.03, -0.26), 1.22),
+        (vec3(0.0, 0.04, -0.40), 2.15),
+        (vec3(0.0, 0.03, -0.17), 0.78),
+        (vec3(0.0, 0.01, -0.22), 0.92),
+        (vec3(0.0, 0.01, 0.00), 0.92),
+        (vec3(0.0, 0.02, -0.16), 0.80),
+        (vec3(0.0, 0.0, -0.32), 1.55),
+        (vec3(-0.20, 0.03, 0.02), 1.12),
+    ][k];
+    // di lato, verso la bocca e un po' dall'alto; da dietro la si vede come chi la porta
+    let d = match (back, k) {
+        (true, _) => vec3(0.75, 0.42, 0.95),
+        (_, 2) => vec3(0.62, 0.42, -0.95),
+        (_, 6) => vec3(0.80, 0.14, -0.85),
+        (_, 8) => vec3(0.70, 0.30, -0.90),
+        _ => vec3(0.95, 0.14, -0.66),
+    };
+    let t = hung(k);
+    (t * (c + d.normalize() * far), t * c, 0.62)
+}
 /// Le cose dei miracoli appese per aria, davanti e dietro: `--reliquie`. Scarti da `HERO`.
 const RELICS: [(Vec3, Vec3, f32); 14] = [
     (vec3(-3.0, 13.0, -22.0), vec3(0.0, 6.0, -33.0), 0.95),
@@ -1671,6 +1703,19 @@ fn sample(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<super::
         for (m, (r, at)) in made.into_iter().zip(&list) {
             println!("campione: {r:?}: {} triangoli", super::real::weight(&m));
             cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), *at));
+        }
+        return;
+    }
+    if a_nuove() {
+        use super::arsenal::{Made, PARTS, made, rest};
+        for (k, arm) in Made::ALL.into_iter().enumerate() {
+            let list: Vec<Mesh> = (0..PARTS)
+                .filter_map(|part| made(arm, part).map(|m| m.transformed_by(rest(arm, part))))
+                .collect();
+            println!("campione: {arm:?}: {} triangoli", list.iter().map(super::real::weight).sum::<usize>());
+            for m in list {
+                cmd.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), hung(k)));
+            }
         }
         return;
     }
@@ -4359,6 +4404,12 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 &SAMPLE
             };
             let (mut from, mut to, mut fov) = list[k.min(list.len() - 1)];
+            if a_nuove() {
+                let n = (f.saturating_sub(36) / 5).min(17) as usize;
+                (from, to, fov) = portrait(n / 2, n % 2 == 1);
+                l.fixed = Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
+                return;
+            }
             if a_sputo() {
                 // da sopra la spalla dell'angelo: prima sta fermo e si vede ogni tiro, poi si sposta e risponde
                 let me = FOE + vec3(28.0, 0.0, 8.0);

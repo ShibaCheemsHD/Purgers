@@ -19,6 +19,7 @@ mod foot;
 mod forge;
 mod furnish;
 mod fx;
+mod arsenal;
 mod gunsmith;
 mod harness;
 mod hud;
