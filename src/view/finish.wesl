@@ -279,23 +279,35 @@ fn exact_at(p: vec2<i32>) -> f32 {
 // Dove un pezzo del modello finisce sopra un altro, o la superficie fa uno spigolo: quanto il quadretto esce dal piano che
 // passa fra chi gli sta ai due lati, in parti della sua distanza. L'inverso della distanza su un piano cambia sempre di
 // passo uguale, quindi un muro o una strada di striscio non contano.
+// Contano solo i pezzi larghi sullo schermo (Marco, 2/1): da tutti e due i lati la superficie deve continuare per qualche
+// quadretto. Così bulloni, fibbie e occhi restano nitidi, e da lontano tutto il modello.
 fn seam(at: vec2<f32>, k: i32) -> f32 {
     let size = vec2<i32>(textureDimensions(img)) - 1;
     let mid = vec2<i32>(at) / k * k + k / 2;
     let c = exact_at(min(mid, size));
-    // oltre 25 metri (il piano vicino sta a 5 centimetri)
-    if (c < 0.05 / 25.0) { return 0.0; }
-    var off = 0.0;
+    // oltre 14 metri (il piano vicino sta a 5 centimetri)
+    if (c < 0.05 / 14.0) { return 0.0; }
     let r = k / 2 + 1;
+    let wide = k * 3;
+    // più è lontano, più il rilievo dev'essere grosso: a otto metri due centimetri, o le fughe dei mattoni si sgranano
+    let least = 0.0008 + 0.0003 * max(0.05 / c - 2.0, 0.0);
+    var best = 0.0;
     var ways = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, -1));
     for (var j = 0; j < 4; j++) {
         let a = exact_at(clamp(mid + ways[j] * r, vec2<i32>(0), size));
         let b = exact_at(clamp(mid - ways[j] * r, vec2<i32>(0), size));
-        off = max(off, abs((a + b) * 0.5 - c) / c);
+        let off = abs((a + b) * 0.5 - c) / c;
+        if (off < least) { continue; }
+        let broken = max(bent(mid, ways[j], r, wide, a, size), bent(mid, -ways[j], r, wide, b, size));
+        best = max(best, smoothstep(least, least * 1.7, off) * (1.0 - smoothstep(least * 2.0, least * 3.0, broken)));
     }
-    // più è lontano, più il rilievo dev'essere grosso: a otto metri due centimetri, o le fughe dei mattoni si sgranano
-    let least = 0.0008 + 0.0003 * max(0.05 / c - 2.0, 0.0);
-    return smoothstep(least, least * 1.7, off) * smoothstep(0.05 / 25.0, 0.05 / 18.0, c);
+    return best * smoothstep(0.05 / 14.0, 0.05 / 9.0, c);
+}
+// Quanto si piega la superficie andando via dal bordo, a due passi larghi.
+fn bent(mid: vec2<i32>, way: vec2<i32>, r: i32, wide: i32, first: f32, size: vec2<i32>) -> f32 {
+    let b = exact_at(clamp(mid + way * (r + wide), vec2<i32>(0), size));
+    let c = exact_at(clamp(mid + way * (r + wide * 2), vec2<i32>(0), size));
+    return abs((first + c) * 0.5 - b) / first;
 }
 
 const FINE: f32 = 0.25;
