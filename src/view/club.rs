@@ -26,6 +26,8 @@ pub enum Part {
     Wheel(usize),
     /// Un raggio della gloria.
     Blade(usize),
+    /// Mezza tenda alla porta: da che parte sta, e quanto è scostata.
+    Drape(f32, f32),
     /// La luce rossa dietro una croce.
     Ember,
     /// La colonna di luce su chi balla.
@@ -241,6 +243,24 @@ fn rig(s: &mut Smith) {
 fn cabinets(z: f32) -> Vec<Vec3> {
     (0..8).map(|k| vec3(CLUB.0.x - CLUB.1 + 1.55, 0.72 + 1.46 * (k / 2) as f32, CLUB.0.z + z * (3.55 + 1.88 * (k % 2) as f32))).collect()
 }
+/// Mezza tenda di panno pesante, appesa al bordo della porta: cade a pieghe, e in fondo è orlata d'ottone.
+fn drape() -> Mesh {
+    let mut s = Smith::default();
+    let (wide, high, n) = (GATE + 0.06, 4.25, 44);
+    let at = |k: usize, y: f32| {
+        let z = k as f32 / n as f32 * wide;
+        vec3((z * 21.0).sin() * (0.045 + 0.035 * (1.0 - y / high)) + 0.02 * (z * 7.0).cos(), y, z)
+    };
+    for k in 0..n {
+        for (a, b, m) in [(0.03f32, 0.16f32, mat::BRASS), (0.16, 1.5, mat::PLASTER_E), (1.5, 2.9, mat::PLASTER_E), (2.9, high, mat::PLASTER_E)] {
+            let q = [at(k, a), at(k + 1, a), at(k + 1, b), at(k, b)];
+            let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize();
+            s.flat(&q, n, m);
+            s.flat(&[q[3], q[2], q[1], q[0]], -n, m);
+        }
+    }
+    s.done()
+}
 fn cone() -> Mesh {
     let mut s = Smith::default();
     s.within(Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)), |s| {
@@ -280,6 +300,10 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         cmd.spawn((Scene, Part::Plate, Mesh3d(p.clone()), skin.clone(), Transform::from_translation(DECKS + vec3(0.0, 1.14, z))));
     }
     cmd.spawn((Scene, Part::Dj, Mesh3d(meshes.add(duomo::dj())), skin.clone(), Transform::from_translation(DJ).with_rotation(Quat::from_rotation_y(-FRAC_PI_2))));
+    let cloth = meshes.add(drape());
+    for x in [-1.0f32, 1.0] {
+        cmd.spawn((Scene, Part::Drape(x, 0.0), Mesh3d(cloth.clone()), skin.clone(), Transform::default()));
+    }
     for k in 0..3 {
         cmd.spawn((Scene, Part::Wheel(k), Mesh3d(meshes.add(wheel(k))), skin.clone(), Transform::from_translation(CLUB.0 + Vec3::Y * WHEEL)));
     }
@@ -320,7 +344,7 @@ pub fn pulse(
     view: Res<super::View>,
     mut cloud: ResMut<Cloud>,
     mut beams: ResMut<Assets<Beam>>,
-    mut parts: Query<(&Part, &mut Transform, Option<&MeshMaterial3d<Beam>>, Option<&mut SpotLight>, Option<&mut PointLight>)>,
+    mut parts: Query<(&mut Part, &mut Transform, Option<&MeshMaterial3d<Beam>>, Option<&mut SpotLight>, Option<&mut PointLight>)>,
     mut was: Local<(f32, f32, f32)>,
 ) {
     let here = view.sim.fence.is_some() && view.sim.players[0].pos.distance(DOOR) < 30.0;
@@ -341,13 +365,22 @@ pub fn pulse(
     };
     flames(&mut cloud, &decks, now, &mut was);
     let me = view.sim.players[0].pos;
-    for (part, mut t, beam, spot, lamp) in &mut parts {
-        match part {
+    for (mut part, mut t, beam, spot, lamp) in &mut parts {
+        match &mut *part {
+            Part::Drape(x, open) => {
+                // si scosta da sola davanti a chi arriva, e si richiude: dentro resta buio
+                let door = vec3(CLUB.0.x + CLUB.1 + 0.45, 0.0, CLUB.0.z);
+                let near = 1.0 - super::motion::span(me.distance(door), 2.0, 4.2);
+                *open += (near - *open) * (1.0 - (-7.0 * time.delta_secs()).exp());
+                let wind = 0.02 * (now * 1.3 + *x).sin();
+                let wide = 1.0 - 0.80 * *open;
+                *t = Transform::from_translation(door + Vec3::Z * *x * (GATE + 0.05)).with_rotation(Quat::from_rotation_y(if *x > 0.0 { PI } else { 0.0 }) * Quat::from_rotation_x(wind)).with_scale(vec3(1.0 + 1.2 * *open, 1.0, wide));
+            }
             Part::Wheel(k) => {
                 // ruote dentro ruote: ognuna sul suo asse, e sul colpo scattano avanti di un dente
                 let x = *k as f32;
                 let turn = if on > 0.0 { (b.floor() + super::motion::span(b.fract(), 0.0, 0.45)) * TAU / 32.0 } else { now * 0.15 };
-                let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let way = if *k % 2 == 0 { 1.0 } else { -1.0 };
                 t.rotation = Quat::from_rotation_y(turn * way * 0.5) * Quat::from_rotation_x((0.10 + 0.42 * x) * (0.7 + 0.5 * hard) * (now * (0.35 + 0.1 * x)).sin()) * Quat::from_rotation_y(turn * way);
                 t.translation = CLUB.0 + Vec3::Y * (WHEEL - 0.05 * hit * hard);
             }
@@ -366,7 +399,7 @@ pub fn pulse(
                 let r = 0.022 + 0.012 * heave;
                 *t = Transform::from_translation(from + d * long * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, d)).with_scale(vec3(r, long, r));
                 if let Some(mut m) = beam.and_then(|m| beams.get_mut(&m.0)) {
-                    let c = BLOOD.lerp(vec3(1.0, 0.55, 0.28), if k % 4 == 0 { 0.8 } else { 0.0 });
+                    let c = BLOOD.lerp(vec3(1.0, 0.55, 0.28), if *k % 4 == 0 { 0.8 } else { 0.0 });
                     m.color = c.extend(0.0) * on * (0.10 + hard * (1.5 + 0.9 * heave));
                 }
             }
@@ -410,7 +443,7 @@ pub fn pulse(
                 let long = from.distance(to);
                 *t = Transform::from_translation((from + to) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, (from - to).normalize())).with_scale(vec3(0.38, long, 0.38));
                 if let Some(mut m) = beam.and_then(|m| beams.get_mut(&m.0)) {
-                    m.color = (if k % 2 == 0 { BLOOD } else { COALS }).extend(0.0) * (0.05 + on * (0.06 + 0.16 * heave));
+                    m.color = (if *k % 2 == 0 { BLOOD } else { COALS }).extend(0.0) * (0.05 + on * (0.06 + 0.16 * heave));
                 }
             }
         }
