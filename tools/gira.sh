@@ -5,11 +5,14 @@
 # Prima: cargo build --release. Circa 2-3 secondi a fotogramma nel container.
 set -e
 scena=$1; dir=$2; da=$3; a=$4; out=$5; shift 5
+fps=${FPS:-30}; quick=--svelto; [ "$fps" = 60 ] && quick=
 rm -rf "$dir"; mkdir -p "$dir"
 cp target/release/purgers "$dir/gioco"
+# a 512 bit, su certi processori del container, il disegno muore con "Illegal instruction"
+export LP_NATIVE_VECTOR_WIDTH=256
 export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}
 xvfb-run -a -s "-screen 0 1280x720x24" "$dir/gioco" --prova "$scena" "$dir" --bioma campagna --cielo 10 --nudo $quick \
-  --righe 720 --film "$a" --da "$da" --ogni 1 "$@" > "$dir/log.txt" 2>&1 || { grep -m3 panick "$dir/log.txt"; exit 1; }
+  --righe "${RIGHE:-720}" --film "$a" --da "$da" --ogni 1 "$@" > "$dir/log.txt" 2>&1 || { grep -m3 panick "$dir/log.txt"; exit 1; }
 wav=$(ls "$dir"/*.wav | head -1)
 ffmpeg -y -loglevel error -framerate $fps -start_number "$da" -i "$dir/$scena-%03d.png" \
   -ss "$(python3 -c "print($da/$fps)")" -i "$wav" -shortest \
