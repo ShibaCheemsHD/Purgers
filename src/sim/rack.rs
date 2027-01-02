@@ -1254,8 +1254,10 @@ impl World {
                 p.cd = 0.25;
                 return self.hurl(h, (d + Vec3::Y * 0.08).normalize(), HURL * 0.85, out);
             }
-            // tenuto davanti: fa da scudo finché regge
-            let want = ((eye + d * h.far - Vec3::Y * 0.15 - h.at) * 12.0).clamp_length_max(14.0);
+            // tenuto davanti e fuori dal mirino: fa da scudo finché regge, ma l'orda si deve vedere
+            let r = self.foe(h.id).map_or(0.3, |f| f.r);
+            let side = d.cross(Vec3::Y).normalize_or_zero() * r * 0.6 + Vec3::Y * (0.15 + r * 0.6);
+            let want = ((eye + d * h.far - side - h.at) * 12.0).clamp_length_max(14.0);
             if self.carry(&mut h, want, 14.0, out).0 && h.t < 4.0 {
                 self.players[i].kit.rack.hold = Some(h);
             }
@@ -1267,7 +1269,7 @@ impl World {
                 self.touch(f.id);
                 out.ev.push(Ev::Rack(Sign::Seize { at: f.at }));
                 out.ev.push(Ev::Sound(Snd::Flesh, f.at, 1.0));
-                let hold = Hold { id: f.id, at: f.at, v: Vec3::ZERO, far: 1.35, t: 0.0, numb: 0.0, hit: BTreeMap::new() };
+                let hold = Hold { id: f.id, at: f.at, v: Vec3::ZERO, far: 1.2 + f.r * 1.1, t: 0.0, numb: 0.0, hit: BTreeMap::new() };
                 self.players[i].kit.rack.hold = Some(hold);
             } else {
                 out.ev.push(Ev::Sound(Snd::Whoosh, eye, 0.6));
