@@ -81,7 +81,7 @@ fn level(high: &[f32], p: Vec2) -> f32 {
 pub struct Glass;
 #[derive(Component)]
 pub enum Part {
-    /// Una colonna di luce: dove, quanto è alta e larga, colore.
+    /// Una colonna di luce: dove, quanto è alta e larga, colore. `beam.wesl` la mostra solo sopra il pavimento.
     Pole(Vec2, f32, f32, Vec3),
     /// La carne dei nidi respira.
     Flesh(Transform, f32),
@@ -363,7 +363,7 @@ pub fn build(
     let tube = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(24).without_caps());
     for (p, r, c) in poles.chain(posts).chain([(z.lift, 0.16, blue)]).collect::<Vec<_>>() {
         let glow = beams.add(Beam { color: Vec4::ZERO });
-        cmd.spawn((Part::Pole(p, if c == red { 0.55 } else { 1.9 }, r, c), Mesh3d(tube.clone()), MeshMaterial3d(glow), NotShadowCaster, Transform::default(), ChildOf(root)));
+        cmd.spawn((Part::Pole(p, if c == red { 2.0 } else { 4.2 }, r, c), Mesh3d(tube.clone()), MeshMaterial3d(glow), NotShadowCaster, Transform::default(), ChildOf(root)));
     }
     let mut rim = Smith::default();
     let w = launch::WIDE;
@@ -393,7 +393,8 @@ pub fn run(
     mut parts: Query<(&Part, &mut Transform, Option<&MeshMaterial3d<Beam>>)>,
 ) {
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
-    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone);
+    // chi parte se la vede sotto i piedi finché non esce dal tetto
+    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone) || relief.up > 0.0 && flow.leaving();
     relief.was = relief.up;
     relief.up = (relief.up + if on { dt / 1.15 } else { -dt / 0.30 }).clamp(0.0, 1.0);
     for mut v in &mut glass {

@@ -250,6 +250,10 @@ impl Flow {
         (z.brief, z.rank) = (brief, rank);
         self.take_zone(z);
     }
+    /// Si sta uscendo dalla cupola appesi alla Colombina.
+    pub fn leaving(&self) -> bool {
+        self.stage == Stage::Drop && !self.range || self.launch
+    }
     /// Ci si può buttare: la missione è scelta. Nelle prove automatiche la zona c'è già.
     pub fn ready(&self) -> bool {
         self.front.mission.is_some() || !self.keeps

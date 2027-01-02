@@ -142,7 +142,7 @@ pub fn scope(
     mut open: Local<f32>,
 ) {
     let dt = time.delta_secs();
-    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone);
+    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone) || *open > 0.0 && flow.leaving();
     *open = (*open + if on { dt / 0.55 } else { -dt / 0.25 }).clamp(0.0, 1.0);
     if board.covered != (*open > 0.35) {
         board.covered = *open > 0.35;
@@ -155,14 +155,14 @@ pub fn scope(
         let shown = match part {
             Part::Ring => {
                 *at = Transform::from_translation(relief.on(here) + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_y(time.elapsed_secs() * 0.9)).with_scale(Vec3::splat(1.0 + 0.06 * (time.elapsed_secs() * 5.0).sin()));
-                *open > 0.5
+                *open > 0.5 && !flow.leaving()
             }
             Part::Column => {
-                *at = Transform::from_translation(relief.on(here).with_y(0.35)).with_scale(vec3(0.34, 3.2, 0.34));
+                *at = Transform::from_translation(relief.on(here).with_y(1.1)).with_scale(vec3(0.36, 2.2, 0.36));
                 if let Some(mut b) = glow.and_then(|g| beams.get_mut(&g.0)) {
                     b.color = if no { vec4(1.0, 0.08, 0.02, 0.0) * 0.90 } else { vec4(1.0, 0.62, 0.20, 0.0) * 0.60 };
                 }
-                *open > 0.5
+                *open > 0.5 && !flow.leaving()
             }
             Part::Sky => {
                 at.translation.y = (p.pos.y + 90.0).max(120.0);
