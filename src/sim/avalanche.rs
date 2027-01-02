@@ -88,7 +88,7 @@ impl Ball {
 /// La luce che teneva insieme i pezzi si spegne, e resta la pietra.
 pub(super) fn cool(g: &mut Grid) {
     for c in g.cells.iter_mut().filter(|c| **c == mat::FIRE) {
-        *c = mat::EARTH;
+        *c = mat::ROCK;
     }
 }
 /// La stessa palla di macerie pressate in più grandezze. Più è grande e più dentro si vede ciò che ha mangiato.
@@ -113,7 +113,7 @@ pub fn grids() -> &'static [Grid] {
                 let grown = (r - SIZE.0) / (SIZE.1 - SIZE.0);
                 let made = |k: i32| {
                     if h(k, 4) > 0.20 + 0.50 * grown {
-                        return if h(k, 5) < 0.12 { mat::EARTH } else { mat::ROCK };
+                        return if h(k, 5) < 0.3 { mat::STONE } else { mat::ROCK };
                     }
                     [mat::STONE, mat::CONCRETE, mat::ROCK, mat::CONCRETE, mat::WOOD, mat::STONE_B][(h(k, 6) * 6.0) as usize % 6]
                 };
