@@ -19,7 +19,7 @@ pub const AWAY: f32 = 1.1;
 fn room(f: &Foe) -> usize {
     match f.who {
         Who::Flea(_) => 2,
-        Who::Hoarder(_) | Who::Wheel(_) => 18,
+        Who::Hoarder(_) | Who::Wheel(_) | Who::Bellows(_) => 18,
         Who::Otre(_) => 7,
         _ => 8,
     }
@@ -76,7 +76,7 @@ impl World {
     pub fn flesh(&self, id: u32) -> Option<&Body> {
         let on = self.pack.iter().flat_map(|f| f.bodies()).chain(self.hoard.iter().flat_map(|h| h.bodies()));
         let on = on.chain(self.fleas.iter().flat_map(|f| f.bodies())).chain(self.otri.iter().flat_map(|o| o.bodies()));
-        let on = on.chain(self.kites.iter().flat_map(|k| k.bodies())).chain(self.wheels.iter().flat_map(|w| w.bodies()));
+        let on = on.chain(self.kites.iter().flat_map(|k| k.bodies())).chain(self.wheels.iter().flat_map(|w| w.bodies())).chain(self.bellows.iter().flat_map(|w| w.bodies()));
         on.chain(self.chunks.iter().map(|c| &c.body)).find(|b| b.id == id)
     }
     /// Un punto della superficie di `f` dalla parte di `from`, possibilmente di carne.
@@ -88,6 +88,7 @@ impl World {
             Who::Otre(i) => self.otri[i].bodies().collect(),
             Who::Kite(i) => self.kites[i].bodies().collect(),
             Who::Wheel(i) => self.wheels[i].bodies().collect(),
+            Who::Bellows(i) => self.bellows[i].bodies().collect(),
             Who::Soldier(_) => return None,
         };
         let r = &mut self.rng;

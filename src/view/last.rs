@@ -7,10 +7,10 @@ use bevy::post_process::bloom::bloom;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponentPlugin, UniformComponentPlugin};
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
-use bevy::render::view::{ExtractedView, ViewTarget};
+use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
 const KEPT: TextureFormat = TextureFormat::Rgba16Float;
@@ -43,6 +43,8 @@ struct Pass {
     layout: BindGroupLayoutDescriptor,
     /// Ciò che serve a chi prepara, e a chi raccoglie.
     one: BindGroupLayoutDescriptor,
+    /// Come `one`, con in più la distanza esatta: per i quadretti, a un campione per punto e a quattro.
+    near: [BindGroupLayoutDescriptor; 2],
     all: BindGroupLayoutDescriptor,
     sampler: Sampler,
     smooth: Sampler,
@@ -54,6 +56,8 @@ struct Past {
     size: UVec2,
     /// Lato di un quadretto grande, in punti; 0 = niente quadretti.
     cell: u32,
+    /// Quattro campioni per punto.
+    four: bool,
     keep: [TextureView; 2],
     turn: usize,
     format: TextureFormat,
@@ -85,6 +89,10 @@ fn setup(mut cmd: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>,
         "finish one",
         &BindGroupLayoutEntries::single(ShaderStages::FRAGMENT, texture_2d(TextureSampleType::Float { filterable: false })),
     );
+    let near = [texture_depth_2d(), texture_depth_2d_multisampled()].map(|depth| {
+        let first = texture_2d(TextureSampleType::Float { filterable: false });
+        BindGroupLayoutDescriptor::new("finish near", &BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((0, first), (10, depth))))
+    });
     let exact = || texture_2d(TextureSampleType::Float { filterable: false });
     let all = BindGroupLayoutDescriptor::new(
         "finish all",
@@ -117,7 +125,7 @@ fn setup(mut cmd: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>,
     };
     let sampler = device.create_sampler(&SamplerDescriptor::default());
     let smooth = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() });
-    cmd.insert_resource(Pass { layout, one, all, sampler, smooth, desc });
+    cmd.insert_resource(Pass { layout, one, near, all, sampler, smooth, desc });
 }
 
 /// Rifà il ricordo quando cambia la finestra.
@@ -126,14 +134,15 @@ fn prepare(
     device: Res<RenderDevice>,
     pass: Res<Pass>,
     cache: Res<PipelineCache>,
-    views: Query<(Entity, &ExtractedView, &ViewTarget, &Finish, Option<&Past>)>,
+    views: Query<(Entity, &ExtractedView, &ViewTarget, &Finish, &Msaa, Option<&Past>)>,
 ) {
-    for (e, view, target, fin, past) in &views {
+    for (e, view, target, fin, msaa, past) in &views {
         let full = target.main_texture().size();
         let size = uvec2(full.width, full.height);
         let format = view.target_format;
         let cell = if fin.cell.x > 0.5 { fin.cell.x as u32 } else { 0 };
-        if past.is_some_and(|p| p.size == size && p.format == format && p.cell == cell) {
+        let four = *msaa != Msaa::Off;
+        if past.is_some_and(|p| p.size == size && p.format == format && p.cell == cell && p.four == four) {
             continue;
         }
         let sheet = |label, each: u32, format| {
@@ -152,17 +161,21 @@ fn prepare(
         let keep = std::array::from_fn(|_| sheet("finish past", 1, KEPT));
         // senza quadretti basta un punto solo, che nessuno legge
         let small = |each: u32| if cell > 0 { each } else { full.width.max(full.height) };
-        let blocks = [small(cell), small(cell.saturating_sub(1).max(1))].map(|n| [KEPT, KEPT, AWAY].map(|f| sheet("finish blocks", n, f)));
+        let blocks = [small(cell), small(cell.div_ceil(2).max(1))].map(|n| [KEPT, KEPT, AWAY].map(|f| sheet("finish blocks", n, f)));
         let pipelines = STEPS.map(|(step, name)| {
             let mut desc = pass.desc.clone();
             desc.label = Some(format!("finish {name}").into());
             match step {
-                Step::SmallBlocks | Step::Rays => desc.layout.push(pass.one.clone()),
+                Step::BigBlocks | Step::SmallBlocks => desc.layout.push(pass.near[four as usize].clone()),
+                Step::Rays => desc.layout.push(pass.one.clone()),
                 Step::Last => desc.layout.push(pass.all.clone()),
-                _ => {}
+                Step::Halve => {}
             }
             let f = desc.fragment.as_mut().unwrap();
             f.entry_point = Some(name.into());
+            if four {
+                f.shader_defs.push("QUATTRO".into());
+            }
             let onto: &[TextureFormat] = match step {
                 Step::BigBlocks | Step::SmallBlocks => &[KEPT, KEPT, AWAY],
                 Step::Halve => &[FAR],
@@ -173,19 +186,19 @@ fn prepare(
             cache.queue_render_pipeline(desc)
         });
         let (half, rays) = (sheet("finish half", 2, FAR), sheet("finish rays", 2, RAYS));
-        cmd.entity(e).insert(Past { size, cell, keep, turn: 0, format, pipelines, blocks, half, rays });
+        cmd.entity(e).insert(Past { size, cell, four, keep, turn: 0, format, pipelines, blocks, half, rays });
     }
 }
 
 fn draw(
-    view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<Finish>, &Finish, &mut Past)>,
+    view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<Finish>, &Finish, &ViewDepthStencilTexture, &mut Past)>,
     pass: Res<Pass>,
     cache: Res<PipelineCache>,
     data: Res<ComponentUniforms<Finish>>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
 ) {
-    let (target, index, fin, mut past) = view.into_inner();
+    let (target, index, fin, depth, mut past) = view.into_inner();
     let Some(data) = data.uniforms().binding() else { return };
     let ready = past.pipelines.map(|p| cache.get_render_pipeline(p));
     if ready.iter().any(|p| p.is_none()) {
@@ -200,6 +213,11 @@ fn draw(
     );
     let one = |view: &TextureView| device.create_bind_group("finish one", &cache.get_bind_group_layout(&pass.one), &BindGroupEntries::single(view));
     let [big, small] = &past.blocks;
+    let deep = depth.texture().create_view(&TextureViewDescriptor { aspect: TextureAspect::DepthOnly, ..default() });
+    let near = |view: &TextureView| {
+        let layout = cache.get_bind_group_layout(&pass.near[past.four as usize]);
+        device.create_bind_group("finish near", &layout, &BindGroupEntries::with_indices(((0, view), (10, &deep))))
+    };
     let all = device.create_bind_group(
         "finish all",
         &cache.get_bind_group_layout(&pass.all),
@@ -219,8 +237,8 @@ fn draw(
     let gauge = gauge.as_deref();
     for ((step, name), pipeline) in STEPS.into_iter().zip(ready) {
         let (onto, more): (Vec<&TextureView>, _) = match step {
-            Step::BigBlocks if past.cell > 0 => (big.iter().collect(), None),
-            Step::SmallBlocks if past.cell > 0 => (small.iter().collect(), Some(one(&big[2]))),
+            Step::BigBlocks if past.cell > 0 => (big.iter().collect(), Some(near(&small[2]))), // `one` qui non si legge: basta che non sia dove si scrive
+            Step::SmallBlocks if past.cell > 0 => (small.iter().collect(), Some(near(&big[2]))),
             Step::Halve if fin.art.y > 0.0 || fin.art.w > 0.0 => (vec![&past.half], None),
             Step::Rays if fin.art.y > 0.0 => (vec![&past.rays], Some(one(&past.half))),
             Step::Last => (vec![post.destination, &past.keep[new]], Some(all.clone())),

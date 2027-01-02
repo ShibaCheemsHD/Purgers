@@ -296,9 +296,10 @@ pub(super) fn bake(sim: Sim, mut known: HashSet<usize>, stop: &AtomicBool) -> Op
     let mut shapes = HashMap::new();
     let mut extra = warm();
     // e i nemici che ancora non ci sono: una razza fatta quando compare fermava il gioco anche per mezzo secondo
-    let kinds = sim.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes());
+    let kinds = sim.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes()).chain(crate::sim::kite::shapes());
     let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
     extra.extend(kinds.cloned().zip(500..).map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)));
+    extra.extend((0..crate::sim::mantice::KINDS as u32).map(|k| crate::sim::Body::new(u32::MAX - 900 - k, crate::sim::mantice::mould(k as usize).clone(), far)));
     // di ogni stampo se ne prepara uno: gli altri lo copiano quando ci si avvicina
     let mut once = HashSet::new();
     let still: Vec<_> = sim.props.iter().map(|p| &p.body).filter(|b| b.grid.twin().is_none_or(|t| once.insert(t))).collect();

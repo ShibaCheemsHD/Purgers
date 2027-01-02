@@ -48,7 +48,7 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 79>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> dents: Dents;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
@@ -452,9 +452,68 @@ fn before(clip: vec4<f32>, tag: u32) -> vec4<f32> {
     return select(clip, vec4<f32>(clip.xy, mix(clip.z, clip.w, 0.35), clip.w), (tag & 32u) != 0u && clip.w > 0.0);
 }
 
+// ---- il respiro del Mantice: le stesse righe in skin.wesl, early.wesl e ink.wesl, e la stessa formula in `mantice::Breath`
+const PIVOT: vec3<f32> = vec3<f32>(0.35, 7.6, 0.5);
+fn breath(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    let z = c.z - 0.42 * max(7.6 - c.y, 0.0);
+    let u = clamp((z + 2.25) / 5.6, 0.0, 1.0);
+    let g = clamp(how.x * 1.35 - 0.35 * u, 0.0, 1.0);
+    return vec3<f32>(z, g, how.z * (sin(6.2831853 * (how.y - 0.8 * u)) - 1.0));
+}
+fn bulk(b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(0.47 + 0.53 * b.y + 0.06 * b.z, 0.82 + 0.18 * b.y + 0.02 * b.z, 0.97 + 0.03 * b.y);
+}
+fn membrane(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    let b = breath(c, how);
+    let near = 0.5 - 0.5 * cos(6.2831853 * (b.x + 1.95) / 1.25);
+    let off = smoothstep(0.0, 1.0, (c.x - 0.35) / 2.2);
+    return PIVOT + (c - PIVOT) * bulk(b) + vec3<f32>(-0.26 * off * near * (1.0 - b.y), -0.55 * (1.0 - b.y) * off, 0.0);
+}
+fn lung(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    var to = membrane(c, how);
+    var sores = array<vec3<f32>, 2>(vec3<f32>(3.411, 6.785, 0.312), vec3<f32>(2.242, 5.402, 2.912));
+    for (var k = 0; k < 2; k++) {
+        let s = sores[k];
+        let b = breath(s, how);
+        to = mix(membrane(s, how) + (c - s) * (0.85 + 0.20 * b.y + 0.10 * b.z), to, smoothstep(0.50, 1.0, distance(c, s)));
+    }
+    return to;
+}
+fn how_full(tag: u32) -> vec3<f32> {
+    return vec3<f32>(f32((tag >> 8u) & 1023u) / 1023.0, f32((tag >> 18u) & 255u) / 256.0, f32((tag >> 26u) & 15u) / 15.0);
+}
+// Dove va il punto `p` di un pezzo che respira: 1 e 2 i polmoni, 3 la gerla, che si apre una costa dopo l'altra.
+fn swell(p: vec3<f32>, tag: u32) -> vec3<f32> {
+    let kind = tag >> 30u;
+    let how = how_full(tag);
+    if (kind == 3u) {
+        let s = select(-1.0, 1.0, p.x >= 0.0);
+        let q = vec3<f32>(p.x * s, p.yz);
+        let b = breath(vec3<f32>(q.x, q.y + 7.1, q.z + 0.6), how);
+        let a = 0.50 * (b.y - how.x) + 0.02 * b.z;
+        return vec3<f32>((q.x * cos(a) - q.y * sin(a)) * s, q.x * sin(a) + q.y * cos(a), q.z);
+    }
+    let s = vec3<f32>(select(1.0, -1.0, kind == 2u), 1.0, 1.0);
+    let root = vec3<f32>(1.45, 5.7, 0.4);
+    return (lung(p * s + root, how) - root) * s;
+}
+fn swell_turn(p: vec3<f32>, n: vec3<f32>, tag: u32) -> vec3<f32> {
+    let a = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.8)));
+    let b = cross(n, a);
+    let at = swell(p, tag);
+    let c = cross(swell(p + a * 0.03, tag) - at, swell(p + b * 0.03, tag) - at);
+    return normalize(c * sign(dot(cross(a, b), n)) + n * 1e-7);
+}
+// ---- fine del respiro
+
 @vertex
 fn vertex(packed: Vertex) -> VertexOutput {
-    let v = decompress_vertex(packed, packed.instance_index);
+    var v = decompress_vertex(packed, packed.instance_index);
+    let puff = mesh_functions::get_tag(packed.instance_index);
+    if ((puff >> 30u) != 0u) {
+        v.normal = swell_turn(v.position, v.normal, puff);
+        v.position = swell(v.position, puff);
+    }
     let m = mesh_functions::get_world_from_local(packed.instance_index);
     var out: VertexOutput;
     var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
@@ -1041,6 +1100,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let scale2 = dot(m[0].xyz, m[0].xyz);
     let back = transpose(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz));
     var p = back * (in.world_position.xyz - m[3].xyz) / scale2;
+    // la trama sta sulla membrana e si tende con lei: si risale al punto del polmone pieno
+    let puff = mesh_functions::get_tag(in.instance_index);
+    if ((puff >> 30u) == 1u || (puff >> 30u) == 2u) {
+        let to = p;
+        for (var k = 0; k < 4; k++) {
+            let s = vec3<f32>(select(1.0, -1.0, (puff >> 30u) == 2u), 1.0, 1.0);
+            p += (to - swell(p, puff)) / bulk(breath(p * s + vec3<f32>(1.45, 5.7, 0.4), how_full(puff))) * 0.85;
+        }
+    }
     let n = normalize(back * normalize(in.world_normal));
     @if(TURNO) let look = 7;
     @if(!TURNO) let look = i32(mood.dial.x + 0.5);
@@ -1110,7 +1178,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var coats: array<Coat, 3>;
     var dressed = vec3<bool>(false);
     // solo i nemici di carne: i nidi hanno il loro aspetto
-    let beast = look == 7 && mood.shade.w > 1.5 && table[3].deep.w < 0.5 && mesh_functions::get_tag(in.instance_index) == 1u;
+    let beast = look == 7 && mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (mesh_functions::get_tag(in.instance_index) & 31u) == 1u;
+    // una bestia alta come una casa: le chiazze sono grandi come lei, e si vedono da più lontano
+    let huge = beast && (mesh_functions::get_tag(in.instance_index) & 128u) != 0u;
+    let far_ = select(1.0, 2.2, huge);
     // quanto ci si trova sul confine fra due materie: 1 a metà strada
     let seam = clamp((1.0 - max(share.x, max(share.y, share.z))) * 2.2, 0.0, 1.0);
     var damp_ = 0.0;
@@ -1490,8 +1561,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
             // la carne non è mai una tinta sola: chiazze livide e di grasso, pori, umido
             let away = distance(in.world_position.xyz, view.world_position);
-            let seen = 1.0 - smoothstep(18.0, 42.0, away);
+            let seen = 1.0 - smoothstep(18.0, 42.0, away / far_);
             if (seen > 0.0) {
+                let p = p * select(1.0, 0.42, huge);
                 let skin = ids[k] == 76u;
                 let bed = slope(p * 2.6 + 11.0);
                 let blot = slope(p * 7.0 + 40.0);
@@ -1522,19 +1594,43 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         @if(!LONTANO)
-        if (beast && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || ids[k] == 1u || ids[k] == 4u || (ids[k] >= 32u && ids[k] <= 34u))) {
+        if (beast && ((huge && ids[k] == 75u) || ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || ids[k] == 1u || ids[k] == 4u || (ids[k] >= 32u && ids[k] <= 34u))) {
             let away = distance(in.world_position.xyz, view.world_position);
-            let seen = 1.0 - smoothstep(14.0, 34.0, away);
+            let seen = 1.0 - smoothstep(14.0, 34.0, away / far_);
             if (seen > 0.0) {
+                let p0 = p;
+                let p = p * select(1.0, 0.42, huge);
                 let wide = slope(p * 4.3 + 71.0);
                 let mid = slope(p * 13.0 + 23.0);
                 let hollow = clamp((occl - 0.46) * 4.0, 0.0, 1.0);
                 if (ids[k] == 1u || ids[k] == 4u) {
                     // osso vivo: bruno e unto dove esce dalla carne e negli incavi, chiaro dove si consuma, mai una linea disegnata
-                    let grease = clamp(smoothstep(0.36, 0.64, wide.x * 0.6 + mid.x * 0.4) * 0.75 + hollow * 0.8, 0.0, 1.0);
+                    let grease = clamp(smoothstep(0.36, 0.64, wide.x * 0.6 + mid.x * 0.4) * select(0.75, 0.32, huge) + hollow * 0.8, 0.0, 1.0);
                     c = mix(c, c * vec3<f32>(0.40, 0.29, 0.21), grease * 0.95 * seen);
                     ro = mix(ro, 0.42, grease * 0.6 * seen);
                     damp_ += share[k] * 0.22 * grease * seen;
+                } else if (ids[k] == 75u) {
+                    // un polmone: membrana bagnata, livida dove è spessa, sangue scuro dove traspare
+                    let thin = smoothstep(0.40, 0.66, wide.x * 0.6 + mid.x * 0.4);
+                    c = mix(c * vec3<f32>(0.78, 0.62, 0.62), vec3<f32>(0.150, 0.026, 0.022) * (0.6 + 0.8 * mid.x), thin * 0.80 * seen);
+                    let pale = smoothstep(0.54, 0.68, (1.0 - wide.x) * 0.55 + (1.0 - mid.x) * 0.45);
+                    c = mix(c, vec3<f32>(0.400, 0.215, 0.150) * (0.6 + 0.8 * mid.x), pale * 0.60 * seen);
+                    // tesa si assottiglia: la luce la passa, e le vene restano in vista
+                    if ((puff >> 30u) != 0u) {
+                        let s = vec3<f32>(select(1.0, -1.0, (puff >> 30u) == 2u), 1.0, 1.0);
+                        let taut = breath(p0 * s + vec3<f32>(1.45, 5.7, 0.4), how_full(puff)).y;
+                        c = mix(c * 0.70, c * vec3<f32>(1.10, 0.95, 0.90), taut);
+                        // vene: rami scuri che si allargano con la pelle, e capillari attorno
+                        let v1 = slope(p0 * 0.95 + wide.yzw * 0.10 + 11.0);
+                        let v2 = slope(p0 * 2.7 + mid.yzw * 0.05 + 47.0);
+                        let vein = max(1.0 - smoothstep(0.012, 0.045, abs(v1.x - 0.5)), 0.65 * (1.0 - smoothstep(0.015, 0.05, abs(v2.x - 0.5))));
+                        c = mix(c, vec3<f32>(0.085, 0.010, 0.016), vein * (0.35 + 0.50 * taut) * seen);
+                        t.push += v1.yzw * sign(v1.x - 0.5) * vein * 0.25 * seen;
+                    }
+                    t.push -= mid.yzw * 0.30 * seen;
+                    c = mix(c, vec3<f32>(0.040, 0.006, 0.006), hollow * 0.85 * seen);
+                    ro = mix(ro, 0.24, 0.8 * seen);
+                    damp_ += share[k] * (0.45 + 0.50 * thin) * seen;
                 } else if (ids[k] == 76u) {
                     // pelle sottile: grinze fitte che si incrociano, giallastra e spenta, rossa dove la carne sotto traspare
                     let bent_p = p + wide.yzw * 0.018;
@@ -1696,7 +1792,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         high += r.high.rgb * share[k];
         plain += r.color.rgb * share[k];
         // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
-        glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k];
+        glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k] * select(1.0, 0.40, ids[k] == 75u && (puff >> 30u) != 0u);
         // la luce dentro l'angelo: brace negli incavi, arancio vivo dove la trama sporge
         if (ids[k] == 42u) {
             let hot = smoothstep(0.32, 0.80, t.height);
@@ -2034,7 +2130,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let tight = pow(max(dot(pbr.N, half), 0.0), 130.0);
                 let broad = pow(max(dot(pbr.N, half), 0.0), 18.0);
                 let sky = smoothstep(0.55, 1.0, reflect(-eye, pbr.N).y);
-                c += (warm * (tight * 0.95 + broad * 0.10) * facing * lit_by + vec3<f32>(0.042, 0.034, 0.030) * sky * open) * damp_ * (1.0 - smoothstep(16.0, 38.0, distance(in.world_position.xyz, view.world_position)));
+                c += (warm * (tight * 0.95 + broad * 0.10) * facing * lit_by + vec3<f32>(0.042, 0.034, 0.030) * sky * open) * damp_ * (1.0 - smoothstep(16.0, 38.0, distance(in.world_position.xyz, view.world_position) / far_));
             }
             let line = whole * smoothstep(0.50, 0.82, rim) * (1.0 - 0.6 * smoothstep(40.0, 90.0, off)) * (1.0 - min(wound, 1.0));
             c += (warm * vec3<f32>(1.0, 0.86, 0.62) * side * select(0.75, 0.62, who == 1u) + cold * (1.0 - side)) * line * hard;

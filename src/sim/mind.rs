@@ -64,6 +64,8 @@ pub struct Mind {
     pub roams: bool,
     /// I due capi del giro di una pattuglia.
     beat: Option<[Vec3; 2]>,
+    /// Per quanti secondi ancora corre dove l'ha chiamato la campana.
+    drawn: f32,
     /// Mandato da un nido: finché non arriva sotto non perde le tracce.
     sent: bool,
     /// Accerchia: da che parte di chi gioca deve mettersi, come angolo, e quando si stringe tutti insieme.
@@ -170,6 +172,19 @@ impl Mind {
     /// Una pattuglia: gira la zona senza sapere di chi gioca.
     pub fn patrol(from: Vec3, to: Vec3) -> Mind {
         Mind { roams: true, home: Some(to), beat: Some([to, from]), t: 9.0, ..Default::default() }
+    }
+    /// Chiamato da una campana: ci corre, e quando tace torna da dov'era venuto.
+    pub fn drawn(from: Vec3, to: Vec3, long: f32) -> Mind {
+        Mind { drawn: long, aside: long > 0.0, ..Mind::patrol(from, to) }
+    }
+    /// Dove sta correndo, se è stato chiamato e non è ancora arrivato.
+    fn called(&mut self, at: Vec3) -> Option<Vec3> {
+        if self.drawn <= 0.0 {
+            return None;
+        }
+        self.drawn -= DT;
+        self.aside = self.drawn > 0.0;
+        self.home.filter(|h| flat(*h - at).length() > 3.0)
     }
     /// Dove sta andando una pattuglia.
     pub fn bound(&self) -> Option<Vec3> {
@@ -517,12 +532,13 @@ impl World {
 
     /// Lontano da tutti e all'oscuro di tutto: si può lasciare fermo.
     pub(super) fn asleep(&self, m: &Mind, at: Vec3) -> bool {
-        !m.aware() && self.players.iter().all(|p| p.pos.distance(at) > ASLEEP)
+        !m.aware() && m.drawn <= 0.0 && self.players.iter().all(|p| p.pos.distance(at) > ASLEEP)
     }
 
     /// Le pattuglie vanno avanti e indietro tra due posti della mappa: si incontrano, non cercano nessuno.
     fn patrol(&self, m: &mut Mind, at: Vec3) {
         if m.mood == Mood::Calm
+            && m.drawn <= 0.0
             && let Some([a, b]) = m.beat
             && flat(a - at).length() < 7.0
         {
@@ -578,7 +594,13 @@ impl World {
                 f.order = None;
                 f.haste = 0.9 * tide(crowd);
                 (f.prey, f.queue) = (v, queue);
+                let call = if m.mood == Mood::Calm { m.called(at) } else { None };
                 match m.mood {
+                    Mood::Calm if call.is_some() => {
+                        // la strada per la campana sta in coda a quelle per chi gioca
+                        let go = self.paths.way(&self.soil, at, call.unwrap(), self.players.len());
+                        f.order = Some(Order { go, look: go, pace: TROT + RUSH });
+                    }
                     Mood::Calm => {
                         let to = m.wander(at, 5.0, &mut self.rng);
                         // da fermo gira il muso di qua e di là, in cerca di un odore
@@ -844,7 +866,11 @@ impl World {
                     m = Mind { home: Some(at), ..Default::default() };
                 }
                 let f = &mut self.fleas[i];
+                let call = if m.mood == Mood::Calm { m.called(at) } else { None };
                 match m.mood {
+                    Mood::Calm if call.is_some() => {
+                        f.goal = Goal::Dart(self.paths.way(&self.soil, at, call.unwrap(), self.players.len()));
+                    }
                     Mood::Calm => {
                         let to = m.wander(at, 4.0, &mut self.rng);
                         let long = if m.roams { 1.9 } else { 0.8 };

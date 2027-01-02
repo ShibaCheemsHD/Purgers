@@ -1863,6 +1863,14 @@ impl Flayed {
         self.pos = foot.with_y(walls.ground(foot));
         self.y = foot.y - self.pos.y + high;
     }
+    /// Sepolto nella carne: molla la presa e riemerge verso `to`, un tratto per passo.
+    pub(super) fn surface(&mut self, to: Vec3) {
+        if self.grip.on {
+            self.grip.free(&mut self.yaw);
+        }
+        self.pos = self.pos.move_towards(to, 18.0 * super::DT);
+        (self.vel, self.y_v) = (Vec3::ZERO, 0.0);
+    }
     /// Contro una parete: ci pianta gli spuntoni, se è da quella parte che deve andare.
     fn climbs(&mut self, goal: Vec3, foot: Vec3, dir: Vec3, push: Vec3, solid: usize, walls: &dyn WallProbe) -> bool {
         let into = -push.normalize_or_zero();

@@ -10,7 +10,7 @@ const FLOCK: usize = 40;
 fn room(f: &Foe) -> usize {
     match f.who {
         Who::Flea(_) => 1,
-        Who::Hoarder(_) | Who::Wheel(_) => 4,
+        Who::Hoarder(_) | Who::Wheel(_) | Who::Bellows(_) => 4,
         _ => 2,
     }
 }
@@ -255,6 +255,7 @@ impl World {
             }
             Who::Hoarder(i) => self.hoard[i].smite(0.06, dir, 4.0, r, out),
             Who::Wheel(i) => self.wheels[i].smite(0.06, dir, r, out),
+            Who::Bellows(i) => self.bellows[i].smite(0.06, dir, out),
             _ => self.harm(*f, 0.4, dir, 3.0, out),
         }
     }

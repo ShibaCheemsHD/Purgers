@@ -127,6 +127,8 @@ pub struct View {
     fine: HashMap<usize, fine::Fine>,
     /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
     veiled: Vec<(u32, (usize, bool))>,
+    /// L'appello di chi c'era nell'ultimo fotogramma, quando nessuno aspettava: se torna uguale non c'è niente da togliere.
+    roll: Option<(usize, u64)>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -179,6 +181,8 @@ struct Shown {
     foe: bool,
     /// È una Macina o un Aquilone: vedi `style::TITAN`.
     titan: bool,
+    /// È un Mantice: vedi `style::HUGE`.
+    huge: bool,
 }
 
 struct Part {
@@ -404,6 +408,7 @@ impl Plugin for ViewPlugin {
             pins: default(),
             fine: default(),
             veiled: vec![],
+            roll: None,
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             hidden: false,
@@ -521,7 +526,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 47";
+pub const NAMED: &str = "Purgers - prova 51";
 
 #[derive(Component)]
 pub struct Cam;
@@ -555,7 +560,8 @@ fn setup(
     let cam = cmd
         .spawn((
             Cam,
-            Camera3d::default(),
+            // la distanza la rilegge `last.rs`, per i bordi a quadretti
+            Camera3d { depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(), ..default() },
             Hdr,
             Msaa::Sample4,
             ShadowFilteringMethod::Gaussian,
@@ -1003,6 +1009,7 @@ fn sync(
     mut pace: ResMut<pace::Pace>,
     lens: Single<(&Transform, &Projection), With<Cam>>,
     skies: Res<day::Skies>,
+    lines: Query<&style::Line>,
 ) {
     if pace.stop.1 {
         return;
@@ -1031,7 +1038,11 @@ fn sync(
     }
     let foes = view.sim.beasts().count();
     let titans = view.sim.kites.iter().flat_map(|k| k.bodies()).chain(view.sim.wheels.iter().flat_map(|w| w.bodies())).count()
-        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>();
+        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
+    // il Mantice, che sta in fondo, ha la carne degli altri
+    let bellows = view.sim.macine.iter().filter(|m| !m.kinds.is_empty()).map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
     // i Muri appena chiamati salgono da sotto terra
     let rising: Vec<(u32, f32)> = view
         .sim
@@ -1110,9 +1121,11 @@ fn sync(
             open: false,
             foe: false,
             titan: false,
+            huge: false,
         });
         s.foe = n < foes;
-        s.titan = s.foe && n >= foes - titans;
+        s.huge = s.foe && n >= foes - bellows;
+        s.titan = s.foe && n >= foes - titans && !s.huge;
         s.rest = (!s.foe && b.lens.is_none()).then_some(b.pose);
         if s.salt != b.salt {
             s.salt = b.salt;
@@ -1142,6 +1155,22 @@ fn sync(
                         p.wear(&mut cmd, small, key.1, s.root, &mats.3);
                     }
                 }
+            }
+        }
+    }
+    // chi respira: lo sanno i vertici, dai bit del `MeshTag`. Il tratto è un oggetto a parte, figlio della pelle
+    for (id, code) in view.sim.bellows.iter().flat_map(|b| b.puffs(view.alpha)) {
+        // l'ombra la fa una forma ferma: il polmone sgonfio stava al buio dentro quella di sé pieno, e a mezzo respiro ne usciva
+        // acceso di colpo. L'ombra la fanno le coste
+        if code >> 30 < 3 {
+            let parts = view.shown.get_mut(&id).into_iter().flat_map(|s| s.parts.values_mut());
+            parts.filter_map(|p| p.shade.take()).for_each(|e| cmd.entity(e).despawn());
+        }
+        for e in view.surfaces(id) {
+            let tag = style::HUGE + 1 + code;
+            cmd.entity(e).insert(MeshTag::new(tag));
+            if let Ok(l) = lines.get(e) {
+                cmd.entity(l.0).insert(MeshTag::new(tag));
             }
         }
     }
@@ -1211,7 +1240,7 @@ fn sync(
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
                 let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
-                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else { 0 } };
+                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else if s.huge { style::HUGE } else { 0 } };
                 let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));
@@ -1294,33 +1323,39 @@ fn sync(
     }
     view.veiled = hide;
     pace.bodies = alive.len();
-    alive.sort_unstable();
-    view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
-    // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
-    // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
-    let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
-    view.shown.retain(|id, s| {
-        let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
-            let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
-            let home = s.parts.values().next().unwrap().home;
-            let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
-            heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
-                // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
-                let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
-                    * Transform::from_translation(home - b.grid.home);
-                if t.translation.distance(was.translation) < 3.0
-                    && let Ok((mut q, _)) = tr.get_mut(s.root)
-                {
-                    *q = t;
-                }
-                true
-            })
-        };
-        if !keep {
-            cmd.entity(s.root).despawn();
-        }
-        keep
-    });
+    // quasi sempre sono gli stessi di prima: cercarli a migliaia uno per uno non serve
+    let sum = alive.iter().fold(0u64, |a, id| a.wrapping_add((*id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29).wrapping_mul(0xD6E8_FEB8_6659_FD93)));
+    let roll = Some((alive.len(), sum)).filter(|_| ids.is_empty());
+    if roll.is_none() || roll != view.roll {
+        view.roll = roll;
+        alive.sort_unstable();
+        view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
+        // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
+        // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
+        let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
+        view.shown.retain(|id, s| {
+            let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
+                let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
+                let home = s.parts.values().next().unwrap().home;
+                let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
+                heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
+                    // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
+                    let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
+                        * Transform::from_translation(home - b.grid.home);
+                    if t.translation.distance(was.translation) < 3.0
+                        && let Ok((mut q, _)) = tr.get_mut(s.root)
+                    {
+                        *q = t;
+                    }
+                    true
+                })
+            };
+            if !keep {
+                cmd.entity(s.root).despawn();
+            }
+            keep
+        });
+    }
     if !depot {
         let now = view.sim.time;
         fine::tend(&mut cmd, view, &mats, &mut meshes, eye, zoom, now);

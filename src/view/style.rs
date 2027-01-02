@@ -2,7 +2,7 @@
 use super::day::{self, Skies};
 use super::opts::Opts;
 use super::scene::Scene;
-use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, veil};
+use super::skin::{Beam, Ink, Mood, Plain, Skin, Sky, Surface, veil};
 use super::{Cam, Look, Mats, View, mesh};
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::light::NotShadowCaster;
@@ -76,9 +76,10 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 #[derive(Resource, Clone, Copy, PartialEq, Default)]
 pub enum Pixels {
     Full,
-    /// Scelto da Marco il 30/12.
-    #[default]
     Edges,
+    /// Sulle sagome e dove un pezzo grande del modello finisce sopra un altro. Scelto da Marco il 2/1.
+    #[default]
+    Parts,
     Off,
 }
 
@@ -99,6 +100,7 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
         match *pixels {
             Pixels::Full => full,
             Pixels::Edges => full + 0.25,
+            Pixels::Parts => full + 0.5,
             Pixels::Off => 1.0,
         }
     } else {
@@ -628,7 +630,7 @@ pub const INKED: usize = 7;
 
 /// La pelle nera di un oggetto; segue la sua mesh.
 #[derive(Component)]
-pub struct Line(Entity);
+pub struct Line(pub Entity);
 /// Oggetto che non va contornato.
 #[derive(Component)]
 pub struct Bare;
@@ -649,6 +651,9 @@ pub const ANGEL: u32 = 3;
 pub const OWN: u32 = ANGEL + 32;
 /// In più per Macina e Aquilone: nemici come gli altri, ma con l'osso e la carne loro (`beast` in skin.wesl non li prende).
 pub const TITAN: u32 = 16;
+/// In più per chi ha la carne degli altri ma è alto come una casa: chiazze più grandi, viste da più lontano.
+/// Non 32, che è di `OWN`: passerebbe davanti ai muri. I bit dall'ottavo in su sono del respiro (`mantice::Breath::code`).
+pub const HUGE: u32 = 128;
 
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
@@ -682,7 +687,7 @@ pub fn outline(
             cmd.entity(l.0).insert(mesh.clone());
         } else {
             let tag = tag.map_or(0, |t| t.value);
-            let far = super::within(if tag == 1 { REACH_FOE } else { REACH });
+            let far = super::within(if tag & 15 == 1 { REACH_FOE } else { REACH });
             let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), MeshTag::new(tag), NotShadowCaster, show, far, ChildOf(e))).id();
             cmd.entity(e).insert(Line(l));
         }
@@ -758,7 +763,7 @@ pub fn wear(
     mats: Res<Mats>,
     nib: Res<Nib>,
     mut inks: ResMut<Assets<Ink>>,
-    mut skins: ResMut<Assets<Skin>>,
+    (mut skins, mut moods): (ResMut<Assets<Skin>>, ResMut<Assets<bevy::render::storage::ShaderBuffer>>),
     mut skies: ResMut<Assets<Sky>>,
     cam: Single<(&mut DistanceFog, &mut Bloom, &mut EnvironmentMapLight, &mut Finish), With<Cam>>,
     mut lamps: Query<(&Lamp, &mut DirectionalLight, &mut Transform)>,
@@ -820,8 +825,11 @@ pub fn wear(
         const THIN: f32 = 0.60;
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
         let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
-        if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: super::dent::LIVE };
+        let new = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: super::dent::LIVE };
+        if inks.get(&nib.0).is_some_and(|m| *m != new)
+            && let Some(mut m) = inks.get_mut(&nib.0)
+        {
+            *m = new;
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;
@@ -863,30 +871,13 @@ pub fn wear(
         d.color = Color::srgb(c[0], c[1], c[2]);
         *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
     }
-    if let Some(mut m) = skins.get_mut(&mats.2) {
-        m.extension.wear(style.0, s.mood, Some(mat::SALT));
-    }
-    if let Some(mut m) = skins.get_mut(&mats.0) {
-        m.extension.wear(style.0, s.mood, None);
-    }
-    if let Some(mut m) = skins.get_mut(&mats.5) {
-        m.extension.wear(style.0, s.mood, None);
-        if style.0 == INKED {
-            // laggiù la carne è solo quella dei nidi
-            m.extension.dim();
-        }
-    }
-    if let Some(mut m) = skins.get_mut(&mats.4) {
-        m.extension.wear(style.0, s.mood, None);
-        if style.0 == INKED {
-            m.extension.dim();
-        }
-    }
-    if let Some(mut m) = skins.get_mut(&mats.7) {
-        m.extension.wear(style.0, s.mood, None);
-        if style.0 == INKED {
-            m.extension.colossal();
-        }
+    // la luce sta fuori dai materiali: col cielo che cambia la tavolozza è la stessa, e loro non si toccano
+    _ = moods.insert(&super::skin::MOOD, s.mood.sheet());
+    let plain: fn(&mut Surface) = |_| {};
+    // laggiù la carne è solo quella dei nidi
+    let (dim, huge): (fn(&mut Surface), fn(&mut Surface)) = if style.0 == INKED { (Surface::dim, Surface::colossal) } else { (plain, plain) };
+    for (h, only, more) in [(&mats.2, Some(mat::SALT), plain), (&mats.0, None, plain), (&mats.5, None, dim), (&mats.4, None, dim), (&mats.7, None, huge)] {
+        Surface::dress(&mut skins, h, style.0, only, more);
     }
     for (_, sky) in skies.iter_mut() {
         sky.dome = match &day {
