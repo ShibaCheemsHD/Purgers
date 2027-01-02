@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::window::{PrimaryWindow, WindowRef};
 
 /// Ciò che cambia da un grado all'altro.
@@ -27,6 +28,8 @@ pub struct Tier {
     smooth: ShadowFilteringMethod,
     /// Solo niente o quattro: due campioni non tutte le schede li sanno fare, e il gioco si chiuderebbe.
     pub msaa: Msaa,
+    /// Bordi lisciati sull'immagine finita, al posto dei quattro campioni: scelto da Marco il 30/12 per il grado medio.
+    pub trim: bool,
     /// Materiali semplici.
     pub lean: bool,
     /// Quanti punti dello schermo può essere grande il dettaglio più fine di un pezzo vicino.
@@ -40,12 +43,20 @@ pub struct Tier {
     pub early: bool,
 }
 const TIERS: [Tier; 3] = [
-    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6, early: false },
-    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0, early: true },
-    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0, early: true },
+    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, trim: false, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6, early: false },
+    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Off, trim: true, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0, early: true },
+    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, trim: false, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0, early: true },
 ];
 pub fn tier(opts: &Opts) -> Tier {
     TIERS[opts.detail()]
+}
+
+pub fn trim(cmd: &mut Commands, cam: Entity, on: bool) {
+    if on {
+        cmd.entity(cam).insert(Smaa { preset: SmaaPreset::Ultra });
+    } else {
+        cmd.entity(cam).remove::<Smaa>();
+    }
 }
 
 /// Le forme delle ombre del sole.
@@ -69,6 +80,7 @@ pub fn wear(
     let t = tier(&opts);
     map.size = t.map;
     cmd.entity(*cam).insert((t.msaa, t.smooth));
+    trim(&mut cmd, *cam, t.trim);
     if t.early {
         // saltare ciò che è nascosto costa mezzo millesimo più di quanto toglie (misurato sulla 4070)
         cmd.entity(*cam).insert(DepthPrepass);

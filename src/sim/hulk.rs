@@ -1463,7 +1463,7 @@ mod tests {
                 if i % 600 == 0 {
                     let h = w.soil.hulk.as_ref().unwrap();
                     let l: Vec<_> = all.iter().map(|p| (h.local(*p) / SIZE).as_ivec3().to_string()).collect();
-                    println!("  {:3} s: {} vicini di {}; {}", i / 60, near, all.len(), l.join(" "));
+                    println!("  {:3} s, chi gioca {}: {} vicini di {}; {}", i / 60, (h.local(me) / SIZE).as_ivec3(), near, all.len(), l.join(" "));
                 }
                 if near >= 4 {
                     came = Some(i as f32 / 60.0);

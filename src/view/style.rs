@@ -79,6 +79,8 @@ pub enum Pixels {
     /// Scelto da Marco il 30/12.
     #[default]
     Edges,
+    /// Sulle sagome e dove un pezzo del modello finisce sopra un altro.
+    Parts,
     Off,
 }
 
@@ -99,6 +101,7 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
         match *pixels {
             Pixels::Full => full,
             Pixels::Edges => full + 0.25,
+            Pixels::Parts => full + 0.5,
             Pixels::Off => 1.0,
         }
     } else {
