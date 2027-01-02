@@ -383,6 +383,10 @@ pub fn tally() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::args().any(|a| a == "--conti"))
 }
+/// `--oro`: la scena `mostra` coi miracoli trasformati, e molti più nemici sparsi attorno.
+fn gilt() -> bool {
+    std::env::args().any(|a| a == "--oro")
+}
 /// I fotogrammi da salvare, contati dal clic.
 fn moments(k: u32) -> Vec<u32> {
     use crate::sim::deck::Wonder::*;
@@ -414,6 +418,17 @@ fn stage(k: usize) -> Sim {
     }
     for (x, z) in [(-7.4, 0.4), (-5.0, 0.6), (-2.2, -3.8), (-9.4, -4.4)] {
         s.spawn_flea(vec3(x, 0.0, z + far), std::f32::consts::PI, mode);
+    }
+    if gilt() {
+        s.players[0].halo.gifts = crate::sim::plus::Gifts::all();
+        for n in 0..26 {
+            let (turn, r) = (n as f32 * 2.4, 4.0 + 3.4 * (n as f32).sqrt());
+            let at = vec3(-6.0 + r * turn.cos(), 0.0, -7.0 + far + r * turn.sin());
+            // nessuno addosso a chi lancia, se non serve
+            if at.distance(s.players[0].pos) > 4.5 {
+                s.spawn_flayed(at, turn, mode);
+            }
+        }
     }
     // `--branco n`: altre pulci tutt'attorno al bersaglio
     let a: Vec<String> = std::env::args().collect();
@@ -3316,6 +3331,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             }
             opts.deck.put(0, w);
             v.sim.players[0].halo.deck = opts.deck;
+            if gilt() {
+                v.sim.players[0].halo.gifts = crate::sim::plus::Gifts::all();
+            }
             v.sim.players[0].hp = 100.0;
             // `--mira`: col Muro si sta un pezzo a scegliere dove
             let slow = w == Wonder::Wall && std::env::args().any(|a| a == "--mira");
@@ -3359,8 +3377,13 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let at = me + vec3(4.6, 1.5, -2.6);
                 l.fixed = Some((Transform::from_translation(at).looking_at(me + Vec3::Y * 1.1, Vec3::Y), 0.85));
             }
+            if gilt() && g > CLICK && matches!(w, Wonder::Pillar | Wonder::Ray | Wonder::Rubble | Wonder::Chariot) {
+                // chi li guida gira lo sguardo
+                let t = (g - CLICK) as f32 / 60.0;
+                target = me + Quat::from_rotation_y(0.55 * (t * 1.1).sin()) * vec3(0.0, 0.4, -12.0);
+            }
             halo = g == 6;
-            fire = if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
+            fire = if gilt() && w == Wonder::Rush && g > CLICK { (g - CLICK) % 40 == 0 } else if gilt() && w == Wonder::Dive && g > CLICK { (g - CLICK) % 130 == 80 } else if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
         }
         "miracoli" => {
             opts.deck.put(0, casts().wonder);
@@ -5156,7 +5179,7 @@ fn tell(s: Res<Script>, v: Res<View>, cam: Single<(&Camera, &GlobalTransform), W
 fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     // nei filmati i fotogrammi sono fitti: basta quello subito prima
     let run_up = if matches!(s.name.as_str(), "moto" | "scatto" | "scatto-fuori" | "caccia" | "feriti" | "sassata" | "orda" | "centinaia" | "sterminio" | "otre" | "bomba" | "tremolio") { 2 } else { 6 };
-    let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
+    let near = film().is_some_and(|_| (every() == 1 || s.frame % every() as u32 == from() % every() as u32) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
     if cam.is_active != near {

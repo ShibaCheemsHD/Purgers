@@ -545,7 +545,19 @@ impl Canvas<'_> {
             let to = a.lerp(b, run.min(1.0));
             let age = ease((live - 0.45) / 0.55);
             let beat = 1.0 + 0.10 * (self.now * 61.0).sin();
-            self.strip(Kind::Lance, a - d * 0.5, to, r * 1.55 * beat, vec4(1.75, 0.98, 0.22, 1.0), age, 0.31);
+            // chi la guida la guarda quasi d'infilata: larga com'è gli coprirebbe tutto, allora si vede il filo e dove batte
+            let along = (a - self.eye).length() < 4.0 && d.dot((b - self.eye).normalize_or(d)) > 0.9 && long > 20.0;
+            let wide = if along { 0.62 } else { 1.55 };
+            self.strip(Kind::Lance, a - d * 0.5, to, r * wide * beat, vec4(1.75, 0.98, 0.22, 1.0), age, 0.31);
+            if along {
+                let end = (1..26).map(|k| a.lerp(b, k as f32 / 26.0)).find(|q| q.y < self.soil.on(*q).y + 0.3).unwrap_or(b);
+                self.halo_at(end, 3.4 * beat, HOLY * (1.0 - age));
+                self.face(Kind::Star, end, 1.5 * beat, HOLY * 1.3 * (1.0 - age), 0.0, 0.0, (self.now * 20.0).floor() * 0.37);
+                for _ in 0..self.few(60.0) {
+                    let v = self.cloud.any() * 6.0 + Vec3::Y * 6.0;
+                    self.mote(end, v, 0.05, 0.4, HOLY * 1.6);
+                }
+            }
             let q = self.soil.on(a.lerp(to, 0.5));
             for k in 0..5 {
                 let g = self.soil.on(a.lerp(to, (k as f32 + 0.5) / 5.0));
@@ -600,7 +612,9 @@ impl Canvas<'_> {
         let foot = self.soil.on(mid);
         if u < 0.0 {
             let k = s / hit;
-            let (on, off) = (ease(k / 0.25), ease((k - 0.80) / 0.20));
+            // trasformate restano a girare attorno a chi le ha chiamate: il mulinello le alza e si dirada, se no lo acceca
+            let long = hit > 2.0;
+            let (on, off) = if long { (ease(s / 0.3), ease((s - 0.5) / 0.4)) } else { (ease(k / 0.25), ease((k - 0.80) / 0.20)) };
             let c = (DUST * 0.85).with_w(1.1 * on);
             self.strip(Kind::Twist, foot - Vec3::Y * 0.2, foot + Vec3::Y * 9.0 * on, 4.2, c, off, 0.1);
             self.strip(Kind::Twist, foot - Vec3::Y * 0.2, foot + Vec3::Y * 6.5 * on, 2.4, c * 1.25, off, 0.33);
@@ -610,7 +624,7 @@ impl Canvas<'_> {
                 let (size, life) = (0.6 + 0.7 * self.r(), 0.6 + 0.6 * self.r());
                 self.puff(self.soil.on(mid + d) + Vec3::Y * 0.2, v, size, life, DUST);
             }
-            for n in 0..26 {
+            for n in 0..if long { 0 } else { 26 } {
                 // sassolini in orbita
                 let a = self.now * (6.0 + 3.0 * h(n, 71)) + n as f32 * 1.3;
                 let up = 0.5 + 6.5 * ((self.now * 0.7 + h(n, 72)).fract()) * on;
@@ -1162,7 +1176,8 @@ impl Canvas<'_> {
         }
     }
     fn bled(&mut self, at: Vec3, r: f32, id: u32, thin: f32) {
-        if h(id as i32, 137) > thin * 2.0 {
+        // addosso a chi guarda i nastri gli coprirebbero gli occhi
+        if h(id as i32, 137) > thin * 2.0 || at.distance(self.eye) < 2.6 {
             return;
         }
         for n in 0..(2.0 * thin).ceil() as i32 {

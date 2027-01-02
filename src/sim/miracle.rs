@@ -1288,9 +1288,12 @@ impl World {
             }
             Form::Ray { from, to, .. } => {
                 let d = vec3(d.x, d.y.clamp(-0.5, 0.75), d.z).normalize();
-                let long = from.distance(*to);
-                *from = me + Vec3::Y * 1.25 + d * 1.3;
-                *to = *from + d * long;
+                // e arriva lontano
+                let long = from.distance(*to).max(26.0);
+                // tenuto acceso scende da sopra la testa: se no chi lo guida lo guarda d'infilata e vede una macchia
+                let end = me + Vec3::Y * 1.55 + d * long;
+                *from = me + Vec3::Y * 3.0 + d * 1.6 - d.cross(Vec3::Y).normalize_or(Vec3::X) * 0.5;
+                *to = end;
             }
             _ => {}
         }
@@ -2067,13 +2070,16 @@ impl World {
             let Some(f) = self.foe(who.id) else { return };
             self.sign(Sign::Plague { a: f.at, b: f.at, what: Plague::Tares }, out);
             self.harm(f, dmg * 0.045, push.normalize_or(Vec3::Y), 3.4, out);
-            // trasformata si attacca: chi è ferito da un traditore tradisce a sua volta
-            if let Some(by) = (0..self.players.len()).find(|i| self.gifted(*i, Wonder::Tares))
-                && self.foe(f.id).is_some()
-                && self.miracles.marks.get(&f.id).is_none_or(|m| m.tares <= 0.0)
-            {
-                self.miracles.marks.entry(f.id).or_default().by = by;
-                self.infect(f, Plague::Tares, out);
+            // trasformata si attacca: chi è ferito da un traditore tradisce a sua volta, e con lui chi gli sta accanto,
+            // perché spesso il ferito non campa abbastanza da passarla
+            if let Some(by) = (0..self.players.len()).find(|i| self.gifted(*i, Wonder::Tares)) {
+                let free = |f: &Foe| self.miracles.marks.get(&f.id).is_none_or(|m| m.tares <= 0.0);
+                let beside = self.close(f.at, 4.0, f.id).into_iter().filter(free).min_by(|a, b| a.at.distance(f.at).total_cmp(&b.at.distance(f.at)));
+                let hurt = self.foe(f.id).filter(free);
+                for f in hurt.into_iter().chain(beside) {
+                    self.miracles.marks.entry(f.id).or_default().by = by;
+                    self.infect(f, Plague::Tares, out);
+                }
             }
         }
     }
