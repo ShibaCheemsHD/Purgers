@@ -76,10 +76,9 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
 #[derive(Resource, Clone, Copy, PartialEq, Default)]
 pub enum Pixels {
     Full,
-    /// Scelto da Marco il 30/12.
-    #[default]
     Edges,
-    /// Sulle sagome e dove un pezzo del modello finisce sopra un altro.
+    /// Sulle sagome e dove un pezzo grande del modello finisce sopra un altro. Scelto da Marco il 2/1.
+    #[default]
     Parts,
     Off,
 }
