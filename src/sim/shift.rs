@@ -38,8 +38,6 @@ pub const RISE: f32 = 4.0;
 /// Da che altezza e a che velocità si arriva.
 const HIGH: f32 = 46.0;
 const FALL: f32 = -30.0;
-/// L'Aquilone aspetta il sì di Marco: finché è falso non accompagna le pattuglie.
-const KITES: bool = false;
 /// Secondi a terra prima di essere rimandati giù.
 pub const DOWN: f32 = 2.8;
 /// Mentre si aspetta il montacarichi: svegli oltre i quali non ne arrivano altri, e secondi tra un branco e l'altro.
@@ -358,6 +356,10 @@ impl Zone {
         soil.suit(&mut crop, self.seed);
         (plan, crop)
     }
+    /// Quale nido è quello dorato: il primo Ossario, il più piccolo; c'è in ogni zona.
+    pub fn gilded(&self) -> Option<usize> {
+        self.nests.iter().position(|n| n.kind == Kind::Ossuary)
+    }
     /// Le pattuglie: ognuna fa la spola tra due punti di interesse, e nessuna comincia addosso a chi atterra.
     fn bands(&self) -> Vec<Band> {
         let mut r = Rng::new(self.seed as u64 * 31 + 5);
@@ -562,6 +564,10 @@ impl World {
             w.furnish(w.nests.len() - 1, run);
         }
         w.warrens = warrens;
+        // l'Ossario più vicino alla prima fila è quello dorato: il più piccolo dei nidi, e c'è in ogni zona
+        if let Some(k) = zone.gilded() {
+            w.nests[k].gilded = true;
+        }
         clock.lap("costruire i nidi");
         for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));
@@ -993,7 +999,7 @@ impl World {
                 self.spawn_otre(at, Mode::Fight);
             }
             // uno alla volta: due che tirano da parti opposte non si potrebbero schivare
-            if KITES && b.kite && self.kites.is_empty() {
+            if b.kite && self.kites.is_empty() {
                 self.spawn_kite(at, Mode::Fight);
             }
         }
@@ -1022,9 +1028,16 @@ impl World {
             && let Some(at) = self.offstage(None)
         {
             s.ground = true;
-            self.spawn_wheel(at, Mode::Fight);
+            let name = if self.rng.f() < 0.5 {
+                // mai tutti e due
+                self.spawn_bellows(at, Mode::Fight);
+                "The Bellows"
+            } else {
+                self.spawn_wheel(at, Mode::Fight);
+                "The Grinder"
+            };
             out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
-            out.ev.push(Ev::Label("The Grinder".into()));
+            out.ev.push(Ev::Label(name.into()));
         }
 
         self.run_quest(s, out);

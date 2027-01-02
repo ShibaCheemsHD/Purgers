@@ -1890,6 +1890,9 @@ mod tests {
         println!("TRIANGOLI macina {wheel}, pezzi {}", w.wheels[0].bodies().count());
         let one = |k: usize| w.wheels[0].bodies().nth(k).map(tris);
         println!("TRIANGOLI vertebra {:?}, testa {:?}, costa {:?}, nodo {:?}, stomaco {:?}, macina {:?}", one(1), one(0), one(20), one(48), one(53), one(54));
+        w.show_mantice(Vec3::ZERO, 0.0, default());
+        let each: Vec<usize> = w.macine[0].parts.iter().map(tris).collect();
+        println!("TRIANGOLI mantice {} {each:?}", each.iter().sum::<usize>());
         println!("TRIANGOLI pulce {}", w.fleas[0].bodies().map(tris).sum::<usize>());
     }
 

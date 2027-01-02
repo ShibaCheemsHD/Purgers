@@ -85,6 +85,8 @@ pub struct Pose {
     /// Quanto le gambe stanno incassando, in metri, e quanto l'arma è abbassata per cambiarla.
     pub sink: f32,
     pub stow: f32,
+    /// Le mani servono tutte e due a un miracolo: l'arma non si vede.
+    pub free: bool,
     /// Piedi che hanno toccato terra in questo fotogramma, nel mondo, con che forza.
     pub steps: Vec<(Vec3, f32)>,
 }
@@ -252,6 +254,8 @@ pub struct Gait {
     stood: Option<Frame>,
     floor: f32,
     dive: Plunge,
+    /// Il Raggio trasformato esce dalle mani: tutte e due avanti, l'arma posata.
+    push: f32,
 }
 
 /// Da 0 a 1 mentre `x` passa da `a` a `b`, senza spigoli.
@@ -712,6 +716,10 @@ impl Gait {
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
         let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (Gest::of(p.halo.at(l.0)), l.1));
         let mut sign = gesture(self.raised, cast, c.pitch);
+        self.push += ((p.halo.beam > 0.0) as i32 as f32 - self.push) * ease(if p.halo.beam > 0.0 { 16.0 } else { 8.0 });
+        let thrust = self.push;
+        // spinge dritto davanti a sé, non di spalla
+        sign.wrench *= 1.0 - thrust;
         // ---- la pacca: solo la sinistra, che scatta sul pelo e torna; il corpo fa quello che stava facendo
         self.fond += (c.pet.is_some() as i32 as f32 - self.fond) * ease(if c.pet.is_some() { 30.0 } else { 13.0 });
         if let Some((at, up)) = c.pet {
@@ -1313,7 +1321,17 @@ impl Gait {
         }
         let own = eject(&[(l.at.translation, GIRTH.2), (l.wrist(grasp[1]), GIRTH.2)], &[(l.wrist(grasp[1]), -1.0)]);
         l.at.translation += own;
-        let targets = [hands[0], l];
+        let mut r = hands[0];
+        if thrust > 0.01 {
+            // i due palmi affiancati, uno specchio dell'altro, che tremano per lo sforzo
+            let shake = vec3((now * 61.0).sin(), (now * 53.0).sin(), (now * 47.0).cos()) * 0.008;
+            let near = laid(vec3(-0.17, 0.44 + c.pitch * 0.45, -0.86) + shake, vec3(-0.25, 0.86, -0.45), vec3(0.15, 0.0, -1.0));
+            l = mix_in(l, near, 0.25, 0.30, 1.05, thrust);
+            let q = near.rotation;
+            let far = Transform { translation: near.translation * vec3(-1.0, 1.0, 1.0), rotation: Quat::from_xyzw(q.x, -q.y, -q.z, q.w), ..near };
+            r = mix_in(r, far, 0.25, 0.30, 1.05, thrust);
+        }
+        let targets = [r, l];
         if moves.fed.is_some() {
             // il caricatore sta nella mano finché non arriva al tamburo
             let inv = to_chest(gun);
@@ -1506,7 +1524,7 @@ impl Gait {
             waist,
             toes,
             elbows,
-            open: (sign_w.max(pat) > 0.35 && !posed) || self.dive.palm(),
+            open: (sign_w.max(pat).max(thrust) > 0.35 && !posed) || self.dive.palm(),
             knees,
             pads,
             tassets,
@@ -1534,6 +1552,7 @@ impl Gait {
             walk: (phase, go),
             sink: -squash,
             stow,
+            free: self.push > 0.35,
             steps,
         }
     }

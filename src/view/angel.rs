@@ -123,7 +123,7 @@ fn glance(t: f32) -> Vec2 {
 }
 
 const LEFT: Vec3 = vec3(-1.0, 1.0, 1.0);
-pub const LIMBS: [(Limb, Vec3); 47] = [
+pub const LIMBS: [(Limb, Vec3); 48] = [
     (Limb::Body, vec3(0.0, suit::WAIST, 0.0)),
     (Limb::Waist, vec3(0.0, suit::WAIST, 0.0)),
     (Limb::Hips, vec3(0.0, suit::WAIST - suit::PELVIS, 0.0)),
@@ -155,6 +155,7 @@ pub const LIMBS: [(Limb, Vec3); 47] = [
     (Limb::HandL, Vec3::ZERO),
     (Limb::HandR, Vec3::ZERO),
     (Limb::PalmL, Vec3::ZERO),
+    (Limb::PalmR, Vec3::ZERO),
     (Limb::LegL, suit::HIP),
     (Limb::LegR, suit::HIP),
     (Limb::ShinL, Vec3::ZERO),
@@ -423,7 +424,7 @@ pub fn animate(
     *load = moves.load;
 
     for (h, _, mut v, _) in &mut bits.p6() {
-        *v = if h.0 == pose.shown { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if h.0 == pose.shown && !pose.free { Visibility::Inherited } else { Visibility::Hidden };
     }
     for mut t in &mut bits.p3() {
         *t = pose.gun;
@@ -443,6 +444,8 @@ pub fn animate(
                 let shown = match l {
                     Limb::HandL => !pose.open,
                     Limb::PalmL => pose.open,
+                    Limb::HandR => !pose.free,
+                    Limb::PalmR => pose.free,
                     _ => true,
                 };
                 *t = match l {

@@ -36,7 +36,7 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, o: &Omen) {
     let soil = &view.sim.soil;
     let up = Vec3::Y;
     match *o {
-        Omen::Load { .. } => {}
+        Omen::Load => {}
         Omen::Burst { at } => {
             let foot = soil.on(at);
             let heart = look.crown;
@@ -65,7 +65,7 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, o: &Omen) {
             spray.c.sparks(at, -dir, 5, 7.0, 4.0, gold());
             look.shake_at(at, 0.10);
         }
-        Omen::Toss { from, .. } => {
+        Omen::Toss { from } => {
             spray.c.sparks(from, up, 14, 4.0, 5.0, gold());
             spray.c.flare(from, 0.5, 0.10, gold() * 0.5);
             look.kick(0.022, 0.15);

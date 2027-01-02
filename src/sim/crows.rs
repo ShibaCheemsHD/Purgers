@@ -10,7 +10,7 @@ const FLOCK: usize = 40;
 fn room(f: &Foe) -> usize {
     match f.who {
         Who::Flea(_) => 1,
-        Who::Hoarder(_) | Who::Wheel(_) => 4,
+        Who::Hoarder(_) | Who::Wheel(_) | Who::Bellows(_) => 4,
         _ => 2,
     }
 }
@@ -242,6 +242,12 @@ impl World {
         self.sign(Sign::Plague { a: c.at + dir * 0.4, b: f.at, what: Plague::Crows }, out);
         out.ev.push(Ev::Sound(Snd::Flesh, c.at, 1.0));
         out.ev.push(Ev::Sound(Snd::Crack, c.at, 0.8));
+        // trasformati: ogni pezzo strappato rende Grazia e colpi
+        if let Some(by) = self.miracles.marks.get(&f.id).map(|m| m.by).filter(|by| self.gifted(*by, super::deck::Wonder::Crows)) {
+            let p = &mut self.players[by];
+            p.halo.grace = (p.halo.grace + 2.0).min(super::miracle::GRACE);
+            p.kit.stock(12, 1);
+        }
         let r = &mut self.rng;
         match f.who {
             Who::Flayed(i) if self.pack[i].still <= 0.0 => {
@@ -249,6 +255,7 @@ impl World {
             }
             Who::Hoarder(i) => self.hoard[i].smite(0.06, dir, 4.0, r, out),
             Who::Wheel(i) => self.wheels[i].smite(0.06, dir, r, out),
+            Who::Bellows(i) => self.bellows[i].smite(0.06, dir, out),
             _ => self.harm(*f, 0.4, dir, 3.0, out),
         }
     }

@@ -18,7 +18,7 @@ pub(super) fn flesh(p: Vec3, s: f32, list: &[Muscle]) -> Shape {
     flesh_cut(p, s, list, 1.0)
 }
 /// Come `flesh`, coi solchi più profondi `cut` volte.
-fn flesh_cut(p: Vec3, s: f32, list: &[Muscle], cut: f32) -> Shape {
+pub(super) fn flesh_cut(p: Vec3, s: f32, list: &[Muscle], cut: f32) -> Shape {
     let near = list.iter().any(|m| {
         let t = ((p - m.a).dot(m.b - m.a) / (m.b - m.a).length_squared()).clamp(0.0, 1.0);
         p.distance(m.a.lerp(m.b, t)) < m.r * 1.6 + 0.10 * s

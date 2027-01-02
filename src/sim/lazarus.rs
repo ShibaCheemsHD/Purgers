@@ -79,6 +79,10 @@ pub struct Soldier {
     pub t: f32,
     /// Secondi che gli restano; ogni botta presa li fa correre fino al doppio.
     pub life: f32,
+    /// Trasformato: ogni uccisione lo fa crescere e durare.
+    plus: bool,
+    /// Quanto sta diventando alto.
+    grow: f32,
     hurt: f32,
     vel: Vec3,
     /// A che punto è il passo, e quanto è deciso.
@@ -489,6 +493,8 @@ impl World {
             phase: Phase::Rise,
             t: 0.0,
             life: 15.0 + 5.0 * h,
+            plus: self.players[who].halo.blest(super::deck::Wonder::Lazarus),
+            grow: h,
             hurt: 0.0,
             vel: Vec3::ZERO,
             stride: 0.0,
@@ -519,6 +525,7 @@ impl World {
                 Phase::Live => {
                     s.life -= DT * (1.0 + s.hurt);
                     s.hurt = (s.hurt - 0.8 * DT).max(0.0);
+                    s.h += (s.grow - s.h).max(0.0).min(1.5 * DT);
                     self.march(&mut s, out);
                     if s.life <= 0.0 && s.blow.is_none() {
                         (s.phase, s.t) = (Phase::Fall, 0.0);
@@ -683,6 +690,12 @@ impl World {
             }
             if (0.38..0.64).contains(&b.u) {
                 self.cleave(s, &mut b, out);
+                if s.plus {
+                    let now = self.tick;
+                    let fell = b.seen.iter().filter(|(id, t)| **t == now && self.foe(**id).is_none()).count() as f32;
+                    s.grow = (s.grow + 0.16 * fell).min(TALL.1 * 1.4);
+                    s.life = (s.life + 1.3 * fell).min(45.0);
+                }
             }
             if b.u < 1.0 {
                 s.blow = Some(b);

@@ -320,8 +320,8 @@ fn link(p: Vec3, fat: bool) -> Shape {
 }
 
 /// Tronco, ali (davanti e dietro, destra e sinistra), arpione, nodo della coda, tendine, rocchetto.
-const PARTS: usize = 9;
-pub(super) fn shapes() -> &'static [Grid; PARTS] {
+pub const PARTS: usize = 9;
+pub fn shapes() -> &'static [Grid; PARTS] {
     static MODEL: OnceLock<[Grid; PARTS]> = OnceLock::new();
     MODEL.get_or_init(|| {
         let wing = |right: bool, back: bool| {

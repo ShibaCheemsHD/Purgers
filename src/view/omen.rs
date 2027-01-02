@@ -122,7 +122,7 @@ pub fn show(
     let plan = h.open.filter(|_| p.hp > 0.0 && !rising(h) && h.chosen() == Wonder::Wall).and_then(|_| {
         let me = p.prev.lerp(p.pos, view.alpha);
         let (at, _) = sim.mark(0, Wonder::Wall, look.cam.translation, *look.cam.forward())?;
-        sim.preview(Wonder::Wall.card().make, me, at).into_iter().find_map(|a| match a.form {
+        sim.preview(Wonder::Wall.card().make, false, me, at).into_iter().find_map(|a| match a.form {
             Form::Wall { slabs } => Some(slabs),
             _ => None,
         })

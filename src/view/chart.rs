@@ -60,6 +60,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             name: nest_name(n),
             color: match n.pure {
                 Some(_) => GRACE,
+                None if n.gilded => GRACE,
                 None if matches!(s.quest.goal, Goal::Purge | Goal::Mother) && n.kind == Lair::Womb || s.quest.goal == Goal::Close => LAMP,
                 None => FOUL,
             },

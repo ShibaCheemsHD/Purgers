@@ -174,14 +174,14 @@ impl Noose {
 
 pub enum Omen {
     /// L'aureola si accende; scoppia.
-    Load { player: usize },
+    Load,
     Burst { at: Vec3 },
     /// La luce prende qualcuno.
     Reap { at: Vec3, dir: Vec3 },
     /// Uno spicchio si schianta contro un muro.
     Break { at: Vec3, dir: Vec3 },
     /// Il Cappio parte, arriva sopra di loro, cade a terra, si chiude, strappa.
-    Toss { from: Vec3, to: Vec3 },
+    Toss { from: Vec3 },
     Hang { at: Vec3 },
     Land { at: Vec3, wide: f32 },
     Shut { at: Vec3, n: usize },
@@ -228,7 +228,7 @@ impl World {
         p.since_shot = 0.0;
         if inp.arm == Arm::Surge {
             r.load = Some(0.0);
-            out.ev.push(Ev::Aureole(Omen::Load { player: i }));
+            out.ev.push(Ev::Aureole(Omen::Load));
             out.ev.push(Ev::Sound(Snd::Whoosh, mid, 0.8));
             return true;
         }
@@ -239,7 +239,7 @@ impl World {
     fn toss(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let goal = self.lasso(i, inp);
         let from = self.players[i].pos + Vec3::Y * 1.5;
-        out.ev.push(Ev::Aureole(Omen::Toss { from, to: goal }));
+        out.ev.push(Ev::Aureole(Omen::Toss { from }));
         out.ev.push(Ev::Sound(Snd::Whoosh, from, 1.4));
         self.yard.nooses.push(Noose { who: i, at: from, wide: 0.5, knot: Knot::Fly, t: 0.0, from, goal, full: WIDE.1, caught: vec![] });
     }

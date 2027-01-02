@@ -788,7 +788,7 @@ impl World {
             })
     }
     /// Lo scaglia: da lì in poi è un proiettile, e chi trova lo travolge.
-    fn hurl(&mut self, mut h: Hold, dir: Vec3, speed: f32, out: &mut Out) {
+    fn heave_off(&mut self, mut h: Hold, dir: Vec3, speed: f32, out: &mut Out) {
         let Some(f) = self.foe(h.id) else { return };
         out.ev.push(Ev::Rack(Sign::Throw { at: f.at, dir }));
         out.ev.push(Ev::Sound(Snd::Whoosh, f.at, 1.3));
@@ -828,13 +828,13 @@ impl World {
         p.since_shot = 0.0;
         if tug {
             p.cd = 0.3;
-            return self.hurl(h, d, HURL, out);
+            return self.heave_off(h, d, HURL, out);
         }
         if !inp.fire {
             // lasciato andare: si tiene lo slancio che aveva
             let v = h.v;
             if v.length() > HARD {
-                self.hurl(h, v.normalize(), v.length(), out);
+                self.heave_off(h, v.normalize(), v.length(), out);
             }
             return;
         }
@@ -1145,7 +1145,7 @@ impl World {
             }
             if !right {
                 p.cd = 0.25;
-                return self.hurl(h, (d + Vec3::Y * 0.08).normalize(), HURL * 0.85, out);
+                return self.heave_off(h, (d + Vec3::Y * 0.08).normalize(), HURL * 0.85, out);
             }
             // tenuto davanti: fa da scudo finché regge
             let want = ((eye + d * h.far - Vec3::Y * 0.15 - h.at) * 12.0).clamp_length_max(14.0);

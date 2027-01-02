@@ -1,6 +1,7 @@
 //! La paga: quanto rende un turno, che cosa ci si compra al deposito, e ciò che resta tra una partita e l'altra.
 use super::arms::Kit;
 use super::deck::{CARDS, Deck, Wonder};
+use super::plus::Gifts;
 use super::quest;
 use super::Arm;
 use super::war::{EYES, Finale, War};
@@ -124,6 +125,8 @@ pub struct Ledger {
     /// L'operazione in corso, e l'ultima battaglia finale giocata.
     pub war: Option<War>,
     pub stale: Option<Finale>,
+    /// I miracoli trasformati in questa operazione.
+    pub gifts: Gifts,
     pub shifts: u32,
     /// Quanti fronti si sono vinti.
     pub wins: u32,
@@ -131,7 +134,7 @@ pub struct Ledger {
 impl Default for Ledger {
     fn default() -> Ledger {
         let owned = FIRST.iter().fold(0, |a, w| a | 1 << *w as u32);
-        Ledger { bank: 0, owned, parts: 0, mods: Mods::default(), load: Arm::KIT, medals: 0, eyes: EYES.1, war: None, stale: None, shifts: 0, wins: 0 }
+        Ledger { bank: 0, owned, parts: 0, mods: Mods::default(), load: Arm::KIT, medals: 0, eyes: EYES.1, war: None, stale: None, gifts: Gifts::default(), shifts: 0, wins: 0 }
     }
 }
 impl Ledger {
@@ -183,7 +186,7 @@ impl Ledger {
         let owned: Vec<_> = CARDS.iter().filter(|c| self.owns(c.wonder)).map(|c| c.key()).collect();
         let keys = |f: &dyn Fn(Mod) -> bool| PARTS.iter().filter(|p| f(p.part)).map(|p| p.key).collect::<Vec<_>>().join(" ");
         format!(
-            "bank = {}\nmiracles = {}\nparts = {}\nfitted = {}\nweapons = {}\nmedals = {}\ndoves = {}\nshifts = {}\nwins = {}\nlast = {}\nwar = {}\n",
+            "bank = {}\nmiracles = {}\nparts = {}\nfitted = {}\nweapons = {}\nmedals = {}\ndoves = {}\nshifts = {}\nwins = {}\nlast = {}\ngifts = {}\nwar = {}\n",
             self.bank,
             owned.join(" "),
             keys(&|m| self.has(m)),
@@ -194,6 +197,7 @@ impl Ledger {
             self.shifts,
             self.wins,
             self.stale.map_or(0, |f| f as u32 + 1),
+            self.gifts.save(),
             self.war.as_ref().map_or(String::new(), |w| w.save())
         )
     }
@@ -218,6 +222,7 @@ impl Ledger {
                 "eyes" => l.eyes = n.unwrap_or(0).min(EYES.0),
                 "war" => l.war = War::load(v),
                 "last" => l.stale = n.unwrap_or(0).checked_sub(1).and_then(|k| Finale::ALL.get(k as usize).copied()),
+                "gifts" => l.gifts = Gifts::load(v),
                 "shifts" => l.shifts = n.unwrap_or(0),
                 "wins" => l.wins = n.unwrap_or(0),
                 _ => {}
