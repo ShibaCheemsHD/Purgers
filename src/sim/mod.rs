@@ -452,7 +452,6 @@ pub enum Arm {
     // secondarie
     Seraph,
     Storm,
-    Grasp,
     Eclipse,
     // corpo a corpo
     Jack,

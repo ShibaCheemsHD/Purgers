@@ -12,6 +12,7 @@ use super::icons::Icon;
 use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
+use crate::sim::rack::BELLY;
 use crate::sim::arms::{DRUM, REFILL, RELOAD, TANK};
 use crate::sim::deck::{SEATS as DECK, Wonder};
 use crate::sim::depot::Stop;
@@ -810,6 +811,8 @@ fn stock(p: &Player, arm: Arm) -> Option<Stock> {
     match arm {
         Arm::Boiler => Some(Stock { mag: p.kit.tank, size: TANK, spare: spare(p.kit.spare_tank) }),
         Arm::Punch => Some(Stock { mag: p.kit.drum, size: DRUM, spare: spare(p.kit.spare_drum) }),
+        // girata sul bianco: il numero è quanto ha in pancia
+        Arm::Eclipse if p.kit.rack.pale => Some(Stock { mag: p.kit.rack.belly.len() as u32, size: BELLY as u32, spare: None }),
         _ => {
             let k = arm.nth()?;
             let size = arm.feed()?.size;
@@ -1058,11 +1061,11 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     let busy = k.reload > 0.0;
     c.icon(Tag::ArmIcon, arm.icon(), if busy { LAMP } else { BONE });
     // la pressione conta solo quando sale
-    let press = if arm == Arm::Grasp { k.rack.heat } else if arm == Arm::Boiler { k.press } else { 0.0 };
+    let press = if arm == Arm::Boiler { k.press } else { 0.0 };
     c.show(Tag::Press, press > 0.03);
     c.skin(Tag::Press, |s| {
         s.dial.y = press;
-        s.hue(if press > 0.75 || k.rack.hot { ALARM } else { LAMP });
+        s.hue(if press > 0.75 { ALARM } else { LAMP });
     });
     let left = stock(p, arm);
     let mut low = String::new();
@@ -1071,6 +1074,7 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
             let few = s.mag * 4 <= s.size;
             let tone = match s.mag {
                 0 => ALARM,
+                _ if arm == Arm::Eclipse => BONE,
                 _ if few => LAMP,
                 _ => BONE,
             };
@@ -1086,6 +1090,9 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
                     Some((n, a)) => format!("NO AMMO: {n} {}", a.name().to_uppercase()),
                     None => "NO AMMO".into(),
                 };
+            } else if arm == Arm::Eclipse {
+                // sazia: si ricorda che può risputare tutto
+                low = if !k.rack.pale && k.rack.belly.len() >= 4 { format!("{} TO SPIT OUT: RIGHT CLICK", k.rack.belly.len()) } else { String::new() };
             } else if few && !busy && s.spare != Some(0) {
                 low = format!("{}  RELOAD", opts.say(Do::Reload));
             }

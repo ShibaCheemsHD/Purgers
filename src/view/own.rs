@@ -1077,7 +1077,7 @@ impl Own {
             }
         }
         self.beat = beats.len();
-        let jerk = if blade || matches!(shown, Arm::Grasp | Arm::Jack | Arm::Founder) { 0.0 } else { kick };
+        let jerk = if blade || matches!(shown, Arm::Jack | Arm::Founder) { 0.0 } else { kick };
         // ---- il rinculo: un calcio secco indietro e in alto, ogni volta un po' diverso, che le braccia riportano giù
         if p.since_shot < self.fired && !blade {
             self.count = self.count.wrapping_add(1);
@@ -1137,7 +1137,7 @@ impl Own {
         let left = blend(grip[1], moves.left.0, moves.left.1);
         let hint = [vec3(0.46, -0.80, -0.12), vec3(-0.44, -0.80, -0.20)];
         let mut held = [gun * grip[0], gun * left];
-        let belt = (moves.belt * (1.0 - moves.left.1)).max(1.0 - brandish::helped(shown, k));
+        let belt = moves.belt * (1.0 - moves.left.1);
         held[1].translation = held[1].translation.lerp(vec3(-0.34, -0.78, -0.24), belt);
         if let Some((at, turn, _)) = &self.other {
             // va via dal quadro insieme all'altro

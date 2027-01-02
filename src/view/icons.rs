@@ -51,7 +51,6 @@ pub enum Icon {
     Mixer,
     Seraph,
     Storm,
-    Grasp,
     Eclipse,
     Jack,
     Founder,

@@ -620,11 +620,12 @@ pub fn spawn(
                 // tanti sbuffi piccoli alla bocca che si allargano: un getto, non delle palle
                 for k in 0..4 {
                     let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.45;
-                    let size = 0.34 + 0.34 * spray.r();
+                    // davanti agli occhi stretta: deve lasciar vedere chi brucia
+                    let size = if look.first { 0.17 + 0.20 * spray.r() } else { 0.34 + 0.34 * spray.r() };
                     let ahead = (k as f32 + spray.r()) * 0.010;
                     spray.c.fire(from + v * ahead, v * 1.7, size, life, fire());
                 }
-                if spray.r() < 0.4 {
+                if spray.r() < if look.first { 0.15 } else { 0.4 } {
                     spray.c.soot(from + d * 0.8, Vec3::Y * 1.2, 0.6, 1.2, soot() * vec4(1.0, 1.0, 1.0, 0.7), 0.4);
                 }
                 if lit < MAX_GLOWS {

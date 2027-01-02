@@ -1,4 +1,4 @@
-//! Le nove armi decise da Marco il 29/12, a pezzi esatti come in `gunsmith.rs`. Una lingua sola: ferro scuro che lavora, smalto
+//! Le armi nuove rimaste dopo il giudizio di Marco, a pezzi esatti come in `gunsmith.rs`. Una lingua sola: ferro scuro che lavora, smalto
 //! d'avorio consumato che lo veste, ottone da sacrestia dove passa la Grazia, e una sola cosa accesa che dice quanto è carica.
 //! Origine alla mano destra, -z avanti. Ogni arma è una lista di pezzi: il primo sta fermo, gli altri si muovono.
 use super::gunsmith::{ahead, along, bend, coil, dome, grip, hoop, lathe, nut, studs, trigger};
@@ -12,14 +12,13 @@ pub enum Made {
     Mixer,
     Seraph,
     Storm,
-    Grasp,
     Eclipse,
     Jack,
     Founder,
 }
 impl Made {
-    pub const ALL: [Made; 7] =
-        [Made::Mixer, Made::Seraph, Made::Storm, Made::Grasp, Made::Eclipse, Made::Jack, Made::Founder];
+    pub const ALL: [Made; 6] =
+        [Made::Mixer, Made::Seraph, Made::Storm, Made::Eclipse, Made::Jack, Made::Founder];
 }
 
 const SIDE: (Vec3, Vec3) = (Vec3::X, Vec3::Y);
@@ -187,66 +186,92 @@ fn plumes(s: &mut Smith, open: f32) {
     }
 }
 
-// ---------------------------------------------------------------- Lanciasaette
+// ---------------------------------------------------------------- Parafulmine (fulmini)
 
+/// Dove gira la banderuola.
+pub const VANE: Vec3 = vec3(0.0, 0.086, -0.105);
+/// L'asta strappata da un campanile, con la staffa e il pezzo di muro ancora attaccati: la cassa della pila le è stata legata sotto.
 fn storm(s: &mut Smith) {
-    // cassa: il blocco della pila, con le fasce rosse
-    s.pull(vec3(0.0, 0.030, 0.0), SIDE, &cut(vec2(0.040, 0.050), 0.014), (-0.110, 0.060), Vec2::ZERO, mat::CAST);
-    s.pull(vec3(0.0, 0.030, 0.0), SIDE, &cut(vec2(0.045, 0.055), 0.016), (-0.120, -0.098), Vec2::ZERO, mat::BRASS);
-    s.pull(vec3(0.0, 0.030, 0.0), SIDE, &cut(vec2(0.045, 0.055), 0.016), (0.030, 0.052), Vec2::ZERO, mat::BRASS);
+    let rod = ahead(vec3(0.0, 0.050, 0.0));
+    // l'asta di ottone ossidato, a tre canne sempre più sottili
+    lathe(s, rod, &[(0.0, -0.085), (0.015, -0.082), (0.015, 0.250), (0.019, 0.254), (0.019, 0.270), (0.0115, 0.276), (0.0115, 0.430), (0.015, 0.434), (0.015, 0.446), (0.0075, 0.452), (0.0060, 0.560), (0.0, 0.660)], 16, mat::BRASS);
+    // in cima la corona di punte del parafulmine
+    let ball: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0 * PI).map(|a| (a.sin() * 0.021, 0.522 - a.cos() * 0.021)).collect();
+    lathe(s, rod, &ball, 20, mat::BRASS);
+    for k in 0..5 {
+        let d = Vec2::from_angle(k as f32 / 5.0 * TAU + FRAC_PI_2).extend(0.0);
+        let c = vec3(0.0, 0.050, -0.522);
+        let (a, b) = (c + d * 0.016, c + d * 0.062 + Vec3::NEG_Z * 0.060);
+        s.wire(&bend(a, c + d * 0.060 + Vec3::NEG_Z * 0.006, b, 7), 0.0042, 7, mat::STEEL);
+        lathe(s, along(b, d * 0.1 + Vec3::NEG_Z), &[(0.0042, 0.0), (0.0, 0.034)], 7, mat::STEEL);
+    }
+    // gli isolatori di porcellana: piatti d'avorio uno sull'altro
+    for k in 0..5 {
+        let (y, r) = (0.290 + 0.026 * k as f32, 0.044 - 0.0040 * k as f32);
+        lathe(s, rod, &[(0.012, y), (r * 0.8, y + 0.002), (r, y + 0.009), (r * 0.9, y + 0.013), (0.016, y + 0.019)], 24, mat::ARMOR);
+    }
+    // la staffa a muro, coi due bulloni, e un pezzo di campanile che nessuno ha tolto
+    for z in [-0.185f32, -0.225] {
+        hoop(s, rod * at(Vec3::Y * -z), (0.014, 0.0235), (-0.007, 0.007), 18, mat::IRON);
+    }
+    s.bx(vec3(0.0, 0.016, -0.205), vec3(0.030, 0.007, 0.036), 0.003, mat::IRON);
+    s.pull(vec3(0.0, -0.012, -0.205), SIDE, &[vec2(-0.034, 0.022), vec2(-0.040, 0.004), vec2(-0.022, -0.022), (vec2(0.016, -0.026)), vec2(0.036, -0.006), vec2(0.033, 0.022)], (-0.040, 0.034), vec2(0.20, -0.25), mat::STONE);
+    s.pull(vec3(0.004, -0.030, -0.196), SIDE, &[vec2(-0.022, 0.012), vec2(-0.016, -0.012), vec2(0.014, -0.014), vec2(0.022, 0.010)], (-0.022, 0.020), vec2(-0.3, 0.2), mat::TILE);
     for x in [-1.0f32, 1.0] {
-        // la finestra con la saetta incisa
-        let z = |p: [(f32, f32); 4]| p.map(|(a, b)| vec2(a, b));
-        s.bx(vec3(x * 0.040, 0.032, -0.034), vec3(0.003, 0.033, 0.046), 0.001, mat::ARMOR);
-        for q in [z([(-0.016, 0.026), (0.004, 0.026), (-0.006, 0.000), (-0.020, 0.000)]), z([(-0.010, 0.006), (0.014, 0.006), (-0.012, -0.030), (-0.006, -0.006)])] {
-            s.pull(vec3(x * 0.0425, 0.032, -0.034), (Vec3::Z, Vec3::Y), &q, (-0.0016, 0.0016), Vec2::ZERO, mat::HALO);
+        nut(s, vec3(x * 0.022, 0.022, -0.184), Vec3::Y, 0.0065, 0.006, mat::STEEL);
+        nut(s, vec3(x * 0.022, 0.022, -0.228), Vec3::Y, 0.0065, 0.006, mat::STEEL);
+    }
+    // la pila: una cassa di ghisa legata sotto l'asta con due cinghie
+    s.pull(vec3(0.0, 0.008, 0.0), SIDE, &cut(vec2(0.036, 0.034), 0.010), (-0.120, 0.070), Vec2::ZERO, mat::CAST);
+    for z in [-0.088f32, 0.040] {
+        s.pull(vec3(0.0, 0.020, 0.0), SIDE, &cut(vec2(0.040, 0.050), 0.014), (z - 0.010, z + 0.010), Vec2::ZERO, mat::LEATHER);
+        s.bx(vec3(0.041, 0.024, z), vec3(0.004, 0.010, 0.013), 0.002, mat::BRASS);
+    }
+    for x in [-1.0f32, 1.0] {
+        s.bx(vec3(x * 0.036, 0.006, -0.024), vec3(0.003, 0.022, 0.036), 0.001, mat::ARMOR);
+        for q in [[(-0.014, 0.018), (0.004, 0.018), (-0.004, 0.000), (-0.016, 0.000)], [(-0.008, 0.004), (0.012, 0.004), (-0.010, -0.020), (-0.004, -0.004)]] {
+            s.pull(vec3(x * 0.0385, 0.006, -0.024), (Vec3::Z, Vec3::Y), &q.map(|(a, b)| vec2(a, b)), (-0.0016, 0.0016), Vec2::ZERO, mat::HALO);
         }
     }
-    // la forca sta in piedi: di fianco si vedono le due saette
-    let up = at(vec3(0.0, 0.030, 0.0)) * Transform::from_rotation(Quat::from_rotation_z(FRAC_PI_2)) * at(vec3(0.0, -0.030, 0.0));
-    s.within(up, |s| {
-    // gli isolatori di porcellana: dischi d'avorio uno sull'altro, due colonne che si aprono
-    for x in [-1.0f32, 1.0] {
-        let (a, d) = (vec3(x * 0.024, 0.030, -0.115), vec3(x * 0.20, 0.0, -1.0).normalize());
-        let t = along(a, d);
-        lathe(s, t, &[(0.011, 0.0), (0.011, 0.250)], 14, mat::STEEL);
-        for k in 0..6 {
-            let (y, r) = (0.016 + 0.027 * k as f32, 0.034 - 0.0022 * k as f32);
-            lathe(s, t, &[(0.012, y), (r * 0.8, y + 0.002), (r, y + 0.009), (r * 0.9, y + 0.014), (0.016, y + 0.020)], 22, mat::ARMOR);
-        }
-        // i rebbi: due saette di ferro, spezzate due volte, che tornano verso il centro
-        let line = [(0.17, 0.060), (0.27, 0.104), (0.285, 0.066), (0.385, 0.096), (0.40, 0.056), (0.52, 0.030)];
-        let q = |k: usize| vec3(x * line[k].1, 0.030, -0.115 - line[k].0);
-        for k in 0..5 {
-            let w = 0.0175 - 0.0028 * k as f32;
-            s.bx_from(q(k), q(k + 1), vec2(w * 0.55, w), mat::BRASS);
-            s.rod(q(k) - Vec3::Y * w * 1.15, q(k) + Vec3::Y * w * 1.15, w * 0.62, 10, mat::STEEL);
-        }
-        s.rod(q(5), q(5) + vec3(-x * 0.012, 0.0, -0.05), 0.0045, 6, mat::STEEL);
-    }
-    });
-    // in mezzo la sfera, con la punta del parafulmine
-    let t = ahead(vec3(0.0, 0.030, 0.0));
-    lathe(s, t, &[(0.008, 0.110), (0.008, 0.300)], 12, mat::STEEL);
-    let ball: Vec<(f32, f32)> = (0..=10).map(|k| k as f32 / 10.0 * PI).map(|a| (a.sin() * 0.034, 0.322 - a.cos() * 0.034)).collect();
-    lathe(s, t, &ball, 24, mat::BRASS);
-    lathe(s, t, &[(0.007, 0.350), (0.0055, 0.44), (0.0, 0.50)], 10, mat::STEEL);
-    coil(s, t, 0.0150, (0.150, 0.285), 9.0, 0.0042, mat::BRASS);
-    // i due cavi
-    for x in [-1.0f32, 1.0] {
-        s.wire(&bend(vec3(x * 0.020, 0.084, 0.040), vec3(x * 0.050, 0.150, -0.04), vec3(x * 0.036, 0.058, -0.135), 12), 0.0065, 8, mat::DARK);
-    }
+    // la treccia di rame che scendeva a terra: ora sale dalla pila agli isolatori
+    coil(s, rod, 0.0175, (0.120, 0.172), 5.0, 0.0042, mat::STEEL);
+    s.wire(&bend(vec3(-0.030, 0.014, 0.062), vec3(-0.085, 0.020, -0.120), vec3(-0.020, 0.052, -0.280), 14), 0.0060, 8, mat::DARK);
+    // il perno della banderuola
+    lathe(s, at(VANE), &[(0.010, -0.030), (0.010, -0.014), (0.0052, -0.010), (0.0052, 0.118), (0.0, 0.124)], 10, mat::STEEL);
     grip(s, vec3(0.0, -0.022, 0.030), vec3(0.0, -0.142, 0.056), 0.030);
     trigger(s, vec3(0.0, -0.034, -0.036));
 }
-/// L'aureola di rame dietro la sfera: gira sempre più svelta mentre si carica.
+/// La banderuola: il gallo di lamiera sopra la freccia, le punte dei venti sotto. Gira sul perno.
 fn crown(s: &mut Smith) {
-    let t = ahead(vec3(0.0, 0.030, 0.0));
-    ring(s, t, 0.072, 0.305, 0.0055, 30, mat::HALO);
-    for k in 0..6 {
-        let d = Vec2::from_angle(k as f32 / 6.0 * TAU).extend(0.0) * 0.072 + vec3(0.0, 0.030, -0.305);
-        s.within(along(d, Vec3::NEG_Z), |s| s.bx(Vec3::ZERO, vec3(0.008, 0.011, 0.008), 0.002, mat::BRASS));
+    let side = (Vec3::NEG_Z, Vec3::Y);
+    let mut tin = |p: &[(f32, f32)], m: u8| {
+        let p: Vec<Vec2> = p.iter().map(|(a, b)| vec2(*a, *b + 0.040)).collect();
+        s.pull(Vec3::ZERO, side, &p, (-0.0026, 0.0026), Vec2::ZERO, m);
+    };
+    // corpo, collo, testa, becco, cresta e bargiglio
+    tin(&[(-0.030, 0.026), (-0.022, 0.010), (0.000, 0.002), (0.020, 0.010), (0.030, 0.030), (0.010, 0.036), (-0.014, 0.036)], mat::BRASS);
+    tin(&[(0.006, 0.030), (0.030, 0.028), (0.036, 0.056), (0.020, 0.060)], mat::BRASS);
+    tin(&[(0.018, 0.056), (0.036, 0.054), (0.040, 0.066), (0.030, 0.074), (0.018, 0.070)], mat::BRASS);
+    tin(&[(0.039, 0.058), (0.056, 0.060), (0.039, 0.068)], mat::HALO);
+    for (a, h) in [(0.016, 0.084), (0.024, 0.088), (0.032, 0.083)] {
+        tin(&[(a - 0.005, 0.070), (a + 0.006, 0.072), (a + 0.001, h)], mat::PAINT);
     }
+    tin(&[(0.034, 0.055), (0.041, 0.055), (0.038, 0.044)], mat::PAINT);
+    // la coda: quattro penne a falce
+    for k in 0..4 {
+        let a = 1.95 + 0.30 * k as f32;
+        let (d, n) = (Vec2::from_angle(a), Vec2::from_angle(a + 1.2));
+        let c = vec2(-0.018, 0.026);
+        let q = [c, c + d * 0.036 + n * 0.010, c + d * 0.062 + n * 0.022, c + d * 0.040 - n * 0.006];
+        tin(&q.map(|p| (p.x, p.y)), mat::BRASS);
+    }
+    // zampa, freccia e pennone
+    tin(&[(-0.004, 0.006), (0.004, 0.006), (0.004, -0.012), (-0.004, -0.012)], mat::BRASS);
+    let y = Vec3::Y * 0.026;
+    s.rod(y + Vec3::Z * 0.074, y - Vec3::Z * 0.074, 0.0036, 8, mat::STEEL);
+    s.pull(y, side, &[vec2(0.070, -0.014), vec2(0.100, 0.0), vec2(0.070, 0.014)], (-0.003, 0.003), Vec2::ZERO, mat::STEEL);
+    s.pull(y, side, &[vec2(-0.088, -0.014), vec2(-0.058, -0.010), vec2(-0.058, 0.010), vec2(-0.088, 0.014)], (-0.003, 0.003), Vec2::ZERO, mat::STEEL);
+    hoop(s, at(y), (0.0052, 0.0105), (-0.010, 0.010), 12, mat::STEEL);
 }
 
 // ---------------------------------------------------------------- mani di metallo
@@ -317,50 +342,6 @@ fn cuff(s: &mut Smith, (a, b): (f32, f32), (r, q): (f32, f32), m: u8) {
     studs(s, t, q + 0.004, -b + 0.0, 12, 0.0055, mat::STEEL);
 }
 
-// ---------------------------------------------------------------- La Presa (telecinesi)
-
-fn grasp(s: &mut Smith) {
-    paw(s, 1.0, &Paw { curl: [-0.22, 0.34, 0.42], open: 0.26, fat: 1.35, long: 1.75, plate: mat::ARMOR, joint: mat::BRASS, claw: true });
-    cuff(s, (0.030, 0.290), (0.056, 0.092), mat::ARMOR);
-    // l'occhio sul dorso: guarda ciò che hai preso
-    let t = along(vec3(0.0, 0.050, -0.064), vec3(0.0, 1.0, -0.15));
-    lathe(s, t, &[(0.040, 0.0), (0.040, 0.008), (0.033, 0.015), (0.027, 0.010)], 24, mat::BRASS);
-    lathe(s, t, &[(0.028, 0.008), (0.020, 0.018), (0.012, 0.0215)], 20, mat::ARMOR);
-    lathe(s, t, &[(0.013, 0.021), (0.006, 0.0235), (0.0, 0.024)], 16, mat::HALO);
-    // ciglia d'ottone
-    for k in 0..12 {
-        let d = Vec2::from_angle(k as f32 / 12.0 * TAU);
-        let (a, b) = (t * vec3(d.x * 0.037, 0.008, d.y * 0.037), t * vec3(d.x * 0.056, 0.014, d.y * 0.056));
-        s.rod(a, b, 0.0028, 5, mat::BRASS);
-    }
-    // gli sfiati del calore lungo l'avambraccio: tre feritoie accese per parte
-    for x in [-1.0f32, 1.0] {
-        for k in 0..3 {
-            let z = 0.095 + 0.060 * k as f32;
-            let r = 0.060 + 0.036 * (z - 0.03) / 0.26;
-            let d = vec3(x * 0.78, 0.62, 0.0).normalize();
-            let c = d * (r + 0.001) + Vec3::Z * z;
-            s.within(at(c).with_rotation(Quat::from_rotation_arc(Vec3::Y, d)), |s| {
-                s.bx(Vec3::ZERO, vec3(0.019, 0.005, 0.022), 0.003, mat::CAST);
-                for j in -1i32..=1 {
-                    s.bx(vec3(0.0, 0.0045, 0.012 * j as f32), vec3(0.014, 0.0022, 0.0032), 0.001, mat::FIRE);
-                }
-            });
-        }
-    }
-}
-/// Le tre ruote sottili che girano attorno al polso mentre tiene qualcosa.
-fn orbits(s: &mut Smith) {
-    for (k, (r, z)) in [(0.108, 0.020), (0.124, 0.055), (0.112, 0.090)].into_iter().enumerate() {
-        let t = ahead(Vec3::Z * z) * Transform::from_rotation(Quat::from_rotation_x(0.10 * (k as f32 - 1.0)));
-        ring(s, t, r, 0.0, 0.0042, 40, if k == 1 { mat::HALO } else { mat::BRASS });
-        for j in 0..8 {
-            let d = Vec2::from_angle(j as f32 / 8.0 * TAU) * r;
-            s.within(along(t * vec3(d.x, 0.0, d.y), t.rotation * vec3(d.x, 0.0, d.y)), |s| dome(s, 0.0075, mat::BRASS));
-        }
-    }
-}
-
 // ---------------------------------------------------------------- Eclissi (buchi neri)
 
 const SUN: Vec3 = vec3(0.0, 0.050, -0.270);
@@ -417,6 +398,13 @@ fn dark(s: &mut Smith) {
     let ball: Vec<(f32, f32)> = (0..=14).map(|k| k as f32 / 14.0 * PI).map(|a| (a.sin() * 0.044, -a.cos() * 0.044)).collect();
     lathe(s, Transform::IDENTITY, &ball, 28, mat::TAR);
     ring(s, ahead(Vec3::ZERO), 0.0565, 0.0, 0.0040, 40, mat::HALO);
+}
+
+/// Lo stesso posto quando è girata: la luce di tutto ciò che ha mangiato.
+fn bright(s: &mut Smith) {
+    let ball: Vec<(f32, f32)> = (0..=14).map(|k| k as f32 / 14.0 * PI).map(|a| (a.sin() * 0.044, -a.cos() * 0.044)).collect();
+    lathe(s, Transform::IDENTITY, &ball, 28, mat::FIRE);
+    ring(s, ahead(Vec3::ZERO), 0.0565, 0.0, 0.0040, 40, mat::TAR);
 }
 
 // ---------------------------------------------------------------- Martello pneumatico
@@ -525,10 +513,10 @@ fn flask(s: &mut Smith) {
 }
 
 /// Il buio di un buco nero aperto: una palla di raggio 1.
-pub fn pupil() -> Mesh {
+pub fn pupil(m: u8) -> Mesh {
     let mut s = Smith::default();
     let ball: Vec<(f32, f32)> = (0..=24).map(|k| k as f32 / 24.0 * PI).map(|a| (a.sin(), -a.cos())).collect();
-    lathe(&mut s, Transform::IDENTITY, &ball, 48, mat::TAR);
+    lathe(&mut s, Transform::IDENTITY, &ball, 48, m);
     s.done()
 }
 
@@ -538,7 +526,8 @@ pub const PARTS: usize = 4;
 pub fn rest(arm: Made, part: usize) -> Transform {
     match (arm, part) {
         (Made::Mixer, 1) => tub(),
-        (Made::Eclipse, 1 | 2) => at(SUN),
+        (Made::Eclipse, 1..=3) => at(SUN),
+        (Made::Storm, 1) => at(VANE),
         (Made::Founder, 1) => at(vec3(-0.42, 0.0, 0.0)),
         _ => Transform::IDENTITY,
     }
@@ -554,11 +543,10 @@ pub fn made(arm: Made, part: usize) -> Option<Mesh> {
         (Made::Seraph, 2) => flask(&mut s),
         (Made::Storm, 0) => storm(&mut s),
         (Made::Storm, 1) => crown(&mut s),
-        (Made::Grasp, 0) => grasp(&mut s),
-        (Made::Grasp, 1) => orbits(&mut s),
         (Made::Eclipse, 0) => eclipse(&mut s),
         (Made::Eclipse, 1) => rays(&mut s),
         (Made::Eclipse, 2) => dark(&mut s),
+        (Made::Eclipse, 3) => bright(&mut s),
         (Made::Jack, 0) => jack(&mut s),
         (Made::Jack, 1) => chisel(&mut s),
         (Made::Founder, 0) => founder(&mut s, 1.0),

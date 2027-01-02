@@ -333,7 +333,6 @@ impl Sign for Arm {
             Arm::Mixer => Icon::Mixer,
             Arm::Seraph => Icon::Seraph,
             Arm::Storm => Icon::Storm,
-            Arm::Grasp => Icon::Grasp,
             Arm::Eclipse => Icon::Eclipse,
             Arm::Jack => Icon::Jack,
             Arm::Founder => Icon::Founder,

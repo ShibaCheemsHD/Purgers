@@ -1108,7 +1108,7 @@ impl Gait {
         let square = match shown {
             Arm::Scraper => 0.0,
             // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
-            Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse | Arm::Grasp => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
+            Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
             Arm::Jack | Arm::Founder => mix(-0.10, -0.25, ready),
             _ => mix(-0.35, -0.80, ready),
         };
@@ -1169,7 +1169,7 @@ impl Gait {
         // per ricaricare l'arma torna davanti al petto, dovunque si guardi
         let aim =
             Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch * (1.0 - 0.65 * moves.look) + kick * 0.09) * Quat::from_rotation_z(lag.z);
-        let slim = matches!(shown, Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse | Arm::Grasp);
+        let slim = matches!(shown, Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse);
         let mut gun = if blade {
             let held = set(hold(stance.at, stance.yaw, stance.lift, stance.roll));
             // la lama a terra: il manico si alza o si abbassa finché il filo tocca il suolo che ha davanti
@@ -1231,7 +1231,6 @@ impl Gait {
         // la sinistra tiene l'arma solo se serve: di corsa col Punzone o col Raschiatoio dondola
         let one = match shown {
             Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse => 1.0 - moves.left.1,
-            Arm::Grasp => 1.0 - brandish::helped(shown, k),
             _ => 0.0,
         };
         self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);

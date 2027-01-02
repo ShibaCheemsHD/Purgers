@@ -1,4 +1,4 @@
-//! Come si tengono e come si muovono le nove armi nuove: prese, pose in prima persona, tempi della ricarica, pezzi che girano.
+//! Come si tengono e come si muovono le armi nuove: prese, pose in prima persona, tempi della ricarica, pezzi che girano.
 //! Sono solo numeri nello spazio dell'arma o di chi guarda: le molle che danno il peso stanno in `own.rs` e `motion.rs`.
 use super::arsenal::{Made, rest};
 use super::motion::{blend, span};
@@ -28,7 +28,7 @@ fn hill(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 }
 /// I guanti si indossano: la mano nuda sotto non si vede, e il polso sta nell'origine del modello.
 pub fn worn(arm: Arm) -> [bool; 2] {
-    [matches!(arm, Arm::Grasp | Arm::Founder), arm == Arm::Founder]
+    [arm == Arm::Founder; 2]
 }
 /// Dal polso della mano (`mitt`) al guanto che la copre.
 pub fn glove(side: f32) -> Transform {
@@ -48,8 +48,6 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
         Arm::Seraph => [at(vec3(0.0, -0.080, 0.043), up - 0.21), at(vec3(-0.040, -0.100, 0.020), up - 0.21)],
         Arm::Storm => [at(vec3(0.0, -0.082, 0.043), up - 0.21), at(vec3(-0.040, -0.102, 0.020), up - 0.21)],
         Arm::Eclipse => [at(vec3(0.0, -0.060, 0.053), up - 0.21), at(vec3(-0.040, -0.080, 0.030), up - 0.21)],
-        // la sinistra regge l'avambraccio da sotto, quando serve
-        Arm::Grasp => [wear(1.0), lay(vec3(-0.01, -0.085, 0.150), Vec3::Y, Vec3::X, -1.0)],
         Arm::Jack => [lay(vec3(0.19, 0.0, 0.194), Vec3::NEG_Y, Vec3::NEG_Z, 1.0), lay(vec3(-0.19, 0.0, 0.194), Vec3::NEG_Y, Vec3::NEG_Z, -1.0)],
         _ => [wear(1.0), Transform::from_translation(vec3(-0.42, 0.0, 0.0)) * wear(-1.0)],
     }
@@ -57,7 +55,6 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
 pub fn play(arm: Arm) -> [f32; 2] {
     match arm {
         Arm::Mixer => [0.45, 1.4],
-        Arm::Grasp => [0.0, 0.6],
         Arm::Founder => [0.0, 0.0],
         Arm::Jack => [1.0, 1.0],
         _ => [0.35, 1.0],
@@ -67,7 +64,7 @@ pub fn bulk(arm: Arm) -> &'static [(Vec3, f32)] {
     match arm {
         Arm::Mixer => const { &[(vec3(0.0, 0.08, 0.06), 0.13), (vec3(0.0, 0.08, -0.37), 0.20)] },
         Arm::Jack => const { &[(vec3(0.0, 0.0, 0.10), 0.08), (vec3(0.0, 0.0, -0.12), 0.09), (vec3(0.0, 0.0, -0.40), 0.14)] },
-        Arm::Grasp | Arm::Founder => const { &[(vec3(0.0, 0.0, 0.10), 0.09)] },
+        Arm::Founder => const { &[(vec3(0.0, 0.0, 0.10), 0.09)] },
         _ => const { &[(vec3(0.0, 0.05, -0.02), 0.08), (vec3(0.0, 0.04, -0.28), 0.07)] },
     }
 }
@@ -75,8 +72,7 @@ pub fn tip(arm: Arm) -> Vec3 {
     match arm {
         Arm::Mixer => vec3(0.0, 0.14, -0.74),
         Arm::Seraph => vec3(0.0, 0.030, -0.35),
-        Arm::Storm => vec3(0.0, 0.030, -0.50),
-        Arm::Grasp => vec3(0.0, 0.0, -0.30),
+        Arm::Storm => vec3(0.0, 0.050, -0.66),
         Arm::Eclipse => vec3(0.0, 0.050, -0.30),
         Arm::Jack => vec3(0.0, 0.0, -0.90),
         _ => vec3(0.0, 0.0, -0.24),
@@ -98,19 +94,13 @@ pub fn poses(arm: Arm) -> Option<[[Vec3; 2]; 3]> {
         ],
         Arm::Storm => [
             [vec3(0.23, -0.23, -0.64), vec3(0.070, 0.040, 0.06)],
-            [vec3(0.0, -0.190, -0.62), vec3(0.0, 0.0, 0.0)],
+            [vec3(0.10, -0.25, -0.62), vec3(0.020, 0.020, 0.0)],
             [vec3(0.23, -0.37, -0.56), vec3(0.50, 0.50, 0.20)],
         ],
         Arm::Eclipse => [
             [vec3(0.24, -0.24, -0.66), vec3(0.090, 0.040, 0.06)],
             [vec3(0.10, -0.25, -0.64), vec3(0.025, 0.020, 0.0)],
             [vec3(0.24, -0.38, -0.58), vec3(0.50, 0.45, 0.20)],
-        ],
-        // la mano del guanto sta alta, le dita già aperte verso ciò che si guarda
-        Arm::Grasp => [
-            [vec3(0.27, -0.25, -0.50), vec3(0.20, 0.42, 0.25)],
-            [vec3(0.24, -0.22, -0.54), vec3(0.15, 0.50, 0.20)],
-            [vec3(0.30, -0.38, -0.42), vec3(0.35, 0.10, 0.30)],
         ],
         Arm::Jack => [
             [vec3(0.12, -0.34, -0.58), vec3(0.26, -0.10, -0.12)],
@@ -126,7 +116,6 @@ pub fn heft(arm: Arm) -> Option<(f32, f32)> {
     Some(match arm {
         Arm::Mixer => (12.0, 0.66),
         Arm::Seraph | Arm::Storm | Arm::Eclipse => (17.0, 0.62),
-        Arm::Grasp => (19.0, 0.60),
         Arm::Jack => (16.0, 0.70),
         Arm::Founder => (48.0, 0.85),
         _ => return None,
@@ -140,7 +129,7 @@ pub fn recoil(arm: Arm) -> Option<(f32, f32, f32, f32)> {
         Arm::Storm => (1.6, 4.2, 2.6, 0.5),
         Arm::Eclipse => (4.0, 8.0, 3.0, 1.0),
         // questi il colpo lo danno col corpo, non lo prendono
-        Arm::Grasp | Arm::Jack | Arm::Founder => (0.0, 0.0, 0.0, 0.0),
+        Arm::Jack | Arm::Founder => (0.0, 0.0, 0.0, 0.0),
         _ => return None,
     })
 }
@@ -229,18 +218,6 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
             // il buio, appena dentro, pesa
             ([vec3(0.15, -0.27, -0.60), vec3(0.36, -0.16, 0.10)], hill(u, 0.60, 0.68, 0.74, 0.90)),
         ],
-        Arm::Grasp => {
-            let Some(h) = &k.rack.hold else {
-                // lanciato: il braccio si stende
-                return vec![([vec3(0.16, -0.14, -0.74), vec3(0.05, 1.00, 0.05)], hill(since, 0.0, 0.04, 0.10, 0.34))];
-            };
-            // il palmo verso chi è preso, e il braccio va dove va lui
-            let whip = h.v * 0.0035;
-            let hot = k.rack.heat.powi(2) * 0.010;
-            let shake = vec3((now * 53.0).sin(), (now * 61.0).cos(), 0.0) * hot;
-            let at = vec3(0.15, -0.20, -0.66) + (shake + vec3(0.0, whip.y, 0.0)).clamp_length_max(0.06);
-            vec![([at, vec3(0.06, 0.92 + whip.y * 2.0, 0.12)], span(h.t, 0.0, 0.10))]
-        }
         Arm::Jack if k.rack.drill > 0.0 => {
             let on = span(k.rack.drill, 0.0, 0.20);
             let buzz = vec3((now * 83.0).sin(), (now * 97.0).cos(), (now * 89.0).sin()) * 0.0045 * span(k.rack.drill, 0.18, 0.26);
@@ -326,16 +303,17 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             Moves { heave: vec3(0.10 * hill(u, 0.44, 0.52, 0.55, 0.66), 0.18 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.86), parts, ..o }
         }
         Arm::Storm => {
-            // tre spinte di palmo all'aureola: ognuna la fa girare più forte
+            // tre spinte di palmo alla banderuola: ognuna la fa girare più forte
             let strokes: f32 = [0.20, 0.38, 0.56].iter().map(|a| span(u, *a, a + 0.11)).sum();
             let again: f32 = [0.31, 0.49].iter().map(|a| span(u, *a, a + 0.07)).sum();
-            let spin = now * 0.8 + whirl(2.0, 3.5) + strokes * strokes * TAU / 3.0 * 2.0;
-            let axis = vec3(0.0, 0.030, 0.0);
-            parts[1] = Transform::from_translation(axis) * Transform::from_rotation(Quat::from_rotation_z(-spin)) * Transform::from_translation(-axis);
+            // a riposo dondola al vento, di tre quarti verso chi guarda; a ogni scarica gira impazzita
+            let sway = 0.62 + 0.16 * (now * 1.3).sin() + 0.07 * (now * 3.1).sin();
+            let spin = sway + whirl(3.0, 3.2) + strokes * strokes * TAU / 3.0 * 2.0;
+            parts[1].rotation = Quat::from_rotation_y(spin);
             let x = strokes - again;
-            let hand = lay(vec3(-0.10 + 0.17 * x, 0.120 + 0.03 * (x * PI).sin(), -0.300), vec3(0.15, -1.0, 0.0), vec3(0.35, 0.0, -1.0), -1.0);
+            let hand = lay(vec3(-0.13 + 0.12 * x, 0.160, -0.120 + 0.05 * (x * PI).sin()), vec3(0.35, 0.0, -1.0), vec3(1.0, 0.25, 0.1), -1.0);
             let on = hill(u, 0.06, 0.20, 0.68, 0.84);
-            Moves { left: (hand, on), heave: vec3(0.04, 0.18 * on, 0.0), look: on, parts, ..still }
+            Moves { left: (hand, on), heave: vec3(0.04, 0.10 * on, 0.0), look: on, parts, ..still }
         }
         Arm::Eclipse => {
             parts[1].rotation = Quat::from_rotation_z(now * 0.35 + whirl(1.0, 1.6) + TAU * span(u, 0.55, 1.0));
@@ -348,15 +326,14 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let beat = 1.0 + 0.05 * (now * 3.0).sin();
             let big = if u > 0.0 { 0.45 * span(u, 0.18, 0.24) + 0.55 * suck } else if mag > 0 { beat } else { 0.0 };
             parts[2].translation = if u > 0.0 { from } else { c };
-            parts[2].scale = Vec3::splat(big);
+            // girata: la raggiera fa mezzo giro su se stessa, e in mezzo c'è la luce di ciò che ha mangiato
+            let over = span(k.rack.flip, 0.0, 0.32);
+            let pale = if k.rack.pale { over } else { 1.0 - over };
+            parts[1].rotation = Quat::from_rotation_y(PI * pale) * parts[1].rotation;
+            let full = if k.rack.belly.is_empty() { 0.0 } else { 0.35 + 0.65 * (k.rack.belly.len() as f32 / 16.0).min(1.0) };
+            parts[2].scale = Vec3::splat(big * (1.0 - pale));
+            parts[3].scale = Vec3::splat(full * pale * (1.0 + 0.07 * (now * 11.0).sin()));
             Moves { heave: vec3(0.05, 0.20 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.90), parts, ..o }
-        }
-        Arm::Grasp => {
-            let (on, heat) = (k.rack.hold.as_ref().map_or(0.0, |h| span(h.t, 0.0, 0.25)), k.rack.heat);
-            parts[1].rotation = Quat::from_rotation_z(now * 0.9 + k.rack.hold.as_ref().map_or(0.0, |h| h.t * 5.0));
-            parts[1].scale = vec3(1.0, 1.0, 1.0 + 1.6 * on);
-            // quando scotta o tira forte ci vuole anche l'altra mano
-            Moves { left: (grip, 1.0), belt: 0.0, heave: vec3(0.06 * on, 0.0, 0.0), look: 0.15 * heat, parts, ..still }
         }
         Arm::Jack => {
             let run = span(k.rack.drill, 0.14, 0.22);
@@ -367,12 +344,5 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let out = jab(since, k.rack.blows == 4);
             Moves { heave: vec3(0.10 * out, if k.rack.blows == 2 { -0.30 } else { 0.30 } * out, 0.0), parts, ..still }
         }
-    }
-}
-/// Quanto la sinistra sta sull'arma: la Presa la vuole solo mentre tiene qualcuno.
-pub fn helped(arm: Arm, k: &Kit) -> f32 {
-    match arm {
-        Arm::Grasp => k.rack.hold.as_ref().map_or(0.0, |h| span(h.t, 0.10, 0.45)),
-        _ => 1.0,
     }
 }

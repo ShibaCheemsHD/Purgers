@@ -686,7 +686,7 @@ fn controls(
     // nel lancio il destro esce, e non deve portare in prima persona
     let right = held && !ring;
     // col Martello, coi Guanti e con la Presa il destro fa altro
-    let blade = look.arm.melee() || look.arm == Arm::Grasp;
+    let blade = look.arm.melee();
     look.cmd = Input {
         mv: vec2(ax(Do::Right, Do::Left), ax(Do::Ahead, Do::Back)),
         sprint: keys.pressed(opts.key(Do::Run)),

@@ -15,6 +15,11 @@ fn rim() -> Vec4 {
     vec4(6.5, 2.6, 0.7, 1.0)
 }
 
+/// La luce del buco bianco: fredda, che non sembri un miracolo.
+fn dawn() -> Vec4 {
+    vec4(4.2, 5.2, 7.0, 1.0)
+}
+
 pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
     let up = Vec3::Y;
     match *s {
@@ -93,15 +98,6 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             }
             look.kick(0.02, 0.45);
         }
-        Sign::Overheat { at } => {
-            let at = if muzzle(look, &view.sim, 0).distance(at) < 3.0 { muzzle(look, &view.sim, 0) } else { at };
-            for _ in 0..14 {
-                let v = spray.s() * 1.4 + up * (1.5 + 1.5 * spray.r());
-                let (size, life) = (0.16 + 0.2 * spray.r(), 0.5 + 0.7 * spray.r());
-                spray.steam(at, v, size, life);
-            }
-            spray.c.sparks(at, up, 16, 4.0, 3.0, spark());
-        }
         Sign::Open { at } => {
             spray.c.glow(at, 3.2, 0.12, rim() * 0.6);
             spray.c.ring(at, look.cam.rotation * Vec3::Z, 2.6, 0.30, rim());
@@ -128,6 +124,28 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
                 spray.skirt(foot, 14, 9.0, 0.8, dust());
             }
             look.shake_at(at, 1.2);
+        }
+        Sign::Dawn { at } => {
+            spray.c.glow(at, 4.0, 0.14, dawn() * 0.6);
+            for k in 0..2 {
+                spray.c.ring(at, look.cam.rotation * Vec3::Z, 2.4 + 2.6 * k as f32, 0.24 + 0.10 * k as f32, dawn());
+            }
+            let foot = at.with_y(view.sim.soil.at(at));
+            if at.y - foot.y < 4.0 {
+                spray.skirt(foot, 16, 11.0, 0.8, dust());
+            }
+            spray.light(at, Color::srgb(0.8, 0.9, 1.0), 6_000_000.0, 0.25);
+            look.kick(0.09, 0.8);
+        }
+        Sign::Spew { at, dir } => {
+            spray.c.ring(at, dir, 1.3, 0.16, dawn() * 0.7);
+            spray.c.sparks(at, dir, 8, 9.0, 3.0, dawn());
+            spray.c.blood(at, dir, 8, 7.0, rgb(GORE, 1.0));
+            look.shake_at(at, 0.25);
+        }
+        Sign::Dusk { at } => {
+            spray.c.star(at, 1.6, 0.10, dawn());
+            spray.c.ring(at, look.cam.rotation * Vec3::Z, 3.0, 0.20, dawn() * 0.7);
         }
         Sign::Drill { at, dir, m } => {
             let v = (-dir + up * 0.6).normalize_or(up);
@@ -251,26 +269,32 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
 #[derive(Component)]
 pub struct Void;
 
-/// Ogni fotogramma: il buio dov'è adesso, l'anello che gli gira attorno, l'aria e la polvere che ci cadono dentro; e il filo che
-/// lega la Presa a chi è preso.
-pub fn voids(mut cmd: Commands, view: Res<View>, look: Res<Look>, time: Res<Time>, mats: Res<Mats>, mut meshes: ResMut<Assets<Mesh>>, mut ball: Local<Option<Handle<Mesh>>>, mut cloud: ResMut<Cloud>, mut all: Query<(Entity, &mut Transform), With<Void>>) {
+/// Ogni fotogramma: il buio dov'è adesso, l'anello che gli gira attorno, l'aria e la polvere che ci cadono dentro. Quello bianco è
+/// lo stesso al contrario: luce in mezzo, e tutto che ne esce.
+pub fn voids(mut cmd: Commands, view: Res<View>, look: Res<Look>, time: Res<Time>, mats: Res<Mats>, mut meshes: ResMut<Assets<Mesh>>, mut ball: Local<Option<[Handle<Mesh>; 2]>>, mut cloud: ResMut<Cloud>, mut all: Query<(Entity, &mut Transform, &mut Mesh3d), With<Void>>) {
     let holes = &view.sim.yard.holes;
     let now = time.elapsed_secs();
     let mut left = holes.iter();
+    if holes.is_empty() && all.is_empty() {
+        return;
+    }
+    let ball = ball.get_or_insert_with(|| [mat::TAR, mat::FIRE].map(|m| meshes.add(crate::view::arsenal::pupil(m)))).clone();
     let back = look.cam.rotation * Vec3::Z;
-    for (e, mut t) in &mut all {
+    for (e, mut t, mut m) in &mut all {
         let Some(h) = left.next() else {
             cmd.entity(e).despawn();
             continue;
         };
+        m.set_if_neq(Mesh3d(ball[h.pale as usize].clone()));
         *t = Transform::from_translation(h.at).with_scale(Vec3::splat(h.size().max(0.01)));
     }
     for h in left {
-        let m = ball.get_or_insert_with(|| meshes.add(crate::view::arsenal::pupil())).clone();
+        let m = ball[h.pale as usize].clone();
         cmd.spawn((Void, Mesh3d(m), MeshMaterial3d(mats.0.clone()), NotShadowCaster, Transform::from_translation(h.at).with_scale(Vec3::splat(h.size().max(0.01)))));
     }
     for h in holes {
         let r = h.size();
+        let rim = || if h.pale { dawn() } else { rim() };
         // il disco: inclinato, e visto da chiunque gli resta attorno un filo di luce piegata
         let tilt = Quat::from_rotation_x(0.42) * Quat::from_rotation_z(0.22);
         let (x, y) = (tilt * Vec3::X, tilt * Vec3::Z);
@@ -283,8 +307,21 @@ pub fn voids(mut cmd: Commands, view: Res<View>, look: Res<Look>, time: Res<Time
         }
         let (u, v) = (look.cam.rotation * Vec3::X, look.cam.rotation * Vec3::Y);
         cloud.cards.push(Card { kind: Kind::Ring, at: h.at + back * 0.02, x: u * r * 1.22, y: v * r * 1.22, color: rim() * 0.8, age: 0.2, heat: 0.0, seed: 0.9 });
-        // l'aria ci corre dentro a spirale
         let dt = time.delta_secs();
+        if h.pale {
+            // un alone, e l'aria che scappa via a ventaglio
+            cloud.glow(h.at, r * 2.6, 0.05, dawn() * 0.16);
+            for _ in 0..((120.0 * dt + cloud.r()) as usize).min(9) {
+                let d = cloud.any();
+                let p = h.at + d * r * 1.1;
+                let v = d * (13.0 + 9.0 * cloud.r());
+                let dusty = cloud.r() < 0.35;
+                let m = if dusty { Cloud::plain(Kind::Smoke, p, v * 0.7, (0.10, 0.45), 0.45, dust()) } else { Cloud::plain(Kind::Spark, p, v, (0.020, 0.006), 0.36, dawn()) };
+                cloud.add(Mote { lay: if dusty { Lay::Face } else { Lay::Along(0.07) }, ..m });
+            }
+            continue;
+        }
+        // l'aria ci corre dentro a spirale
         let n = (90.0 * dt * (1.0 - h.t / LIFE).max(0.3) + cloud.r()) as usize;
         for _ in 0..n.min(8) {
             let d = cloud.any();
@@ -294,29 +331,6 @@ pub fn voids(mut cmd: Commands, view: Res<View>, look: Res<Look>, time: Res<Time
             let dusty = cloud.r() < 0.5;
             let m = if dusty { Cloud::plain(Kind::Smoke, p, v, (0.30, 0.10), 0.35, dust()) } else { Cloud::plain(Kind::Spark, p, v, (0.016, 0.006), 0.38, rim()) };
             cloud.add(Mote { lay: if dusty { Lay::Face } else { Lay::Along(0.05) }, ..m });
-        }
-    }
-    // il filo della Presa: dalle dita a chi è preso
-    for p in &view.sim.players {
-        let Some(h) = p.kit.rack.hold.as_ref().filter(|_| p.arm == Arm::Grasp) else { continue };
-        let Some(from) = look.muzzle else { continue };
-        let d = h.at - from;
-        let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
-        let hot = vec4(8.0, 1.6, 0.4, 1.0);
-        let color = grace().lerp(hot, p.kit.rack.heat.powi(2)) * 0.55;
-        for k in 0..3 {
-            let a = now * 9.0 + k as f32 * TAU / 3.0;
-            let bow = (side * a.cos() + d.cross(side).normalize_or(Vec3::Y) * a.sin()) * 0.18;
-            let mid = from + d * 0.5 + bow;
-            for (a, b) in [(from, mid), (mid, h.at)] {
-                let x = (b - a) * 0.5;
-                let y = x.cross(back).normalize_or(Vec3::Y) * 0.030;
-                cloud.cards.push(Card { kind: Kind::Beam, at: (a + b) * 0.5, x, y, color, age: 0.3, heat: x.length() / 0.03, seed: k as f32 * 0.3 });
-            }
-        }
-        for k in 0..2 {
-            let q = Quat::from_rotation_y(now * 4.0 * (1.0 - 2.0 * k as f32)) * Quat::from_rotation_x(1.1);
-            cloud.cards.push(Card { kind: Kind::Ring, at: h.at, x: q * Vec3::X * 0.95, y: q * Vec3::Z * 0.95, color, age: 0.3, heat: 0.0, seed: 0.1 });
         }
     }
 }

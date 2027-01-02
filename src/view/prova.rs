@@ -546,7 +546,7 @@ pub fn from_args() -> Option<Script> {
         "campo" => vec![40, 46],
         // il campione realista (`--reale 0..3`): scorticato, angelo, casa e albero, da vicino e da lontano
         "campione" if a_schiera().is_some() => vec![14],
-        "campione" if a_nuove() => (0..18).map(|k| 40 + 5 * k).collect(),
+        "campione" if a_nuove() => (0..12).map(|k| 40 + 5 * k).collect(),
         "campione" if a.iter().any(|x| x == "--opera") => (0..4 * a_opera().len() as u32).filter(|k| k % 4 == 0 || a_occhio().is_none()).map(|k| 40 + 4 * k).collect(),
         "campione" if a.iter().any(|x| x == "--ferite" || x == "--crollate") => vec![40, 50, 60, 70],
         "campione" if a.iter().any(|x| x == "--alberi") => (0..GROVE.len() as u32).map(|k| 40 + 10 * k).collect(),
@@ -1480,12 +1480,9 @@ fn hung(k: usize) -> Transform {
 /// Da dove si guarda l'arma `k`: il centro e la distanza nelle sue coordinate, poi davanti di tre quarti o da dietro.
 fn portrait(k: usize, back: bool) -> (Vec3, Vec3, f32) {
     let (c, far) = [
-        (vec3(0.0, 0.02, -0.28), 1.30),
         (vec3(0.0, 0.03, -0.26), 1.22),
-        (vec3(0.0, 0.04, -0.40), 2.15),
         (vec3(0.0, 0.03, -0.17), 0.78),
-        (vec3(0.0, 0.01, -0.22), 0.92),
-        (vec3(0.0, 0.01, 0.00), 0.92),
+        (vec3(0.0, 0.05, -0.28), 1.15),
         (vec3(0.0, 0.02, -0.16), 0.80),
         (vec3(0.0, 0.0, -0.32), 1.55),
         (vec3(-0.20, 0.03, 0.02), 1.12),
@@ -2951,7 +2948,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let q = v.sim.soil.on(me + d * 4.2);
                 v.sim.spawn_hoarder(q, home + std::f32::consts::PI, Mode::Dummy);
             }
-            let waves: &[u32] = if gun == Arm::Jack { &[2] } else { &[2, 160] };
+            let waves: &[u32] = match gun {
+                Arm::Jack => &[2],
+                Arm::Eclipse => &[2, 222],
+                _ => &[2, 160],
+            };
             if waves.contains(&t) {
                 for n in 0..if close { 12 } else { 18 } {
                     let x = ((n as f32 * 0.618).fract() - 0.5) * if close { 7.0 } else { 11.0 };
@@ -2989,17 +2990,13 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                     c.reload = t == 200;
                 }
                 Arm::Storm => c.fire = pulse(33, 3),
-                Arm::Eclipse => c.fire = pulse(40, 3) && t > 44,
-                Arm::Grasp => {
-                    // prende, sbatte di qua e di là e per terra, poi scaglia
-                    let b = t % 110;
-                    c.fire = t > 36 && b < 84;
-                    c.right = b == 80;
-                    c.heavy = c.right;
-                    if v.sim.players[0].kit.rack.hold.is_some() {
-                        let a = b as f32 * 0.17;
-                        (yaw, pitch, quick) = (home + 0.75 * a.sin(), -0.10 + 0.22 * (a * 1.6).cos(), 0.20);
+                // il nero mangia tutto, poi si gira e il bianco lo risputa addosso agli altri
+                Arm::Eclipse => {
+                    if t < 236 {
+                        (yaw, pitch) = (home, -0.03);
                     }
+                    c.fire = (20..23).contains(&t) || (246..249).contains(&t);
+                    c.right = t == 214;
                 }
                 Arm::Jack if t < 180 => {
                     // piantato a terra, in mezzo a loro

@@ -48,7 +48,7 @@ def scraper():
     return turn(o, -45)
 
 
-# ---- le nove armi nuove, come sono modellate in src/view/arsenal.rs
+# ---- le armi nuove, come sono modellate in src/view/arsenal.rs
 def mixer():
     """Betoniera: il tamburo inclinato, con la bocca in avanti."""
     o = line("M12 56H40", 11) + line("M16 62L8 86", 9) + line("M44 70V90", 7) + fill("M14 48L8 30H34L28 48Z", INK, 1.4)
@@ -68,20 +68,13 @@ def seraph():
 
 
 def storm():
-    """Aureola: la forca, l'anello, e la saetta che salta."""
-    o = fill("M6 42H32V60H6Z") + line("M12 58L6 84", 10) + line("M34 46L54 30L58 38L76 28", 6) + line("M34 56L54 72L58 64L76 74", 6)
-    o += line("M44 51m-7 -22a9 22 0 1 0 14 0", 3.6, INK, 1.3)
-    o += "".join(fill(f"M{x} 38H{x + 4}V64H{x}Z", INK, 1) for x in (33, 40))
-    return turn(o + fill("M60 46L78 42L74 50L98 48L74 62L79 53L60 56Z", INK, 1.8), -10)
-
-
-def grasp():
-    """La Presa: la mano aperta con l'occhio nel palmo."""
-    o = fill("M30 96L26 66Q20 54 24 44H74Q80 56 72 70L70 96Z")
-    for x, y, a, l in ((29, 48, -22, 38), (41, 44, -8, 44), (55, 44, 6, 44), (67, 48, 20, 38)):
-        o += turn(fill(f"M{x - 5.5} {y + 4}L{x - 5} {y - l * 0.6}L{x} {y - l}L{x + 5} {y - l * 0.6}L{x + 5.5} {y + 4}Z", INK, 1.3) + line(f"M{x - 5} {y - l * 0.32}H{x + 5}", 2, GAP), a, x, y)
-    o += turn(fill("M72 64L90 52L99 34L92 62L76 78Z", INK, 1.3), 0)
-    return o + fill("M33 62Q50 44 67 62Q50 80 33 62Z", GAP) + dot(50, 62, 6) + line("M30 86H70", 2.6, GAP, cap="butt")
+    """Parafulmine: l'asta con gli isolatori, il gallo della banderuola, la saetta in punta."""
+    o = line("M8 62H84", 6) + fill("M6 60H34V78H6Z") + line("M14 76L8 94", 10)
+    o += "".join(fill(f"M{x} {62 - h}H{x + 5}V{62 + h}H{x}Z", INK, 1) for x, h in ((44, 15), (53, 13), (62, 11)))
+    o += line("M26 60V46M12 46H42", 3.6)
+    o += fill("M14 40Q4 30 10 18Q16 28 22 28Q30 30 30 16Q34 8 40 14L46 18L40 21Q42 36 30 41H18Z", INK, 1.4)
+    o += line("M82 62L94 50M82 62L96 62M82 62L94 74", 3.6)
+    return turn(o + fill("M70 14L88 10L82 24L97 23L76 48L80 32L68 34Z", INK, 1.8), -8)
 
 
 def eclipse():
@@ -334,7 +327,7 @@ def flame():
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
     wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast, charge, bell, shield, eye, medal, horde, tower,
-    horn, moon, flame, mixer, seraph, storm, grasp, eclipse, jack, founder,
+    horn, moon, flame, mixer, seraph, storm, eclipse, jack, founder,
 ]
 
 
