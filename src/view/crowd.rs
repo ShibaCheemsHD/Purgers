@@ -176,6 +176,15 @@ mod tests {
         let kinds = w.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes()).cloned().zip(500..);
         let extra: Vec<_> = kinds.map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)).collect();
         super::super::mesh::refresh(super::super::warm().iter().chain(&extra).chain(w.movers()), &mut shapes, &mut known, 0.0, pool);
+        let (t, mut n) = (std::time::Instant::now(), 0);
+        for _ in 0..200 {
+            n += w.props.iter().filter(|p| {
+                let b = &p.body;
+                let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+                b.grid.twin().is_none() || b.pose.translation.distance(eye) - r < (35.0 + r * 90.0).min(400.0)
+            }).count();
+        }
+        println!("passi: strutture {}, vicine {}, {:.3} ms a giro", w.props.len(), n / 200, t.elapsed().as_secs_f32() * 5.0);
         let mut slow = 0;
         let begun = std::time::Instant::now();
         for k in 0..2400 {

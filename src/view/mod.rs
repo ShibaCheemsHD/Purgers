@@ -129,6 +129,8 @@ pub struct View {
     veiled: Vec<(u32, (usize, bool))>,
     /// L'appello di chi c'era nell'ultimo fotogramma, quando nessuno aspettava: se torna uguale non c'è niente da togliere.
     roll: Option<(usize, u64)>,
+    /// Le strutture abbastanza vicine da poter essere disegnate.
+    near: Near,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -159,6 +161,16 @@ impl View {
     pub fn surfaces(&self, id: u32) -> impl Iterator<Item = Entity> + '_ {
         self.shown.get(&id).into_iter().flat_map(|s| s.parts.values().map(|p| p.e))
     }
+}
+
+/// Quali `props` stanno attorno a chi guarda: di quale mondo ed elenco, da dove, e quando.
+#[derive(Default)]
+struct Near {
+    epoch: u32,
+    age: u32,
+    eye: Vec3,
+    time: f32,
+    list: Vec<usize>,
 }
 
 struct Shown {
@@ -405,6 +417,7 @@ impl Plugin for ViewPlugin {
             fine: default(),
             veiled: vec![],
             roll: None,
+            near: Near { epoch: u32::MAX, ..default() },
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             hidden: false,
@@ -1014,13 +1027,28 @@ fn sync(
     let depot = view.sim.fence.is_some();
     // una zona ha migliaia di strutture intatte: quelle lontane non esistono nemmeno, e rinascono dal loro stampo
     let mut stage: Vec<&Body> = view.sim.movers().filter(|_| !depot).chain(&warm).collect();
-    for p in view.sim.props.iter().filter(|_| !depot) {
-        let b = &p.body;
-        let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
-        let d = b.pose.translation.distance(eye) - r;
-        let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
-        if b.grid.twin().is_none() || d < far && split.real(b.pose.translation) {
-            stage.push(b);
+    if !depot {
+        // scorrerle tutte a ogni fotogramma costava più che disegnarle: si tiene l'elenco di quelle abbastanza vicine, con un margine che
+        // chi corre non consuma prima che si rifaccia
+        let (age, time) = (view.sim.props.age, view.sim.time);
+        let n = &mut view.near;
+        if n.epoch != view.epoch || n.age != age || n.eye.distance_squared(eye) > 16.0 || !(0.0..0.25).contains(&(time - n.time)) {
+            (n.epoch, n.age, n.eye, n.time) = (view.epoch, age, eye, time);
+            n.list.clear();
+            n.list.extend((0..view.sim.props.len()).filter(|k| {
+                let b = &view.sim.props[*k].body;
+                let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+                b.grid.twin().is_none() || b.pose.translation.distance(eye) - r < sight(r) + 16.0 + 6.0
+            }));
+        }
+        for k in &view.near.list {
+            let b = &view.sim.props[*k].body;
+            let r = b.grid.dims.as_vec3().length() * b.grid.size * 0.5;
+            let d = b.pose.translation.distance(eye) - r;
+            let far = sight(r) + if view.shown.contains_key(&b.id) { 16.0 } else { 6.0 };
+            if b.grid.twin().is_none() || d < far && split.real(b.pose.translation) {
+                stage.push(b);
+            }
         }
     }
     let foes = view.sim.beasts().count();
