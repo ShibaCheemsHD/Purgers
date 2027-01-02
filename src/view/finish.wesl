@@ -52,6 +52,9 @@ struct Finish {
 @group(1) @binding(7) var half_far: texture_2d<f32>;
 @group(1) @binding(8) var half_rays: texture_2d<f32>;
 @group(1) @binding(9) var smooth_: sampler;
+// la distanza esatta (rovesciata: 1 addosso, 0 lontanissimo), che nell'alfa è troppo grossolana per un bullone
+@if(QUATTRO) @group(1) @binding(10) var exact4: texture_depth_multisampled_2d;
+@if(!QUATTRO) @group(1) @binding(10) var exact1: texture_depth_2d;
 
 // Distanza dalla telecamera; negativa dove non si sa (materiali senza la nostra tabella).
 fn far(uv: vec2<f32>) -> f32 {
@@ -240,7 +243,18 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     // un salto di distanza è una sagoma e conta sempre; un colore solo se stacca davvero, o erba e fughe dei muri si impastano
     // con i pixel ridotti (parte decimale di `cell.x`) conta solo la sagoma
     let paint = select(smoothstep(0.022, 0.060, rough), 0.0, fract(fin.cell.x) > 0.1);
-    let edge = select(paint, 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
+    var edge = select(paint, 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
+    // e coi quadretti anche sui pezzi (`Pixels::Parts`) contano i bordi di ogni pezzo del modello
+    if (edge < 1.0 && fract(fin.cell.x) > 0.4 && rough > 0.012) {
+        edge = smoothstep(0.012, 0.030, rough) * seam(at, k);
+        // il filo nero fra un pezzo e l'altro è più sottile di un quadretto: a maggioranza sparirebbe, quindi vince lui
+        var dark = vec4<f32>(0.0);
+        for (var j = 0; j < n; j++) {
+            if (lum(all[j].rgb) < lum(mean) * 0.35) { dark += vec4<f32>(all[j].rgb, 1.0); }
+        }
+        let held = had && lum(old.rgb) < lum(mean) * 0.45;
+        if (edge > 0.0 && dark.w > most * select(0.26, 0.12, held)) { c = dark.rgb / dark.w; }
+    }
     // anche le sfumature d'aria, fumo e trame salgono a gradini, così i loro bordi cadono sulla griglia;
     // per cambiare gradino bisogna superarlo di un po'
     let l = max(lum(c), 0.0002);
@@ -256,6 +270,32 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         next = min(age + 0.0625, 0.9375);
     }
     return Chunk(c * exp2(step / fin.cell.y) / l, own, vec4<f32>(c, step + 100.0 + next), edge);
+}
+
+fn exact_at(p: vec2<i32>) -> f32 {
+    @if(QUATTRO) { return textureLoad(exact4, p, 0); }
+    @if(!QUATTRO) { return textureLoad(exact1, p, 0); }
+}
+// Dove un pezzo del modello finisce sopra un altro, o la superficie fa uno spigolo: quanto il quadretto esce dal piano che
+// passa fra chi gli sta ai due lati, in parti della sua distanza. L'inverso della distanza su un piano cambia sempre di
+// passo uguale, quindi un muro o una strada di striscio non contano.
+fn seam(at: vec2<f32>, k: i32) -> f32 {
+    let size = vec2<i32>(textureDimensions(img)) - 1;
+    let mid = vec2<i32>(at) / k * k + k / 2;
+    let c = exact_at(min(mid, size));
+    // oltre 25 metri (il piano vicino sta a 5 centimetri)
+    if (c < 0.05 / 25.0) { return 0.0; }
+    var off = 0.0;
+    let r = k / 2 + 1;
+    var ways = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, -1));
+    for (var j = 0; j < 4; j++) {
+        let a = exact_at(clamp(mid + ways[j] * r, vec2<i32>(0), size));
+        let b = exact_at(clamp(mid - ways[j] * r, vec2<i32>(0), size));
+        off = max(off, abs((a + b) * 0.5 - c) / c);
+    }
+    // più è lontano, più il rilievo dev'essere grosso: a otto metri due centimetri, o le fughe dei mattoni si sgranano
+    let least = 0.0008 + 0.0003 * max(0.05 / c - 2.0, 0.0);
+    return smoothstep(least, least * 1.7, off) * smoothstep(0.05 / 25.0, 0.05 / 18.0, c);
 }
 
 const FINE: f32 = 0.25;

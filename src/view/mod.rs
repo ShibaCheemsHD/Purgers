@@ -548,7 +548,8 @@ fn setup(
     let cam = cmd
         .spawn((
             Cam,
-            Camera3d::default(),
+            // la distanza la rilegge `last.rs`, per i bordi a quadretti
+            Camera3d { depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(), ..default() },
             Hdr,
             Msaa::Sample4,
             ShadowFilteringMethod::Gaussian,
