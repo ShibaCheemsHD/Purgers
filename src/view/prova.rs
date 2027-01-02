@@ -38,13 +38,14 @@ impl Script {
 const CROWD: u32 = HUSH + TURN * 3;
 const HUSH: u32 = 28;
 const TURN: u32 = 55;
-/// `--pixel 0|1|2`: pieni, solo sagome (di serie), spenti.
+/// `--pixel 0|1|2`: pieni, solo sagome (di serie), spenti; 3: sagome e bordi di ogni pezzo.
 pub fn pixels() -> super::style::Pixels {
     use super::style::Pixels::*;
     let a: Vec<String> = std::env::args().collect();
     match a.iter().position(|x| x == "--pixel").and_then(|i| a.get(i + 1)).map(String::as_str) {
         Some("0") => Full,
         Some("2") => Off,
+        Some("3") => Parts,
         _ => Edges,
     }
 }
@@ -59,7 +60,7 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = Edges;
     } else {
         time.pause();
-        *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
+        *pixels = [Edges, Parts, Off][((t - HUSH) / TURN) as usize];
     }
 }
 const GAME: [&str; 37] = [
@@ -707,7 +708,7 @@ pub fn from_args() -> Option<Script> {
             let one = a.iter().any(|x| x == "--nido").then(|| nest() as u32);
             (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
-        // la stessa folla ferma con i quadretti pieni, sulle sole sagome e spenti: un'immagine l'uno, poi lo sguardo gira
+        // la stessa folla ferma coi quadretti sulle sole sagome, anche sui pezzi, e spenti: un'immagine l'uno, poi lo sguardo gira
         "quadretti" => (0..3).flat_map(|k| (0..3).flat_map(move |m| {
             let at = 300 + CROWD * k + HUSH + TURN * m;
             if film().is_some() { (at + 9..at + TURN).collect::<Vec<_>>() } else { vec![at + 9] }
