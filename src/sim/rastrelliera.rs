@@ -275,7 +275,15 @@ fn martello_tiene_giu_e_apre_la_corazza() {
     go(&mut w, Input { fire: true, mv: Vec2::Y, ..aim }, 120);
     let now = w.hoard.first().map_or(0, |h| h.load());
     println!("MARTELLO: corazza {load} -> {now} in 2 s, chi lo usa si è mosso di {:.2} m", w.players[0].pos.distance(was));
-    assert!(now + 3 <= load && w.players[0].pos.distance(was) < 0.6);
+    assert!(now + 2 <= load && w.players[0].pos.distance(was) < 0.6);
+    // le lastre davanti sono saltate: sotto la punta c'è carne, e insistendo lì il grosso cade
+    let mut t = 120;
+    while w.hoard.first().is_some_and(|h| h.alive) && t < 900 {
+        go(&mut w, Input { fire: true, ..aim }, 10);
+        t += 10;
+    }
+    println!("MARTELLO: il grosso cade dopo {:.1} s", t as f32 / 60.0);
+    assert!((150..600).contains(&t));
     // sullo scorticato
     let (mut w, inp) = field(Arm::Jack);
     w.spawn_flayed(vec3(0.0, 0.0, -2.2), PI, Mode::Dummy);

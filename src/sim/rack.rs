@@ -1286,6 +1286,10 @@ impl World {
                 if let (Some(s), 0) = (near, blows % 3) {
                     self.hoard[k].wrench(s, -d * 3.0 + Vec3::Y * 2.0, &mut self.rng, out);
                 }
+                // aperta la corazza, la punta lavora nella carne: una cinquantina di colpi e cade
+                if near.is_none() {
+                    self.hoard[k].smite(0.022, d, 1.0, &mut self.rng, out);
+                }
             }
             _ => {}
         }

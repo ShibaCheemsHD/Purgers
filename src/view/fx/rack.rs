@@ -100,11 +100,20 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
                 spray.c.trace(Kind::Bolt, from, mid, r, life, volt());
                 spray.c.trace(Kind::Bolt, mid, to, r, life, volt());
             }
-            spray.c.star(to, 0.42, 0.10, volt());
+            // dove tocca la scarica si dirama: rametti corti, non una stella
+            for _ in 0..4 {
+                let tip = to + spray.c.any() * (0.35 + 0.45 * spray.r());
+                spray.c.trace(Kind::Bolt, to, tip, 0.06, 0.12, volt());
+            }
+            spray.c.glow(to, 0.45, 0.09, volt() * 0.5);
             spray.c.sparks(to, up, 9, 5.0, 6.0, volt());
             spray.light(to, Color::srgb(0.55, 0.75, 1.0), 500_000.0, 0.12);
             if first {
-                spray.c.star(from, 0.28, 0.08, volt());
+                for _ in 0..3 {
+                    let tip = from + d.normalize_or(up) * 0.15 + spray.c.any() * (0.10 + 0.14 * spray.r());
+                    spray.c.trace(Kind::Bolt, from, tip, 0.03, 0.08, volt());
+                }
+                spray.c.glow(from, 0.14, 0.06, volt() * 0.5);
                 spray.light(from, Color::srgb(0.55, 0.75, 1.0), 700_000.0, 0.10);
                 look.kick(0.030, 0.35);
             }
@@ -179,8 +188,9 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
         }
         Sign::Jab { at, dir, big } => {
             let k = if big { 1.0 } else { 0.6 };
-            spray.c.star(at, 0.55 * k, 0.07, muzzle_hue());
-            spray.c.ring(at, -dir, 1.1 * k, 0.14, vec4(2.4, 1.2, 0.5, 1.0));
+            // a un braccio di distanza una stella grande copre tutto
+            spray.c.star(at, 0.24 * k, 0.06, muzzle_hue());
+            spray.c.ring(at, -dir, 0.6 * k, 0.12, vec4(1.6, 0.8, 0.35, 0.8));
             // gocce di metallo fuso
             spray.c.sparks(at, (dir * 0.4 + up * 0.5).normalize(), (16.0 * k) as usize, 7.0, 4.0, spark());
             spray.glow(at, 180_000.0 * k);

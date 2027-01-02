@@ -64,7 +64,7 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
     }
 }
 /// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
-const ARMED: u32 = 420;
+const ARMED: u32 = 330;
 /// Quali armi mostra, e in che ordine: tutte, o quelle numerate in `ARMI=4,5`.
 fn armed() -> Vec<Arm> {
     let some = std::env::var("ARMI").unwrap_or_default();
@@ -752,7 +752,7 @@ pub fn from_args() -> Option<Script> {
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
         // le nove armi nuove in prima persona, una dopo l'altra: vedi `armed`
-        "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [120, 200, 300].map(|t| 300 + k * ARMED + t)).collect(),
+        "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [90, 150, 260].map(|t| 300 + k * ARMED + t)).collect(),
         "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -2932,17 +2932,18 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 let p = &mut v.sim.players[0];
                 (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
                 (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                v.sim.yard = default();
                 (l.yaw, l.pitch) = (home, -0.04);
             }
             let side = d.cross(Vec3::Y);
             let me = v.sim.players[0].pos;
             let close = matches!(gun, Arm::Jack | Arm::Founder | Arm::Seraph);
             // chi pesa arriva solo dove serve: davanti alla trave e sotto il Martello
-            if t == 30 && matches!(gun, Arm::Ballista | Arm::Jack) {
+            if t == 2 && matches!(gun, Arm::Ballista | Arm::Jack) || t == 200 && gun == Arm::Jack && v.sim.hoard.iter().all(|h| !h.alive) {
                 let q = v.sim.soil.on(me + d * if gun == Arm::Jack { 4.2 } else { 13.0 });
                 v.sim.spawn_hoarder(q, home + std::f32::consts::PI, Mode::Dummy);
             }
-            let waves: &[u32] = if gun == Arm::Jack { &[] } else { &[30, 210] };
+            let waves: &[u32] = if gun == Arm::Jack { &[] } else { &[2, 160] };
             if waves.contains(&t) {
                 for n in 0..if close { 12 } else { 18 } {
                     let x = ((n as f32 * 0.618).fract() - 0.5) * if close { 7.0 } else { 11.0 };
@@ -2957,7 +2958,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let far = if close { 0.0 } else { 3.0 };
             let all = v.sim.fleas.iter().map(|f| f.pos + Vec3::Y * 0.3).chain(v.sim.pack.iter().map(|f| f.pos + Vec3::Y * 0.9)).chain(v.sim.hoard.iter().map(|h| h.pos + Vec3::Y * 1.2));
-            let near = all.filter(|p| (*p - me).dot(d) > 0.3 && p.distance(me) < 34.0).min_by(|a, b| (a.distance(me) - far).abs().total_cmp(&(b.distance(me) - far).abs()));
+            let near = all.filter(|p| (*p - me).dot(d) > 0.3 + 0.72 * p.distance(me) && p.distance(me) < 34.0).min_by(|a, b| (a.distance(me) - far).abs().total_cmp(&(b.distance(me) - far).abs()));
             let to = near.map(|p| p - l.cam.translation);
             let gap = near.map_or(99.0, |p| p.distance(me));
             let (mut yaw, mut pitch) = (home, -0.04);
@@ -2965,23 +2966,23 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 (yaw, pitch) = ((-q.x).atan2(-q.z), (q.y / q.with_y(0.0).length().max(0.5)).atan().clamp(-0.5, 0.3));
             }
             let mut c = Input::default();
-            let busy = t > 60 && near.is_some();
+            let busy = t > 36 && near.is_some();
             let pulse = |every: u32, on: u32| busy && t % every < on;
             let mut quick = 0.12;
             match gun {
                 Arm::Organ => c.fire = busy && gap < 9.0 && v.sim.players[0].kit.rack.mag[0] == 8,
-                Arm::Mixer => c.fire = pulse(45, 3) && t < 200 || t > 240 && pulse(45, 3),
+                Arm::Mixer => c.fire = pulse(45, 3) && t < 150 || t > 190 && pulse(45, 3),
                 Arm::Ballista => c.fire = pulse(30, 3),
                 Arm::Seraph => {
                     c.fire = busy && gap < 9.5;
-                    c.reload = t == 250;
+                    c.reload = t == 200;
                 }
                 Arm::Storm => c.fire = pulse(33, 3),
-                Arm::Eclipse => c.fire = pulse(40, 3) && t > 80,
+                Arm::Eclipse => c.fire = pulse(40, 3) && t > 44,
                 Arm::Grasp => {
                     // prende, sbatte di qua e di là e per terra, poi scaglia
                     let b = t % 110;
-                    c.fire = t > 70 && b < 84;
+                    c.fire = t > 36 && b < 84;
                     c.right = b == 80;
                     c.heavy = c.right;
                     if v.sim.players[0].kit.rack.hold.is_some() {
