@@ -35,3 +35,10 @@
 - L'85% è di serie al grado medio (`Tier.share`), come deciso da Marco ("Sì, se serve ai 120"). `--quota 1.0` lo toglie nelle prove.
 - Facce girate via: già scartate in ogni passata, ombre comprese (`cull_mode` Back di serie; due lati solo per i pezzi rotti, il vetro e poco altro). Il colore solo sui punti visibili (`early`).
 - Prossimo: processore con 60 nemici, poi `skin.wesl` in varianti più corte. Riscrivere la base del disegno: solo col sì di Marco.
+
+## 02/01, settima misura (17:26: LTO + mimalloc + pelle corta; scheda allo 0% prima di partire, quindi NON vale come prova coi programmi aperti)
+- 85%: 30 nemici 148 fps (peggiore secondo 139), 60 nemici 137 (123), quiete 154 (143). Intere: 124 (120), quiete 133 (125). Nessun secondo sotto 120.
+- Gioco 5,3 ms con 60 nemici (era 7), filo del disegno circa 5 (era 6). Merito quasi tutto di `lto=fat`, `codegen-units=1`: lo fa `tools/build-windows.sh`, circa 20 minuti la prima volta.
+- Pelle corta (`Ways::REAL`, `LAIR`, `SOIL`; terreno in `Mats.8`): 2-6 fps, immagine uguale. `--colore-prima` rimette i rami; `--alterna` li confronta nello stesso giro.
+- Da fare: ripetere coi programmi che pesano davvero sulla scheda; blocco di 1-6 s al cambio di dettaglio; fotogrammi singoli fino a 40 ms.
+- Scartati dopo la ricerca in rete: DLSS, visibility buffer, geometria virtuale, VRS (wgpu non ce l'ha), altro motore fisico.
