@@ -359,6 +359,10 @@ impl Zone {
         soil.suit(&mut crop, self.seed);
         (plan, crop)
     }
+    /// Quale nido è quello dorato: il primo Ossario, il più piccolo; c'è in ogni zona.
+    pub fn gilded(&self) -> Option<usize> {
+        self.nests.iter().position(|n| n.kind == Kind::Ossuary)
+    }
     /// Le pattuglie: ognuna fa la spola tra due punti di interesse, e nessuna comincia addosso a chi atterra.
     fn bands(&self) -> Vec<Band> {
         let mut r = Rng::new(self.seed as u64 * 31 + 5);
@@ -563,6 +567,10 @@ impl World {
             w.furnish(w.nests.len() - 1, run);
         }
         w.warrens = warrens;
+        // l'Ossario più vicino alla prima fila è quello dorato: il più piccolo dei nidi, e c'è in ogni zona
+        if let Some(k) = zone.gilded() {
+            w.nests[k].gilded = true;
+        }
         clock.lap("costruire i nidi");
         for (at, turn, spot) in zone.yards.iter() {
             let (mid, q) = (w.soil.on(vec3(at.x, 0.0, at.y)), Quat::from_rotation_y(*turn));

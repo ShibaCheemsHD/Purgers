@@ -1153,6 +1153,8 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
         });
         let tone = match () {
             _ if ready && open && h.pick != k => BONE.with_alpha(0.45),
+            // trasformato: d'oro
+            _ if ready && h.blest(h.at(k)) => LAMP,
             _ if ready => BONE,
             // manca la Grazia, non il tempo
             _ if wait <= 0.0 => COLD.with_alpha(0.55),
@@ -1184,6 +1186,8 @@ fn rounds(c: &mut Canvas, sim: &Sim, p: &Player, b: &mut Brief, dt: f32) {
             Some((_, tall)) => (format!("{:.1} METRE SOLDIER  {:.0}", tall, h.cost(k)), BONE),
             None => ("WALK OVER ENEMY REMAINS".into(), LAMP),
         },
+        _ if h.free.0 > 0 && h.chosen() == Wonder::Rush => (format!("{} MORE, FREE", h.free.0), LAMP),
+        _ if h.blest(h.chosen()) && h.ready(k) => (format!("{}, TRANSFORMED  {:.0}", h.chosen().card().name, h.cost(k)), LAMP),
         _ => (format!("{}  {:.0}", h.chosen().card().name, h.cost(k)), if h.ready(k) { BONE } else { ALARM }),
     };
     c.say(Tag::Beat, say, tone);
@@ -1597,7 +1601,13 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let post = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).filter(|s| s.near_post(p.pos).is_some());
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let house = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.town[s.near_house(p.pos)?]));
+    let offer = sim.choosing(0).filter(|_| flow.stage == Stage::Shift);
+    let list = offer.map(|o| {
+        let rows = o.iter().enumerate().filter_map(|(k, w)| Some((k + 1, w.as_ref()?.card())));
+        rows.map(|(k, c)| format!("{k}   {}: {}", c.name, c.plus)).collect::<Vec<_>>().join("\n")
+    });
     let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if let Some(l) = &list => (false, "Transform one of your miracles", l.as_str()),
         _ if let Some(s) = post => {
             let (say, warn) = s.quest.goal.verb();
             (true, say, warn)
@@ -1637,7 +1647,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         }
         _ => (false, "", ""),
     };
-    c.show(Tag::Prompt, key);
+    c.show(Tag::Prompt, key || offer.is_some());
     c.say(Tag::PromptText, say, BONE);
     c.say(Tag::PromptWarn, warn, if warn.starts_with("Objective not") { LAMP } else { COLD });
 }

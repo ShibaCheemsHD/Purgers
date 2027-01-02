@@ -920,7 +920,7 @@ pub fn shade(
     let h = &p.halo;
     let on = h.open.is_some() && h.chosen() == Wonder::Swap && h.ready(h.pick) && p.hp > 0.0;
     let to = on.then(|| view.sim.mark(0, Wonder::Swap, look.cam.translation, *look.cam.forward())).flatten();
-    let acts = to.map(|(at, _)| view.sim.preview(Wonder::Swap.card().make, p.pos, at)).unwrap_or_default();
+    let acts = to.map(|(at, _)| view.sim.preview(Wonder::Swap.card().make, false, p.pos, at)).unwrap_or_default();
     let mut left = all.iter_mut();
     if let (Some(Act { form: Form::Swap { to, .. }, .. }), Some(root)) = (acts.first(), root.iter().next()) {
         // gli stessi pezzi, nella stessa posa, spostati lì
@@ -1017,7 +1017,7 @@ pub fn update(
         let (w, ray) = (h.chosen(), (look.cam.translation, *look.cam.forward()));
         let me = p.prev.lerp(p.pos, view.alpha);
         if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1).filter(|_| !super::omen::rising(h)) {
-            c.aim(w, &sim.preview(w.card().make, me, at), me, at, h.ready(h.pick));
+            c.aim(w, &sim.preview(w.card().make, h.blest(w), me, at), me, at, h.ready(h.pick));
             if w == Wonder::Lazarus
                 && let Some((at, tall)) = sim.muster(0)
             {
@@ -1046,7 +1046,7 @@ pub fn update(
     for w in &sim.miracles.wards {
         let shield = w.what == Piece::Shield;
         let q = &sim.players[w.who];
-        let at = if shield { q.prev.lerp(q.pos, view.alpha) } else { w.at };
+        let at = if shield || w.plus { q.prev.lerp(q.pos, view.alpha) } else { w.at };
         c.ward(w, at, if shield { look.near() } else { 0.0 }, hurt);
     }
     for (k, w) in sim.miracles.wires.iter().enumerate() {

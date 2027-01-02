@@ -162,12 +162,15 @@ impl Flow {
             Act::Battle(k) => {
                 let w = War::new(k, f.seed, self.ledger.stale);
                 board.morph(&w);
+                // un'altra operazione: i miracoli tornano quelli di sempre
+                self.ledger.gifts = Default::default();
                 self.ledger.war = Some(w);
                 f.mission = None;
                 self.keep();
             }
             Act::Again => {
                 // un altro fronte, con la terra nuova
+                self.ledger.gifts = Default::default();
                 self.ledger.war = None;
                 (f.seed, f.battle, f.chosen) = (super::flow::next_seed(f.seed), 1, 1);
                 let w = self.laid();

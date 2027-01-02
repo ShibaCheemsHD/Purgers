@@ -328,9 +328,9 @@ impl View {
     /// Passa a un altro mondo.
     pub fn enter(&mut self, sim: Sim) {
         // i miracoli scelti al banco vengono con chi gioca
-        let deck = self.sim.players[0].halo.deck;
+        let (deck, gifts) = (self.sim.players[0].halo.deck, self.sim.players[0].halo.gifts);
         self.sim = sim;
-        self.sim.players[0].halo.deck = deck;
+        (self.sim.players[0].halo.deck, self.sim.players[0].halo.gifts) = (deck, gifts);
         self.pending.clear();
         self.epoch += 1;
         self.shapes.clear();

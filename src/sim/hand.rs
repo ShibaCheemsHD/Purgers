@@ -17,6 +17,8 @@ pub const CALL: f32 = 2.0;
 const FALL: f32 = 0.22;
 const PRESS: f32 = 0.60;
 const LIFT: f32 = 1.3;
+/// A che punto della risalita la Mano trasformata scaglia ciò che ha strappato.
+const THROW: f32 = 0.48;
 /// Quota da cui compare e quota da cui si lancia.
 const SKY: (f32, f32) = (46.0, 12.0);
 /// Quanto si tira su prima di cadere.
@@ -76,6 +78,8 @@ pub struct Hand {
     pub dir: Vec3,
     /// Quota del terreno com'era prima di passarci.
     base: f32,
+    /// Trasformata: si chiude a pugno, strappa la terra e la scaglia.
+    plus: bool,
     pose: Pose,
     scar: Scar,
     /// Chi è già stato preso, e a che passo.
@@ -357,6 +361,7 @@ impl World {
             at,
             dir,
             base: at.y,
+            plus: self.players[who].halo.blest(super::deck::Wonder::Hand),
             pose,
             scar: Scar { deep: DEEP, rim: RIM, ..Default::default() },
             seen: BTreeMap::new(),
@@ -407,14 +412,27 @@ impl World {
                 // affonda ancora un poco, e la terra trema
                 let shake = 0.14 * (1.0 - k) * vec3((h.t * 90.0).sin(), (h.t * 71.0).cos(), (h.t * 83.0).sin());
                 h.pose = Pose::from_parts(h.at.with_y(low + S - 0.2 * k) + shake, prone(-h.dir));
-                h.bend(0.05 + 0.10 * k, 1.3 - 0.3 * k);
+                // il pugno si chiude sulla terra
+                let fist = if h.plus { 1.15 * ease((k - 0.35) / 0.65) } else { 0.0 };
+                h.bend(0.05 + 0.10 * k + fist, 1.3 - 0.3 * k - 0.9 * fist);
                 self.wave(h, out);
             }
             Phase::Lift => {
                 let e = k * k;
                 let up = h.from.translation + Vec3::Y * (SKY.0 * e);
                 h.pose = Pose::from_parts(up, h.from.rotation);
-                h.bend(0.35 * (1.0 - k), 0.2 + k);
+                // sale chiusa, e a mezza strada si apre di colpo
+                let fist = if h.plus { 1.2 * (1.0 - ease((k - THROW) / 0.08)) } else { 0.0 };
+                h.bend(0.35 * (1.0 - k) + fist, 0.2 + k * (1.0 - fist / 1.2));
+                if h.plus && k >= THROW && (h.t - DT) / span < THROW {
+                    let from = h.pose.translation - Vec3::Y * 1.5;
+                    let prey = self.targets(h.at, (WAVE * 0.5, 55.0), 12);
+                    for (n, (to, id)) in prey.into_iter().enumerate() {
+                        let off = vec3((n as f32 * 2.4).cos(), 0.0, (n as f32 * 2.4).sin()) * 1.2;
+                        self.hurl(from + off, to, id, false, 0.03 * n as f32, 3.4, 1.8);
+                    }
+                    out.ev.push(Ev::Sound(Snd::Crumble, from, 1.4));
+                }
             }
         }
         if h.t < span {

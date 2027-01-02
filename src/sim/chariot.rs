@@ -22,6 +22,10 @@ const SPEED: f32 = 31.0;
 const AWAY: f32 = 1.3;
 const BURN: f32 = 6.0;
 const HIGH: f32 = 3.6;
+/// Trasformato: secondi alla guida, quanto corre rispetto al solito, quanto sterza in un secondo.
+const DRIVE: f32 = 6.0;
+const EASY: f32 = 0.72;
+const STEER: f32 = 2.1;
 const MOST: usize = 10;
 const DEEP: f32 = 0.34;
 /// Dove stanno le ruote e dove i piedi di chi guida, col muso verso -z.
@@ -44,6 +48,8 @@ pub struct Chariot {
     pub who: usize,
     pub phase: Phase,
     t: f32,
+    /// Trasformato: lo si guida per `DRIVE` secondi.
+    plus: bool,
     /// Metri dal punto in cui raccoglie chi l'ha chiamato, e dove finisce la corsa.
     pub far: f32,
     end: f32,
@@ -149,6 +155,7 @@ impl World {
             who,
             phase: Phase::Come,
             t: 0.0,
+            plus: self.players[who].halo.blest(super::deck::Wonder::Chariot),
             far: -RUN,
             end: d.length(),
             from,
@@ -191,7 +198,11 @@ impl World {
     pub(super) fn run_chariots(&mut self, out: &mut Out) {
         for mut c in std::mem::take(&mut self.chariots) {
             c.t += DT;
-            c.far += SPEED * DT;
+            let drive = c.plus && c.phase == Phase::Ride;
+            c.far += SPEED * DT * if drive { EASY } else { 1.0 };
+            if drive {
+                self.steer(&mut c);
+            }
             let up = if c.phase == Phase::Away { 26.0 * (c.t / AWAY).powi(2) } else { 0.0 };
             self.roll_on(&mut c, up);
             let seat = c.pose().transform_point(FEET);
@@ -225,6 +236,24 @@ impl World {
                 self.chariots.push(c);
             }
         }
+    }
+    /// Gira verso dove guarda chi lo guida: la strada riparte da dove si è, nel verso nuovo.
+    fn steer(&mut self, c: &mut Chariot) {
+        let here = c.from + c.dir * c.far;
+        let yaw = self.players[c.who].yaw;
+        let (want, now) = ((-yaw.sin()).atan2(-yaw.cos()), c.dir.x.atan2(c.dir.z));
+        let gap = (want - now + TAU * 0.5).rem_euclid(TAU) - TAU * 0.5;
+        let a = now + gap.clamp(-STEER * DT, STEER * DT);
+        // un solco è dritto: se si gira troppo se ne comincia un altro
+        c.dir = vec3(a.sin(), 0.0, a.cos());
+        c.from = here - c.dir * c.far;
+        let (nose, edge) = (here + c.dir * 7.0, ARENA - 8.0);
+        let out = super::gloom::hold(nose, 0.0).distance(nose) > 0.5 || nose.x.abs().max(nose.z.abs()) > edge;
+        // finito il tempo, o davanti al confine, si scende
+        c.end = if c.t > DRIVE || out || self.players[c.who].hp <= 0.0 { c.far } else { c.far + 30.0 };
+        // chi è già stato travolto e si rialza lo si riprende
+        let now = self.tick;
+        c.seen.retain(|_, t| now.wrapping_sub(*t) < 75);
     }
     /// Tutto ciò che sta davanti al carro: la gente vola di lato, i muri si aprono.
     fn trample(&mut self, c: &mut Chariot, out: &mut Out) {

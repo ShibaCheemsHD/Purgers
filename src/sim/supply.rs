@@ -223,6 +223,9 @@ impl World {
                 continue;
             }
             let at = self.players[i].pos;
+            if self.choose(i, inp, out) {
+                continue;
+            }
             if inp.hand
                 && let Some(k) = self.shift.as_ref().and_then(|s| s.near_post(at))
             {

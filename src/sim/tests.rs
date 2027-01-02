@@ -2145,7 +2145,7 @@ fn miracoli_l_anteprima_dice_il_vero() {
         let at = vec3(1.0, 0.0, -9.0);
         let inp = sight(&w, at);
         let (aim, _) = w.mark(0, wonder, inp.ray_o, inp.ray_d).unwrap();
-        let see = w.preview(wonder.card().make, w.players[0].pos, aim);
+        let see = w.preview(wonder.card().make, false, w.players[0].pos, aim);
         w.players[0].halo.grace = GRACE;
         beat(&mut w, 1, at);
         // gli attacchi si piantano dopo il volo dall'aureola
@@ -6970,4 +6970,155 @@ fn si_atterra_lontano_dal_buio() {
             assert!(gloom::depth(p) < -100.0, "seme {seed}: a {:.0} m dal buio", -gloom::depth(p));
         }
     }
+}
+
+// ------------------------------------------------------------------ miracoli trasformati
+
+/// Un campo largo di nemici fermi davanti a chi gioca, che lancia e tiene la mira su `at` girando `turn` radianti al secondo.
+fn field(wonder: Wonder, plus: bool, secs: f32, turn: f32) -> World {
+    let mut w = chapel(wonder);
+    if plus {
+        w.players[0].halo.gifts.give(wonder);
+    }
+    for k in 0..40 {
+        let (x, z) = ((k % 8) as f32 * 3.0 - 10.5, -6.0 - (k / 8) as f32 * 3.2);
+        w.spawn_flayed(vec3(x, 0.0, z), PI, Mode::Dummy);
+    }
+    // altri addosso, e altri lontani: c'è chi lavora attorno a sé e chi cerca
+    for k in 0..6 {
+        let a = Vec2::from_angle(k as f32 * 1.05 + 0.5) * 3.9;
+        w.spawn_flayed(vec3(a.x, 0.0, a.y), PI, Mode::Dummy);
+    }
+    for k in 0..10 {
+        let a = Vec2::from_angle(k as f32 * 0.63) * 32.0;
+        w.spawn_flayed(vec3(a.x - 1.5, 0.0, a.y - 12.4), PI, Mode::Dummy);
+    }
+    let at = vec3(-1.5, 0.3, -12.4);
+    beat(&mut w, 1, at);
+    for n in 0..(secs * 60.0) as usize {
+        let yaw = turn * n as f32 / 60.0;
+        w.step(&[facing(idle(), yaw, -0.18)]);
+    }
+    w
+}
+/// Trasformato, ogni miracolo che uccide da solo uccide di più; tutti partono, finiscono e non lasciano niente a metà.
+#[test]
+fn trasformati_partono_finiscono_e_fanno_di_piu() {
+    let more = [Wonder::Star, Wonder::Hand, Wonder::Pillar, Wonder::Ray, Wonder::Rubble, Wonder::Locusts, Wonder::Organ, Wonder::Chariot, Wonder::Swap, Wonder::Dive, Wonder::Wall];
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..3)
+            .map(|lane| {
+                s.spawn(move || {
+                    for wonder in built().enumerate().filter(|b| b.0 % 3 == lane).map(|b| b.1) {
+                        let secs = match wonder {
+                            Wonder::Wall => 22.5,
+                            Wonder::Locusts => 24.0,
+                            Wonder::Dive => 23.0,
+                            _ => 16.0,
+                        };
+                        let t = std::time::Instant::now();
+                        let (a, b) = (field(wonder, false, secs, 0.0), field(wonder, true, secs, 0.12));
+                        println!("{:<20} {:>2} -> {:>2} uccisi, {:.1} s", wonder.card().name, a.kills, b.kills, t.elapsed().as_secs_f32());
+                        assert!(b.miracles.casts.is_empty() && b.hurled.is_empty() && b.miracles.wards.is_empty(), "{wonder:?} non finisce");
+                        assert!(b.players[0].leap.is_none() && b.players[0].pos.is_finite() && b.players[0].hp > 0.0, "{wonder:?}");
+                        assert!(!more.contains(&wonder) || b.kills > a.kills, "{wonder:?}: {} contro {}", b.kills, a.kills);
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter().for_each(|j| j.join().unwrap());
+    });
+}
+#[test]
+fn trasformati_ognuno_a_modo_suo() {
+    let blest = |wonder| {
+        let mut w = chapel(wonder);
+        w.players[0].halo.gifts.give(wonder);
+        w
+    };
+    // lo Slancio ne regala due: un solo prezzo, tre corse
+    let mut w = blest(Wonder::Rush);
+    beat(&mut w, 1, vec3(0.0, 0.0, -20.0));
+    let grace = w.players[0].halo.grace;
+    for _ in 0..2 {
+        run(&mut w, 0.7);
+        let inp = sight(&w, w.players[0].pos + vec3(0.0, 0.0, -20.0));
+        w.step(&[Input { fire: true, ..inp }]);
+    }
+    run(&mut w, 1.0);
+    assert!(w.players[0].pos.z < -28.0 && w.players[0].halo.grace >= grace, "{}", w.players[0].pos);
+    assert!(w.players[0].halo.open.is_none() && w.players[0].halo.left(0) > 0.0);
+    // il Cerchio va dietro a chi l'ha aperto
+    let mut w = blest(Wonder::Circle);
+    beat(&mut w, 1, vec3(0.0, 0.0, -9.0));
+    walk(&mut w, 3.0, Vec2::Y, false);
+    assert!(w.players[0].pos.length() > 7.0 && w.miracles.wards[0].at.distance(w.players[0].pos) < 1.0);
+    // lo Scudo tiene i colpi e li rende
+    let mut w = blest(Wonder::Shield);
+    for k in 0..6 {
+        let a = Vec2::from_angle(k as f32 * 1.05) * 2.2;
+        w.spawn_flayed(vec3(a.x, 0.0, a.y), PI, Mode::Fight);
+    }
+    beat(&mut w, 1, vec3(0.0, 0.0, -9.0));
+    run(&mut w, 4.5);
+    let (held, before) = (w.miracles.wards[0].store, w.kills);
+    run(&mut w, 1.2);
+    println!("Scudo: tenuti {held:.0}, uccisi {before} poi {}", w.kills);
+    assert!(held > 0.0 && w.kills > before);
+    // l'Indulgenza a vita piena diventa corteccia
+    let mut w = blest(Wonder::Blood);
+    (0..4).for_each(|k| _ = dummy(&mut w, k as f32 - 1.5, -3.0));
+    cast(&mut w, vec3(0.0, 0.3, -3.0), 6.0);
+    println!("Indulgenza: corteccia {:.0}", w.players[0].bark);
+    assert!(w.players[0].bark > 20.0 && w.players[0].bark <= 100.0);
+    // le Stigmate: uno muore, gli altri perdono metà
+    let mut w = blest(Wonder::Stigmata);
+    (0..5).for_each(|k| _ = dummy(&mut w, k as f32 * 1.6 - 3.2, -6.0));
+    cast(&mut w, vec3(0.0, 0.3, -6.0), 0.5);
+    w.cull(vec3(-3.2, 0.5, -6.0), 0.9);
+    run(&mut w, 0.5);
+    let pools: Vec<f32> = w.pack.iter().filter(|f| f.alive).map(|f| f.pool).collect();
+    println!("Stigmate: {pools:?}");
+    assert!(pools.len() >= 3 && pools.iter().all(|p| *p < 0.55), "{pools:?}");
+    // la Zizzania si attacca
+    let mut w = blest(Wonder::Tares);
+    for k in 0..14 {
+        w.spawn_flayed(vec3((k % 7) as f32 * 1.8 - 5.4, 0.0, -8.0 - (k / 7) as f32 * 3.0), PI, Mode::Fight);
+    }
+    w.players[0].hp = 1e6;
+    cast(&mut w, vec3(-5.4, 0.3, -8.0), 0.5);
+    let first: Vec<u32> = w.miracles.marks.keys().copied().collect();
+    let mut caught = std::collections::BTreeSet::new();
+    for _ in 0..360 {
+        w.step(&[idle()]);
+        caught.extend(w.miracles.marks.iter().filter(|m| m.1.tares > 0.0 && !first.contains(m.0)).map(|m| *m.0));
+    }
+    println!("Zizzania: {} poi altri {}, uccisi {}", first.len(), caught.len(), w.kills);
+    assert!(!caught.is_empty(), "nessuno contagiato");
+}
+/// Chiuso il nido dorato si sceglie alla stazione; il dono passa da una missione all'altra e si salva.
+#[test]
+fn nido_dorato_trasforma_un_miracolo() {
+    use super::plus::Gifts;
+    let mut w = chapel(Wonder::Hand);
+    let mut out = Out::default();
+    w.bestow(77, &mut out);
+    let offer = w.players[0].halo.gifts.offer.expect("nessuna scelta");
+    let deck = w.players[0].halo.deck;
+    assert!(offer.iter().flatten().count() == 3 && offer.iter().flatten().all(|o| deck.seat(*o).is_some()));
+    assert!(w.choosing(0).is_none(), "si sceglie solo alla stazione");
+    w.boxes.push(super::supply::Crate { at: vec3(1.0, 0.0, 0.0), open: true, station: true, yaw: 0.0, prop: 0 });
+    let saved = Gifts::load(&w.players[0].halo.gifts.save());
+    assert_eq!(saved, w.players[0].halo.gifts);
+    assert!(w.choose(0, &Input { digit: 2, ..idle() }, &mut out));
+    let g = w.players[0].halo.gifts;
+    assert!(g.offer.is_none() && g.has(offer[1].unwrap()) && !g.has(offer[0].unwrap()));
+    assert_eq!(Gifts::load(&g.save()), g);
+    // ai successivi restano sempre meno, poi niente
+    for _ in 0..3 {
+        w.bestow(5, &mut out);
+        assert!(w.choose(0, &Input { digit: 1, ..idle() }, &mut out));
+    }
+    w.bestow(5, &mut out);
+    assert!(w.players[0].halo.gifts.offer.is_none() && deck.0.iter().all(|d| w.players[0].halo.blest(*d)));
 }

@@ -149,7 +149,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
@@ -640,10 +640,12 @@ fn controls(
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
     let round = view.sim.players[0].halo.open.is_some();
+    // davanti alla stazione con una scelta in attesa i numeri scelgono quella
+    let round = round || flow.stage == Stage::Shift && view.sim.choosing(0).is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
     }
-    if round && wheel.delta.y.abs() > 0.1 {
+    if view.sim.players[0].halo.open.is_some() && wheel.delta.y.abs() > 0.1 {
         look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
     } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };

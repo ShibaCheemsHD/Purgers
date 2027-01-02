@@ -38,7 +38,8 @@ const SEAT: Vec3 = vec3(0.50, 1.60, 0.24);
 pub enum Sign {
     Open { at: Vec3 },
     Shot { at: Vec3, dir: Vec3, k: usize },
-    Burst { at: Vec3 },
+    /// `k`: quanto è grande rispetto a quello di un razzo.
+    Burst { at: Vec3, k: f32 },
 }
 pub struct Rocket {
     pub k: usize,
@@ -46,6 +47,9 @@ pub struct Rocket {
     pub t: f32,
     /// Chi sta inseguendo, e dove va se non c'è più.
     prey: Option<u32>,
+    /// Trasformato: in volo si divide in tre. Le figlie non scavano.
+    split: bool,
+    child: bool,
     pub goal: Vec3,
     pub body: Body,
 }
@@ -152,8 +156,9 @@ impl World {
             Body::new(self.ids, g.clone(), Pose::from_translation(at))
         };
         let racks = [0, 1].map(|k| body(&racks()[k]));
+        let split = self.players[who].halo.blest(super::deck::Wonder::Organ);
         let rockets = (0..PIPES)
-            .map(|k| Rocket { k, vel: Vec3::ZERO, t: 0.0, prey: None, goal: at, body: body(rocket()) })
+            .map(|k| Rocket { k, vel: Vec3::ZERO, t: 0.0, prey: None, split, child: false, goal: at, body: body(rocket()) })
             .collect();
         let mut o = Organ { who, t: 0.0, gone: 0, next: RAISE, catch: RAISE - SURE, fold: None, locks: vec![], racks, rockets };
         self.hoist(&mut o);
@@ -239,11 +244,17 @@ impl World {
                 out.ev.push(Ev::Organ(Sign::Shot { at: r.body.pose.translation, dir, k }));
             }
             let gone = o.gone;
+            let mut kids = vec![];
             for mut r in std::mem::take(&mut o.rockets) {
+                if r.split && r.t > 0.26 {
+                    r.split = false;
+                    self.divide(&r, &mut kids, out);
+                }
                 if r.k >= gone || self.fly(&mut r, out) {
                     o.rockets.push(r);
                 }
             }
+            o.rockets.append(&mut kids);
             if !o.held() {
                 o.rockets.retain(|r| r.k < gone);
             }
@@ -251,6 +262,24 @@ impl World {
                 self.organs.push(o);
             }
         }
+    }
+    /// Un razzo ne diventa tre: le due figlie si aprono ai lati e vanno su altri due lì attorno.
+    fn divide(&mut self, r: &Rocket, kids: &mut Vec<Rocket>, out: &mut Out) {
+        let at = r.body.pose.translation;
+        let side = flat(r.vel).cross(Vec3::Y).normalize_or(Vec3::X);
+        let prey: Vec<_> = self.close(r.goal, 11.0, r.prey.unwrap_or(u32::MAX));
+        let mut near: Vec<_> = prey.into_iter().filter(|f| f.at.distance(r.goal) > 1.6).collect();
+        near.sort_by(|a, b| a.at.distance(r.goal).total_cmp(&b.at.distance(r.goal)));
+        for (n, s) in [-1.0, 1.0].into_iter().enumerate() {
+            self.ids += 1;
+            let mut body = Body::new(self.ids, rocket().clone(), r.body.pose);
+            body.prev = r.body.pose;
+            let f = near.get(n);
+            // senza nessun altro scoppiano ai lati dello stesso
+            let goal = f.map_or(r.goal + side * s * 3.0, |f| f.at);
+            kids.push(Rocket { k: r.k, vel: r.vel + side * s * 16.0, t: 0.13, prey: f.map(|f| f.id), split: false, child: true, goal, body });
+        }
+        out.ev.push(Ev::Organ(Sign::Shot { at, dir: r.vel.normalize_or(Vec3::Y), k: r.k + 3 }));
     }
     /// Sale dritto, poi piega sul bersaglio. Falso quando è scoppiato.
     fn fly(&mut self, r: &mut Rocket, out: &mut Out) -> bool {
@@ -274,16 +303,16 @@ impl World {
         let next = at + dir * step.min(hit);
         r.body.pose = Pose::from_parts(next, Quat::from_rotation_arc(Vec3::Y, dir));
         if hit < step || to.length() < step + 0.5 || r.t > 3.0 {
-            self.organ_burst(next, out);
+            self.organ_burst(next, !r.child, out);
             return false;
         }
         true
     }
-    fn organ_burst(&mut self, at: Vec3, out: &mut Out) {
-        out.ev.push(Ev::Organ(Sign::Burst { at }));
+    fn organ_burst(&mut self, at: Vec3, dig: bool, out: &mut Out) {
+        out.ev.push(Ev::Organ(Sign::Burst { at, k: if dig { 1.0 } else { 0.8 } }));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.1));
         let floor = self.soil.at(at);
-        if at.y - floor < 1.2 {
+        if dig && at.y - floor < 1.2 {
             let mut scar = Scar { deep: DEEP, rim: 0.12, ..Default::default() };
             self.gash(&mut scar, at, 3.4, |p| {
                 let l = p.distance(vec2(at.x, at.z));

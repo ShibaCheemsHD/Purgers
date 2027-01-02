@@ -53,6 +53,7 @@ pub mod model;
 pub mod nest;
 pub mod outpost;
 pub mod places;
+pub mod plus;
 pub mod path;
 pub mod plan;
 pub mod plow;
@@ -711,6 +712,8 @@ pub struct World {
     pub pools: Vec<spit::Pool>,
     hush: f32,
     pub organs: Vec<organ::Organ>,
+    /// I massi scagliati dai miracoli trasformati.
+    pub hurled: Vec<plus::Shell>,
     pub chariots: Vec<chariot::Chariot>,
     pub soldiers: Vec<lazarus::Soldier>,
     /// Colture, erba e sottobosco.
@@ -892,6 +895,7 @@ impl World {
             pools: vec![],
             hush: 0.0,
             organs: vec![],
+            hurled: vec![],
             chariots: vec![],
             soldiers: vec![],
             meadow: Default::default(),
@@ -1252,6 +1256,7 @@ impl World {
             .chain(self.soldiers.iter().flat_map(|s| s.bodies()))
             .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
             .chain(self.organs.iter().flat_map(|o| &o.rockets).map(|r| &r.body))
+            .chain(self.hurled.iter().filter(|s| s.flying()).map(|s| &s.body))
     }
 
     // ---------------------------------------------------------------- passo
@@ -1287,6 +1292,7 @@ impl World {
         self.run_hands(&mut out);
         self.run_stars(&mut out);
         self.run_organs(&mut out);
+        self.run_shells(&mut out);
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);
 
@@ -1634,6 +1640,12 @@ impl World {
             (p.pos, p.grounded, p.air) = (at, done, 1.0);
             if done {
                 p.leap = None;
+                // la Caduta trasformata risale e ricade
+                if p.halo.falls > 0 && p.hp > 0.0 {
+                    p.halo.falls -= 1;
+                    p.leap = Some(miracle::Leap::Perch { from: p.pos, t: 0.0 });
+                    out.ev.push(Ev::Wing(p.pos));
+                }
             }
             return;
         }

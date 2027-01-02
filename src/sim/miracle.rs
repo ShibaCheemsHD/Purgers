@@ -6,6 +6,7 @@
 use super::deck::{Deck, Make, SEATS, Wonder};
 use super::crows::Crow;
 use super::locusts::{EATEN, Locust};
+use super::plus::Gifts;
 use super::flayed::{Bit, flat};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
@@ -39,6 +40,20 @@ const HEAL: f32 = 16.0;
 /// fuoco e acido scottano soltanto. Con numeri più alti una difesa uccideva più di un attacco (`misura_difese`).
 const GRAZE: (f32, f32) = (0.19, 3.0);
 const SOFT: f32 = 0.45;
+/// I trasformati. Per quanto restano accesi Colonna e Raggio, e a che punto del loro fuoco si fermano.
+const LIT: (f32, f32, f32) = (5.0, 3.0, 0.22);
+/// Quanto corre la Colonna, e ogni quanti secondi chi resta acceso colpisce di nuovo.
+const STRIDE: f32 = 7.5;
+const AGAIN: f32 = 0.35;
+/// Per quanto le Macerie girano attorno a chi le chiama, e a che distanza.
+const ORBIT: (f32, f32) = (8.0, 3.4);
+/// La Colata torna: quante volte, ogni quanti secondi.
+const TIDE: (usize, f32) = (4, 3.4);
+/// Slancio: quanti in regalo, e secondi per usarli. Caduta: quanti salti in più.
+const FREE: (u8, f32) = (2, 5.0);
+const FALLS: u8 = 2;
+/// La crosta dell'Indulgenza, al massimo.
+const CRUST: f32 = 100.0;
 /// Blocchi e cristalli lasciati in giro: oltre questi il più vecchio va in polvere.
 const RELICS: usize = 16;
 
@@ -172,6 +187,12 @@ pub struct Halo {
     pub pick: usize,
     /// L'ultimo lancio: quale posto, da quanto.
     pub last: Option<(usize, f32)>,
+    /// I miracoli trasformati, e la scelta in attesa: vedi `plus.rs`.
+    pub gifts: Gifts,
+    /// Lo Slancio trasformato: quanti ne restano senza pagare, e per quanti secondi.
+    pub free: (u8, f32),
+    /// La Caduta trasformata: quante volte si risale ancora.
+    pub falls: u8,
     /// I resti che Lazzaro ha raccolto finora: gli `id` dei pezzi.
     pub heap: Vec<u32>,
     /// I due clic al passo prima.
@@ -182,13 +203,17 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (wait, keys) = ([0.0; SEATS], [false; 2]);
-        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, heap: vec![], keys, mute: false }
+        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, gifts: Gifts::default(), free: (0, 0.0), falls: 0, heap: vec![], keys, mute: false }
     }
 }
 impl Halo {
     /// Carico, e con abbastanza Grazia.
     pub fn ready(&self, k: usize) -> bool {
-        if k == SEATS { self.loan } else { self.wait[k] <= 0.0 && self.grace >= self.cost(k) }
+        if k == SEATS { self.loan } else { self.gratis(k) || self.wait[k] <= 0.0 && self.grace >= self.cost(k) }
+    }
+    /// Uno degli Slanci in regalo.
+    fn gratis(&self, k: usize) -> bool {
+        k < SEATS && self.free.0 > 0 && self.at(k) == Wonder::Rush
     }
     /// Quanti se ne possono scegliere adesso.
     pub fn seats(&self) -> usize {
@@ -200,11 +225,11 @@ impl Halo {
     }
     /// Secondi che mancano al posto `k`.
     pub fn left(&self, k: usize) -> f32 {
-        self.wait.get(k).copied().unwrap_or(0.0)
+        if self.gratis(k) { 0.0 } else { self.wait.get(k).copied().unwrap_or(0.0) }
     }
     /// Grazia che consuma il posto `k`, e secondi per riaverlo.
     pub fn cost(&self, k: usize) -> f32 {
-        if k == SEATS { 0.0 } else { self.at(k).card().cost }
+        if k == SEATS || self.gratis(k) { 0.0 } else { self.at(k).card().cost }
     }
     pub fn rest(&self, k: usize) -> f32 {
         self.at(k).card().wait
@@ -219,9 +244,19 @@ impl Halo {
             (self.loan, self.pick) = (false, 0);
             return self.shut();
         }
+        if self.gratis(k) {
+            self.free.0 -= 1;
+            if self.free.0 == 0 {
+                self.shut();
+            }
+            return;
+        }
         self.wait[k] = self.rest(k);
         self.grace -= self.cost(k);
-        if !self.at(k).stays() {
+        let w = self.at(k);
+        if w == Wonder::Rush && self.blest(w) {
+            self.free = FREE;
+        } else if !w.stays() {
             self.shut();
         }
     }
@@ -336,7 +371,8 @@ const LAY: (f32, f32) = (2.6, 14.0);
 pub const SWARM: f32 = 0.70;
 
 /// La forma di un miracolo coi suoi tempi. `me` è dove sta chi lancia, `nail` il punto nel mirino.
-pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
+/// `plus`: il miracolo è trasformato.
+pub fn plan(make: Make, plus: bool, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
     let fwd = flat(nail - me).normalize_or(Vec3::NEG_Z);
     let side = fwd.cross(Vec3::Y);
     let one = |form, hit| vec![Act { form, t: 0.0, hit }];
@@ -360,7 +396,14 @@ pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
                 let r = 2.6 * ((k as f32 + 0.5) / 9.0).sqrt();
                 (w.ground)(nail + around(k as f32 * 2.4) * r)
             });
-            one(Form::Rubble { mid: nail, at: at.collect(), r: 1.1 }, 1.15)
+            // le trasformate si raccolgono attorno a chi le chiama, e cadono dopo aver girato
+            let (mid, hit) = if plus { ((w.ground)(me), 1.15 + ORBIT.0) } else { (nail, 1.15) };
+            one(Form::Rubble { mid, at: at.collect(), r: 1.1 }, hit)
+        }
+        Piece::Wire if plus => {
+            // una gabbia di sei lati
+            let on = |k: usize| (w.ground)(nail + around(k as f32 * TAU / 6.0 + fwd.z.atan2(fwd.x)) * 4.2);
+            (0..6).map(|k| Act { form: Form::Wire { a: on(k), b: on(k + 1) }, t: 0.05 * k as f32, hit: 0.30 }).collect()
         }
         Piece::Wire => {
             let [a, b] = [1.0, -1.0].map(|s| (w.ground)(nail + side * 3.4 * s));
@@ -370,7 +413,9 @@ pub fn plan(make: Make, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> {
             // parte davanti a chi lancia, così la fila di geyser gli corre via da sotto gli occhi e passa per il mirino
             let back = (flat(nail - me).length() - 2.8).clamp(0.0, 6.0);
             let (path, nest) = trail((w.ground)(nail - fwd * back), fwd, w);
-            one(Form::Spill { path, r: 1.25, nest }, 0.05)
+            // trasformata è una marea: la stessa strada, più volte
+            let (many, each, r) = if plus { (TIDE.0, TIDE.1, 1.6) } else { (1, 0.0, 1.25) };
+            (0..many).map(|k| Act { form: Form::Spill { path: path.clone(), r, nest }, t: each * k as f32, hit: 0.05 }).collect()
         }
         // dritto, di traverso a chi guarda
         Piece::Wall => {
@@ -431,6 +476,10 @@ pub struct Cast {
     pub stuck: Option<u32>,
     /// Negativo mentre il lampo corre dall'aureola al bersaglio.
     pub t: f32,
+    /// È trasformato. Quanto è rimasto acceso, se è uno che resta; e quanto è largo rispetto al solito.
+    pub plus: bool,
+    lit: f32,
+    big: f32,
     pub acts: Vec<Act>,
     beats: Vec<(f32, Beat)>,
     /// Chi ha già preso ogni attacco: nemici e strutture una volta sola.
@@ -440,14 +489,22 @@ pub struct Cast {
     flock: Vec<(u32, usize, usize, f32)>,
 }
 impl Cast {
-    pub(super) fn new(who: usize, make: Make, nail: Vec3, stuck: Option<u32>, t: f32) -> Cast {
+    pub(super) fn new(who: usize, make: Make, nail: Vec3, stuck: Option<u32>, t: f32, plus: bool) -> Cast {
         let (acts, beats, flock) = (vec![], vec![], vec![]);
-        Cast { who, make, nail, stuck, t, acts, beats, seen: BTreeSet::new(), blocks: 0, flock }
+        Cast { who, make, nail, stuck, t, plus, lit: 0.0, big: 1.0, acts, beats, seen: BTreeSet::new(), blocks: 0, flock }
     }
     /// La materia di cui è fatto; una Piaga non ne ha.
     pub fn el(&self) -> Option<Element> {
         match self.make {
             Make::Cast(_, el) => Some(el),
+            _ => None,
+        }
+    }
+    /// Secondi che resta acceso, se trasformato è uno di quelli che restano.
+    fn lasts(&self) -> Option<f32> {
+        match self.make {
+            Make::Cast(Piece::Pillar, _) if self.plus => Some(LIT.0),
+            Make::Cast(Piece::Ray, _) if self.plus => Some(LIT.1),
             _ => None,
         }
     }
@@ -475,6 +532,8 @@ pub struct Wire {
     /// Secondi che gli restano.
     pub left: f32,
     power: f32,
+    /// Un Muro trasformato: da che parte si abbatte quando finisce.
+    lean: Option<Vec3>,
     /// Chi l'ha attraversato, e per quanto non lo riprende.
     seen: BTreeMap<u32, f32>,
 }
@@ -500,6 +559,9 @@ pub struct Ward {
     pub el: Element,
     pub left: f32,
     pub who: usize,
+    /// È trasformato: il Cerchio segue chi l'ha aperto, lo Scudo tiene da parte i colpi e alla fine li rende.
+    pub plus: bool,
+    pub store: f32,
     seen: BTreeMap<u32, f32>,
 }
 impl Ward {
@@ -520,7 +582,7 @@ pub struct Mark {
     pub stigmata: f32,
     pub crows: f32,
     pub blood: f32,
-    by: usize,
+    pub(super) by: usize,
     /// Vita al passo prima e ultimo posto visto, per le Stigmate.
     pool: f32,
     pub at: Vec3,
@@ -725,6 +787,7 @@ pub fn slab(m: u8, tall: bool, k: usize) -> Grid {
 /// Prepara lastroni e punte prima del primo miracolo.
 pub(super) fn warm() {
     std::thread::scope(|s| {
+        s.spawn(super::plus::warm);
         s.spawn(|| slab(mat::SALT, false, 0));
         s.spawn(|| relic(mat::SALT, 0));
     });
@@ -888,6 +951,10 @@ impl World {
         let leaping = self.players[i].leap.is_some();
         let h = &mut self.players[i].halo;
         h.grace = (h.grace + TRICKLE * DT).min(GRACE);
+        h.free.1 -= DT;
+        if h.free.1 <= 0.0 {
+            h.free.0 = 0;
+        }
         h.wait.iter_mut().for_each(|w| *w = (*w - DT).max(0.0));
         if let Some(l) = &mut h.last {
             l.1 += DT;
@@ -905,9 +972,11 @@ impl World {
                 h.pick = (inp.digit as usize - 1).min(h.seats() - 1);
             }
             h.pick = (h.pick as i32 + inp.turn as i32).rem_euclid(h.seats() as i32) as usize;
-            if inp.halo || right || leaping {
+            // fra uno Slancio in regalo e l'altro si resta nel lancio
+            let chain = h.free.0 > 0;
+            if inp.halo || right || leaping && !chain {
                 h.shut();
-            } else if fire {
+            } else if fire && !leaping {
                 self.launch(i, self.players[i].halo.pick, &inp, out);
             }
         } else if inp.halo && !leaping {
@@ -949,17 +1018,19 @@ impl World {
     /// Lancia il miracolo del posto `k`.
     fn launch(&mut self, i: usize, k: usize, inp: &Input, out: &mut Out) {
         let w = self.players[i].halo.at(k);
+        let plus = self.players[i].halo.blest(w);
         let mark = self.mark(i, w, inp.ray_o, inp.ray_d).filter(|_| self.players[i].halo.ready(k));
         let done = mark.is_some_and(|(at, who)| match w.card().make {
             make @ (Make::Cast(..) | Make::Curse(_)) => {
                 let quick = matches!(make, Make::Cast(p, _) if !p.strikes());
                 let stuck = who.filter(|_| !quick);
-                self.miracles.casts.push(Cast::new(i, make, at, stuck, if quick { 0.0 } else { -SNAP }));
+                self.miracles.casts.push(Cast::new(i, make, at, stuck, if quick { 0.0 } else { -SNAP }, plus));
                 true
             }
             Make::Dive => {
                 let p = &mut self.players[i];
                 p.leap = Some(Leap::Perch { from: p.pos, t: 0.0 });
+                p.halo.falls = if plus { FALLS } else { 0 };
                 out.ev.push(Ev::Wing(p.pos));
                 true
             }
@@ -995,7 +1066,11 @@ impl World {
         let to = if to.is_finite() { to } else { from };
         p.leap = Some(Leap::Plunge { from: p.pos, to, t: 0.0 });
         out.ev.push(Ev::Wing(p.pos));
-        self.miracles.casts.push(Cast::new(i, Make::Cast(Piece::Dive, Element::Rock), to, None, 0.0));
+        let plus = p.halo.blest(Wonder::Dive);
+        let mut c = Cast::new(i, Make::Cast(Piece::Dive, Element::Rock), to, None, 0.0, plus);
+        // ognuna più larga di quella prima
+        c.big = if plus { 1.3 + 0.45 * (FALLS - p.halo.falls.min(FALLS)) as f32 } else { 1.0 };
+        self.miracles.casts.push(c);
         true
     }
 
@@ -1033,12 +1108,12 @@ impl World {
         Some((id.map_or(at, |_| self.soil.on(at)), id))
     }
     /// La forma che prenderebbe un miracolo lanciato da `me` su `nail`.
-    pub fn preview(&self, make: Make, me: Vec3, nail: Vec3) -> Vec<Act> {
+    pub fn preview(&self, make: Make, plus: bool, me: Vec3, nail: Vec3) -> Vec<Act> {
         let ground = |p: Vec3| self.soil.on(p);
         let lure = |p: Vec3| self.lure(p);
         let clear = |a: Vec3, b: Vec3| self.clear_run(a, b);
         let stand = |p: Vec3| self.stand(p);
-        plan(make, me, nail, &Site { ground: &ground, lure: &lure, clear: &clear, stand: &stand })
+        plan(make, plus, me, nail, &Site { ground: &ground, lure: &lure, clear: &clear, stand: &stand })
     }
     /// Dove si finisce in piedi volendo andare in `p`: lì sopra se è in cima a qualcosa e ci si sta, o a terra lì vicino.
     pub(super) fn stand(&self, p: Vec3) -> Vec3 {
@@ -1106,7 +1181,10 @@ impl World {
         }
         let fresh = c.acts.is_empty();
         if fresh || foe.is_some() {
-            c.acts = self.preview(c.make, self.players[c.who].pos, c.nail);
+            c.acts = self.preview(c.make, c.plus, self.players[c.who].pos, c.nail);
+            if let Some(Form::Dive { r, .. }) = c.acts.first_mut().map(|a| &mut a.form) {
+                *r *= c.big;
+            }
             let was = if fresh { -1.0 } else { c.t - DT };
             c.beats = beats(&c.acts).into_iter().filter(|b| b.0 > was).collect();
         }
@@ -1122,6 +1200,10 @@ impl World {
             let p = self.soil.on(me.lerp(at, 0.08 + 0.92 * c.t / SWARM));
             self.cut_grass(p, 1.1, flat(at - me).normalize_or(Vec3::X), 2.5, |_| true, out);
         }
+        if c.plus {
+            self.stay_lit(&mut c, out);
+            self.keep_round(&mut c);
+        }
         // le macerie si raccolgono e basta: quelle lo seguono finché non cadono
         if c.beats.iter().any(|b| b.0 <= c.t && !matches!(b.1, Beat::Gather(_))) {
             c.stuck = None;
@@ -1131,7 +1213,12 @@ impl World {
         let now: Vec<(f32, Beat)> = now;
         for (_, b) in now {
             match b {
-                Beat::Hit { act, at, r, dir, power } => self.strike_at(&mut c, act, at, r, dir, power, out),
+                Beat::Hit { act, at, r, dir, power } => {
+                    self.strike_at(&mut c, act, at, r, dir, power, out);
+                    if c.plus && matches!(c.make, Make::Cast(Piece::Dive, _)) {
+                        self.boom(at, r * 1.5, 1.8, out);
+                    }
+                }
                 Beat::Leap { to, dur } => {
                     let p = &mut self.players[c.who];
                     if p.hp > 0.0 {
@@ -1141,7 +1228,13 @@ impl World {
                 }
                 Beat::Tie(a, b) => self.line(&c, Line::Wire, a, b, TAUT),
                 Beat::Wake(a, b) => self.line(&c, Line::Wake, a, b, WAKE),
-                Beat::Swap(to) => self.blink(c.who, to, out),
+                Beat::Swap(to) => {
+                    let from = self.players[c.who].pos;
+                    self.blink(c.who, to, out);
+                    if c.plus {
+                        self.boom(from + Vec3::Y * 0.4, 6.5, 2.4, out);
+                    }
+                }
                 Beat::Curse(at, r) => self.curse(&c, at, r, out),
                 Beat::Raise(slabs) => self.raise(&c, &slabs, out),
                 Beat::Ward(what, at, r) => {
@@ -1153,7 +1246,7 @@ impl World {
                         continue;
                     }
                     let (who, seen) = (c.who, BTreeMap::new());
-                    let mut w = Ward { what, at, r, el, left: 0.0, who, seen };
+                    let mut w = Ward { what, at, r, el, left: 0.0, who, plus: c.plus, store: 0.0, seen };
                     w.left = w.span();
                     self.miracles.wards.push(w);
                     out.ev.push(Ev::Sound(Snd::Bell, at, 0.5));
@@ -1162,8 +1255,71 @@ impl World {
                 Beat::Throat(at) => self.maul(at, 1.6, Element::Acid, 3, out),
             }
         }
-        self.whirl(&mut c);
+        self.whirl(&mut c, out);
         (c.t < c.end() || !c.beats.is_empty() || !c.flock.is_empty()).then_some(c)
+    }
+
+    /// Colonna e Raggio trasformati: fermi nel pieno del loro fuoco, vanno dove guarda chi li ha chiamati.
+    fn stay_lit(&mut self, c: &mut Cast, out: &mut Out) {
+        let Some(span) = c.lasts() else { return };
+        let Some(a) = c.acts.first() else { return };
+        let hold = a.t + a.hit + LIT.2;
+        if c.t < hold || c.lit >= span || self.players[c.who].hp <= 0.0 {
+            return;
+        }
+        c.stuck = None;
+        let was = c.lit;
+        c.lit += DT;
+        // il suo orologio resta fermo finché è acceso
+        c.acts[0].t += DT;
+        let (spot, d) = self.gaze(c.who);
+        let me = self.players[c.who].pos;
+        match &mut c.acts[0].form {
+            Form::Pillar { at, .. } => {
+                let to = flat(spot - *at);
+                // non torna addosso a chi la guida
+                let next = *at + to.clamp_length_max(STRIDE * DT);
+                if flat(next - me).length() > 3.0 {
+                    *at = next;
+                }
+                let p = *at;
+                *at = self.soil.on(p);
+                c.nail = *at;
+            }
+            Form::Ray { from, to, .. } => {
+                let d = vec3(d.x, d.y.clamp(-0.5, 0.75), d.z).normalize();
+                let long = from.distance(*to);
+                *from = me + Vec3::Y * 1.25 + d * 1.3;
+                *to = *from + d * long;
+            }
+            _ => {}
+        }
+        // ogni poco ricomincia da capo: chi c'è ancora lo riprende
+        if (was / AGAIN).floor() != (c.lit / AGAIN).floor() {
+            c.seen.clear();
+            let acts = vec![Act { t: 0.0, hit: 0.0, form: c.acts[0].form.clone() }];
+            let now = c.t;
+            c.beats.extend(beats(&acts).into_iter().map(|(t, b)| (now + t, b)));
+        }
+    }
+    /// Le Macerie trasformate: girano attorno a chi le ha chiamate, e cadono dove guarda quando è ora.
+    fn keep_round(&mut self, c: &mut Cast) {
+        let Some(Act { form: Form::Rubble { .. }, hit, .. }) = c.acts.first() else { return };
+        if c.t <= DT || c.t > *hit - 0.55 {
+            return;
+        }
+        c.stuck = None;
+        let (spot, _) = self.gaze(c.who);
+        let me = self.soil.on(self.players[c.who].pos);
+        if let Form::Rubble { mid, at, .. } = &mut c.acts[0].form {
+            *mid = me;
+            let n = at.len() as f32;
+            for (k, p) in at.iter_mut().enumerate() {
+                *p = self.soil.on(spot + around(k as f32 * 2.4) * 3.4 * ((k as f32 + 0.5) / n).sqrt());
+            }
+        }
+        let now = c.t;
+        c.beats = beats(&c.acts).into_iter().filter(|b| b.0 > now).collect();
     }
 
     /// Un colpo del miracolo in un punto: chi c'è, cosa c'è, lo sporco.
@@ -1412,12 +1568,16 @@ impl World {
     fn line(&mut self, c: &Cast, what: Line, a: Vec3, b: Vec3, left: f32) {
         let power = if what == Line::Wire { 0.8 } else { GRAZE.0 };
         let el = c.el().unwrap_or(Element::Light);
-        self.miracles.wires.push(Wire { what, a, b, el, left, power, seen: BTreeMap::new() });
+        // il Muro trasformato si abbatte dalla parte opposta a chi l'ha alzato
+        let n = flat(b - a).cross(Vec3::Y).normalize_or(Vec3::X);
+        let ahead = n * if (a - self.players[c.who].pos).dot(n) < 0.0 { -1.0 } else { 1.0 };
+        let lean = (c.plus && matches!(what, Line::Wall(_))).then_some(ahead);
+        self.miracles.wires.push(Wire { what, a, b, el, left, power, lean, seen: BTreeMap::new() });
     }
     /// Una striscia di fuoco a terra che resta per `left` secondi.
     pub(super) fn scorch(&mut self, a: Vec3, b: Vec3, left: f32) {
         let el = Element::Fire;
-        self.miracles.wires.push(Wire { what: Line::Wake, a, b, el, left, power: GRAZE.0, seen: BTreeMap::new() });
+        self.miracles.wires.push(Wire { what: Line::Wake, a, b, el, left, power: GRAZE.0, lean: None, seen: BTreeMap::new() });
     }
     /// Le strutture tirate su da un Muro.
     fn walls(&self) -> impl Iterator<Item = u32> {
@@ -1470,7 +1630,15 @@ impl World {
             if w.what == Piece::Shield {
                 w.at = self.players[w.who].pos;
                 w.left = if self.players[w.who].hp > 0.0 { w.left } else { 0.0 };
+                if w.plus && w.left <= 0.0 && self.players[w.who].hp > 0.0 {
+                    // tutto insieme: più ne ha presi, più è largo
+                    let k = (w.store / 90.0).min(1.0);
+                    self.boom(w.at + Vec3::Y * 0.5, 5.0 + 4.0 * k, 1.0 + 3.0 * k, out);
+                }
                 continue;
+            }
+            if w.plus && self.players[w.who].hp > 0.0 {
+                w.at = self.soil.on(self.players[w.who].pos);
             }
             for p in &mut self.players {
                 if p.hp > 0.0 && flat(p.pos - w.at).length() < w.r && (p.pos.y - w.at.y).abs() < 3.0 {
@@ -1498,6 +1666,7 @@ impl World {
         let Some(k) = self.miracles.wards.iter().position(|w| w.what == Piece::Shield && w.who == who) else {
             return false;
         };
+        self.miracles.wards[k].store += out.hurt.iter().map(|h| h.1).sum::<f32>();
         out.hurt.clear();
         let heart = self.players[who].pos + Vec3::Y * 1.0;
         let near = self.close(heart, 5.0, u32::MAX);
@@ -1544,7 +1713,21 @@ impl World {
         for w in &mut wires {
             let Line::Wall(id) = w.what else { continue };
             match self.props.iter().position(|p| p.body.id == id) {
-                Some(k) if w.left <= 0.0 => self.crumble(k, out),
+                Some(k) if w.left <= 0.0 => {
+                    if let Some(d) = w.lean {
+                        // si stacca dal piede e viene giù tutto insieme
+                        self.topple(k, (w.a + w.b) * 0.5 - d * 3.0, out);
+                        for far in [1.4, 3.6] {
+                            let at = self.soil.on((w.a + w.b) * 0.5 + d * far);
+                            self.boom(at + Vec3::Y * 0.3, 2.9, 2.2, out);
+                        }
+                        // ciò che non è caduto va in polvere
+                        let left = self.props.iter().position(|p| p.body.id == id);
+                        left.into_iter().for_each(|k| self.crumble(k, out));
+                        continue;
+                    }
+                    self.crumble(k, out)
+                }
                 Some(_) => {}
                 // l'hanno buttato giù
                 None => w.left = 0.0,
@@ -1599,17 +1782,18 @@ impl World {
             });
             // i colpi di questo attacco non spingono via le sue stesse macerie
             c.seen.insert((act, id));
-            c.flock.push((id, act, k, t0 + 0.75 + 0.45 * k as f32 / at.len() as f32));
+            c.flock.push((id, act, k, t0 + c.acts[act].hit - 0.40 + 0.45 * k as f32 / at.len() as f32));
         }
     }
     /// Le macerie girano in alto, poi ognuna piomba sul suo punto.
-    fn whirl(&mut self, c: &mut Cast) {
+    fn whirl(&mut self, c: &mut Cast, out: &mut Out) {
         let t = c.t;
         let goal = |act: usize, k: usize| match &c.acts[act].form {
             Form::Rubble { mid, at, .. } => (*mid, at[k % at.len()]),
             _ => unreachable!("raccoglie solo l'attacco Macerie"),
         };
         let mut done = vec![];
+        let mut struck: Vec<(Vec3, Vec3)> = vec![];
         for (n, (id, act, k, fall)) in c.flock.iter().enumerate() {
             let (mid, to) = goal(*act, *k);
             let Some(k) = self.chunk(*id).filter(|_| t < fall + 0.45) else {
@@ -1622,7 +1806,16 @@ impl World {
             self.shy(k, true);
             let b = &mut self.phys.bodies[self.chunks[k].rb];
             let p = b.center_of_mass();
-            let v = if t < *fall {
+            let v = if t < *fall && c.plus {
+                // in cerchio, ad altezza di chi si avvicina
+                let a = t * 4.6 + n as f32 * TAU / c.flock.len() as f32;
+                let up = 1.15 + 0.35 * (t * 2.0 + n as f32).sin() + 3.0 * ((t - fall + 0.5) * 2.0).clamp(0.0, 1.0);
+                let want = mid + around(a) * ORBIT.1 + Vec3::Y * up;
+                if t > 0.9 {
+                    struck.push((p, around(a).cross(Vec3::NEG_Y)));
+                }
+                (want - p) * 11.0
+            } else if t < *fall {
                 let a = t * 5.0 + n as f32 * 2.4;
                 let want = mid + around(a) * (1.7 + 0.12 * n as f32) + Vec3::Y * (4.6 + 0.5 * (a * 0.7).sin());
                 (want - p) * 7.0
@@ -1635,6 +1828,19 @@ impl World {
             self.chunks[k].vel = v;
         }
         done.into_iter().rev().for_each(|n| _ = c.flock.remove(n));
+        if struck.is_empty() || self.tick % 3 != 0 {
+            return;
+        }
+        // chi sta sulla loro strada vola via, una volta al secondo
+        let turn = 1000 + t as usize;
+        for f in self.foes() {
+            let Some((_, go)) = struck.iter().find(|(p, _)| p.distance(f.at) < 0.8 + f.r) else { continue };
+            if c.seen.insert((turn, f.id)) {
+                self.sign(Sign::Hit { at: f.at, r: 0.8, el: Element::Rock, first: false }, out);
+                self.fling(f, *go * 8.0 + Vec3::Y * 4.0, out);
+                self.harm(f, 0.8, *go, 6.0, out);
+            }
+        }
     }
 
     /// In volo le macerie non si urtano fra loro: si romperebbero in aria e mancherebbero il punto.
@@ -1657,6 +1863,8 @@ impl World {
         let ids: Vec<u32> = self.miracles.marks.keys().copied().collect();
         // quanta vita hanno perso insieme quelli con le Stigmate
         let mut shared = 0.0;
+        // chi è morto con le Stigmate trasformate addosso
+        let mut martyrs = 0;
         for id in &ids {
             let foe = self.foe(*id);
             let m = &self.miracles.marks[id];
@@ -1665,6 +1873,7 @@ impl World {
                 shared += (m.pool - now).max(0.0);
             }
             let Some(f) = foe else {
+                martyrs += (m.stigmata > 0.0 && self.gifted(m.by, Wonder::Stigmata)) as usize;
                 if m.locusts > 0.0 {
                     self.pass_on(*id, m.at, out);
                 }
@@ -1720,10 +1929,40 @@ impl World {
                 let me = &self.players[m.by];
                 let heart = me.pos + Vec3::Y * 1.2;
                 if f.at.distance(heart) < 6.5 && me.hp > 0.0 {
-                    self.players[m.by].hp = (self.players[m.by].hp + 3.0).min(100.0);
+                    let crust = self.gifted(m.by, Wonder::Blood);
+                    let me = &mut self.players[m.by];
+                    // trasformata: ciò che non ci sta diventa corteccia
+                    if crust {
+                        me.bark = me.bark.max((me.bark + me.hp + 3.0 - 100.0).min(CRUST)).max(0.0);
+                    }
+                    me.hp = (me.hp + 3.0).min(100.0);
                     self.sign(Sign::Plague { a: f.at, b: heart, what: Plague::Blood }, out);
                     self.gnaw(f, 0.09, out);
                 }
+            }
+        }
+        if martyrs > 0 {
+            let marked: Vec<u32> = self.miracles.marks.iter().filter(|m| m.1.stigmata > 0.0).map(|m| *m.0).collect();
+            for f in marked.into_iter().filter_map(|id| self.foe(id)).collect::<Vec<_>>() {
+                let half = self.pool_of(f) * (1.0 - 0.5f32.powi(martyrs as i32));
+                let scale = match f.who {
+                    Who::Hoarder(_) => 0.3,
+                    Who::Otre(_) => 3.0,
+                    Who::Kite(_) => 0.8,
+                    _ => 1.0,
+                };
+                // alle pulci basta un graffio: le lascia stare
+                if !matches!(f.who, Who::Flea(_)) {
+                    // a morsi: un colpo solo gli aprirebbe anche una ferita, e perderebbe ben più della metà
+                    let mut left = half / scale;
+                    while left > 0.0
+                        && let Some(f) = self.foe(f.id)
+                    {
+                        self.harm(f, left.min(0.19), Vec3::NEG_Y, 0.4, out);
+                        left -= 0.19;
+                    }
+                }
+                self.sign(Sign::Plague { a: f.at, b: f.at, what: Plague::Stigmata }, out);
             }
         }
         if shared > 0.004 {
@@ -1763,11 +2002,20 @@ impl World {
     /// Le locuste lasciano il morto e prendono il più vicino.
     fn pass_on(&mut self, id: u32, at: Vec3, out: &mut Out) {
         let free = |g: &Foe| self.miracles.marks.get(&g.id).is_none_or(|m| m.locusts <= 0.0);
-        let next = self.close(at, 5.0, id).into_iter().filter(free);
-        if let Some(g) = next.min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))) {
+        let by = self.miracles.marks.get(&id).map_or(0, |m| m.by);
+        // trasformate: da ogni morto ne partono due
+        let (many, far) = if self.gifted(by, Wonder::Locusts) { (2, 9.0) } else { (1, 5.0) };
+        let mut next: Vec<Foe> = self.close(at, far, id).into_iter().filter(free).collect();
+        next.sort_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
+        for g in next.into_iter().take(many) {
+            self.miracles.marks.entry(g.id).or_default().by = by;
             self.infect(g, Plague::Locusts, out);
             self.sign(Sign::Plague { a: at, b: g.at, what: Plague::Locusts }, out);
         }
+    }
+    /// Chi ha lanciato questa Piaga ce l'ha trasformata.
+    pub(super) fn gifted(&self, by: usize, w: Wonder) -> bool {
+        self.players.get(by).is_some_and(|p| p.halo.blest(w))
     }
     fn melt_flesh(&mut self, f: Foe, out: &mut Out) {
         let d = vec3(self.rng.s(), self.rng.s() * 0.6, self.rng.s()).normalize_or(Vec3::Y);
@@ -1819,6 +2067,14 @@ impl World {
             let Some(f) = self.foe(who.id) else { return };
             self.sign(Sign::Plague { a: f.at, b: f.at, what: Plague::Tares }, out);
             self.harm(f, dmg * 0.045, push.normalize_or(Vec3::Y), 3.4, out);
+            // trasformata si attacca: chi è ferito da un traditore tradisce a sua volta
+            if let Some(by) = (0..self.players.len()).find(|i| self.gifted(*i, Wonder::Tares))
+                && self.foe(f.id).is_some()
+                && self.miracles.marks.get(&f.id).is_none_or(|m| m.tares <= 0.0)
+            {
+                self.miracles.marks.entry(f.id).or_default().by = by;
+                self.infect(f, Plague::Tares, out);
+            }
         }
     }
 
