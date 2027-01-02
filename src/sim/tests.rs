@@ -7097,7 +7097,8 @@ fn trasformati_ognuno_a_modo_suo() {
     };
     let was = way(&w);
     for _ in 0..60 {
-        w.step(&[Input { yaw: 1.5, ..idle() }]);
+        let eye = w.players[0].pos + Vec3::Y * 1.62;
+        w.step(&[Input { yaw: 1.5, ray_o: eye, ray_d: bevy::math::Quat::from_rotation_y(1.5) * Vec3::NEG_Z, ..idle() }]);
     }
     let turn = way(&w).angle_between(was);
     assert!((0.4..0.9).contains(&turn), "{turn}");
@@ -7165,4 +7166,44 @@ fn nido_dorato_trasforma_un_miracolo() {
     }
     w.bestow(5, &mut out);
     assert!(w.players[0].halo.gifts.offer.is_none() && deck.0.iter().all(|d| w.players[0].halo.blest(*d)));
+}
+/// La Valanga passa da un muro: se lo mangia, e cresce più di quanto crescerebbe su un prato.
+#[test]
+fn valanga_mangia_i_muri() {
+    let go = |wall: bool| {
+        let mut w = chapel(Wonder::Rubble);
+        w.players[0].halo.gifts.give(Wonder::Rubble);
+        if wall {
+            w.add(vec3(0.0, 0.0, -20.0), 0.0, prop::brick_wall(8.0, 4.0, &[], 8));
+        }
+        cast(&mut w, vec3(0.0, 1.0, -16.0), 1.6);
+        let mut big = 0.0;
+        while let Some(b) = w.balls.first() {
+            big = b.r.max(big);
+            w.step(&[idle()]);
+        }
+        run(&mut w, 2.0);
+        check(&w);
+        (big, w)
+    };
+    let ((a, _), (b, w)) = (go(false), go(true));
+    let left = w.props.first().map_or(0.0, |p| p.body.grid.count as f32 / p.n0 as f32);
+    println!("VALANGA: raggio {a} sul prato, {b} col muro; muro rimasto {left}");
+    assert!(b > a + 0.05 && left < 0.75);
+    assert!(w.players[0].hp > 90.0);
+}
+/// Dalla terza persona il mirino sta di lato: il Raggio va dove punta lui.
+#[test]
+fn raggio_va_al_mirino() {
+    let mut w = chapel(Wonder::Ray);
+    w.players[0].halo.gifts.give(Wonder::Ray);
+    cast(&mut w, vec3(0.0, 1.5, -30.0), 1.0);
+    let (eye, d) = (w.players[0].pos + vec3(1.5, 2.1, 3.7), vec3(0.3, -0.04, -1.0).normalize());
+    for _ in 0..90 {
+        w.step(&[Input { ray_o: eye, ray_d: d, ..idle() }]);
+    }
+    let miracle::Form::Ray { from, to, .. } = &w.miracles.casts[0].acts[0].form else { unreachable!() };
+    let far = eye + d * 40.0;
+    let off = (*to - *from).normalize().angle_between(far - *from);
+    assert!(off < 0.02, "{off}");
 }
