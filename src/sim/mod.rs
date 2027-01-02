@@ -1185,6 +1185,9 @@ impl World {
                 self.players[who].strain.swung();
             }
             let f = &mut self.pack[i];
+            if let Some(out) = self.soil.hulk.as_ref().and_then(|h| h.sunk(f.pos)) {
+                f.surface(out);
+            }
             f.pos = gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),
