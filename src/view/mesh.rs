@@ -1482,9 +1482,6 @@ impl Shape {
         // le schegge no: se mancano un istante non se ne accorge nessuno
         self.grid.count > 200 && self.raw && !self.busy.is_empty() && (time - self.born).abs() < LABOR
     }
-    pub fn pending(&self) -> usize {
-        self.busy.len()
-    }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
         self.wait.get(k) == Some(&true) || self.busy.iter().any(|b| b.0 == k)

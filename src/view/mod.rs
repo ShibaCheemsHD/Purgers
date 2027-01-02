@@ -1280,7 +1280,6 @@ fn sync(
             }
         }
     }
-    let held_n = held.len();
     view.fresh = held;
     // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
     // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
@@ -1335,12 +1334,6 @@ fn sync(
         }
     }
     view.veiled = hide;
-    if std::env::var_os("SPIA").is_some() {
-        let big = |b: &&&Body| b.grid.count > 1500 && view.sim.chunks.iter().any(|c| c.body.id == b.id);
-        let now: Vec<String> = stage.iter().filter(big).map(|b| format!("{}:{}c {}p{}{}", b.id, b.grid.count, view.shown.get(&b.id).map_or(0, |s| s.parts.len()), if ids.contains(&b.id) { " NO" } else { "" }, view.shapes.get(&b.id).map_or(0, |s| s.pending()))).collect();
-        let left: Vec<u32> = view.shown.iter().filter(|(id, s)| !alive.contains(id) && !s.parts.is_empty() && !s.foe).map(|x| *x.0).collect();
-        eprintln!("SPIA {:.3} tenuti {} | {} | vecchi {:?}", view.sim.time, held_n, now.join(", "), left);
-    }
     pace.bodies = alive.len();
     // quasi sempre sono gli stessi di prima: cercarli a migliaia uno per uno non serve
     let sum = alive.iter().fold(0u64, |a, id| a.wrapping_add((*id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29).wrapping_mul(0xD6E8_FEB8_6659_FD93)));
