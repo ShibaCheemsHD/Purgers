@@ -489,9 +489,10 @@ fn foot(p: Vec3) -> Shape {
 }
 
 /// Tronco (0) e fermaglio (12); le due metà del petto; i polmoni vuoti e pieni, destro e sinistro; le due gerle; braccio, avambraccio e piede.
-const KINDS: usize = 23;
+pub const KINDS: usize = 35;
 /// Quanti gradi di pieno ha un polmone, e dove stanno fra i pezzi: a due a due, destro e sinistro.
-pub(super) const FILLS: [usize; 7] = [3, 13, 15, 17, 19, 21, 5];
+/// Tanti, perché gonfiandosi non si veda il cambio.
+pub(super) const FILLS: [usize; 13] = [3, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 5];
 fn shapes() -> &'static [Grid; KINDS] {
     static MODEL: OnceLock<[Grid; KINDS]> = OnceLock::new();
     MODEL.get_or_init(|| {
@@ -509,8 +510,8 @@ fn shapes() -> &'static [Grid; KINDS] {
                 0 => carve(0.12, 2, 1.0, Vec3::ZERO, vec3(-2.9, 0.6, -4.8), vec3(2.9, 11.2, 9.9), &trunk),
                 1 | 2 => carve(0.12, 2, s, HINGE, vec3(-2.6, 0.3, -6.1), vec3(2.8, 7.9, -2.2), &move |p| door(p, i % 2)),
                 3 | 4 => carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &|p| lung(p, 0.0)),
-                5 | 6 | 13..23 => {
-                    let full = if i < 7 { 1.0 } else { ((i - 13) / 2 + 1) as f32 / 6.0 };
+                5 | 6 | 13..KINDS => {
+                    let full = if i < 7 { 1.0 } else { ((i - 13) / 2 + 1) as f32 / 12.0 };
                     carve(0.14, 2, s, HILUM, vec3(0.2, 2.0, -2.9), vec3(4.4, 8.6, 5.6), &move |p| lung(p, full))
                 }
                 7 | 8 => carve(0.12, 2, s, ROOT, vec3(-0.3, 1.8, -2.8), vec3(5.6, 10.0, 6.2), &basket),
@@ -565,7 +566,7 @@ pub struct Paw {
 impl Stance {
     /// Quale stampo mostra un polmone.
     pub(super) fn level(&self, odd: usize) -> usize {
-        (self.full * (1.0 - self.flat[odd]) * 6.0).round().clamp(0.0, 6.0) as usize
+        (self.full * (1.0 - self.flat[odd]) * 12.0).round().clamp(0.0, 12.0) as usize
     }
 }
 /// Per puntarsi, di quanto si allarga ogni zampa: davanti in avanti e in fuori, dietro indietro.
@@ -635,19 +636,26 @@ impl World {
                 let hip = on(side(hip));
                 let (a, b) = (ARM * big, SHIN * big);
                 let way = ankle - hip;
-                let d = way.length().min((a + b) * 0.995);
-                let way = way.normalize();
-                // tirandosi indietro la zampa non ci arriva più: si alza il piede, non si stacca
+                // gli ultimi centimetri li guadagna sempre più piano: fermato di netto, il ginocchio scattava dritto
+                let (far, soft) = ((a + b) * 0.995, (a + b) * 0.07);
+                let d = way.length();
+                let d = if d > far - soft { far - soft * (-(d - far + soft) / soft).exp() } else { d };
+                // tirandosi indietro la zampa non ci arriva più: si alza il piede, dritto in su, e non striscia
+                let wide = way.with_y(0.0).length();
+                let tall = way.with_y((d * d - wide * wide).max(0.0).sqrt().copysign(way.y)).normalize();
+                let way = way.normalize().lerp(tall, ((0.95 - wide / d) / 0.15).clamp(0.0, 1.0)).normalize();
                 let ankle = hip + way * d;
                 let out = turn * vec3(0.75 * s, 0.0, bend);
                 let out = (out - way * out.dot(way)).normalize();
                 let c = ((a * a + d * d - b * b) / (2.0 * a * d)).clamp(-1.0, 1.0);
                 let knee = hip + way * a * c + out * a * (1.0 - c * c).sqrt();
                 // `-y` lungo l'osso, `+z` dalla parte in cui piega
+                // l'asse del ginocchio è uno per tutta la zampa: preso osso per osso si ribaltava di colpo ogni volta che il
+                // braccio, alzandosi, passava per l'orizzontale
+                let x = out.cross(way).normalize();
                 let aim = |from: Vec3, to: Vec3| {
                     let up = (from - to).normalize();
-                    let z = (out - up * out.dot(up)).normalize();
-                    Quat::from_mat3(&Mat3::from_cols(up.cross(z), up, z))
+                    Quat::from_mat3(&Mat3::from_cols(x, up, x.cross(up)))
                 };
                 all.push((9, hip, aim(hip, knee), big));
                 all.push((10, knee, aim(knee, ankle), big));

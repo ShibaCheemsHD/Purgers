@@ -9,13 +9,21 @@ use crate::sim::mantice::{Paw, firm};
 pub struct Spring {
     pub x: f32,
     pub v: f32,
+    /// Una botta ancora da sentire.
+    push: f32,
 }
 impl Spring {
     /// `hz` = quante volte al secondo oscilla, `z` = 1 non oscilla.
     fn go(&mut self, to: f32, hz: f32, z: f32) {
         let w = TAU * hz;
         self.v += (w * w * (to - self.x) - 2.0 * z * w * self.v) * DT;
+        // una massa così non cambia velocità in un istante: la botta entra in un decimo di secondo
+        self.v += self.push * 0.20;
+        self.push *= 0.80;
         self.x += self.v * DT;
+    }
+    fn hit(&mut self, by: f32) {
+        self.push += by;
     }
 }
 /// Un passo in corso.
@@ -37,6 +45,9 @@ struct Foot {
     at: Vec3,
     yaw: f32,
     step: Option<Step>,
+    /// Quanto è alzato e quanto punta in giù, senza salti fra un appoggio e il passo.
+    lift: f32,
+    tilt: f32,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Sway {
@@ -54,6 +65,7 @@ pub struct Sway {
     flat: [f32; 2],
     leak: [f32; 2],
     feet: [[Foot; 2]; 2],
+    aim: Aim,
     was: [f32; 5],
     /// Morendo, quanto lo tiene su la terra che ha toccato col petto e con la pancia.
     rest: f32,
@@ -91,6 +103,25 @@ struct Aim {
     /// Quanto è rigido: hertz del tronco.
     stiff: f32,
 }
+impl Aim {
+    fn toward(&self, to: &Aim, k: f32) -> Aim {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Aim {
+            plant: mix(self.plant, to.plant),
+            gape: std::array::from_fn(|i| mix(self.gape[i], to.gape[i])),
+            full: mix(self.full, to.full),
+            down: mix(self.down, to.down),
+            pitch: mix(self.pitch, to.pitch),
+            roll: mix(self.roll, to.roll),
+            yaw: mix(self.yaw, to.yaw),
+            kick: mix(self.kick, to.kick),
+            nod: mix(self.nod, to.nod),
+            look: mix(self.look, to.look),
+            cage: mix(self.cage, to.cage),
+            stiff: mix(self.stiff, to.stiff),
+        }
+    }
+}
 
 impl Bellows {
     /// Una botta che il corpo sente: `dir` è il verso, `by` da 0 a 1.
@@ -98,40 +129,40 @@ impl Bellows {
         let side = dir.dot(self.ahead().cross(Vec3::Y));
         let long = dir.dot(self.ahead());
         let s = &mut self.sway;
-        s.roll.v -= 0.5 * side * by;
-        s.pitch.v -= 0.35 * long * by;
-        s.look.v -= 1.3 * side * by;
-        s.nod.v += 0.9 * by;
+        s.roll.hit(-(0.5 * side * by));
+        s.pitch.hit(-(0.35 * long * by));
+        s.look.hit(-(1.3 * side * by));
+        s.nod.hit(0.9 * by);
     }
     /// Un polmone bucato: si affloscia sbattendo, e il corpo scarta dall'altra parte.
     pub(super) fn wince(&mut self, side: usize) {
         let k = [1.0, -1.0][side];
         let s = &mut self.sway;
         s.leak[side] = 1.4;
-        s.roll.v += 1.1 * k;
-        s.yaw.v += 0.7 * k;
+        s.roll.hit(1.1 * k);
+        s.yaw.hit(0.7 * k);
         // la testa si gira di scatto a guardare dove fa male
-        s.look.v -= 3.2 * k;
-        s.nod.v += 1.6;
-        s.cages[side].v -= 2.5;
+        s.look.hit(-(3.2 * k));
+        s.nod.hit(1.6);
+        s.cages[side].hit(-(2.5));
     }
     /// Cede una zampa: il corpo ci cade sopra.
     pub(super) fn buckle(&mut self, side: usize, leg: usize) {
         let k = [1.0, -1.0][side];
         let s = &mut self.sway;
-        s.bob.v -= 3.4;
-        s.roll.v -= 1.3 * k;
-        s.pitch.v += [-0.8, 0.6][leg];
-        s.nod.v -= 2.0;
-        s.look.v -= 1.5 * k;
+        s.bob.hit(-(3.4));
+        s.roll.hit(-(1.3 * k));
+        s.pitch.hit([-0.8, 0.6][leg]);
+        s.nod.hit(-(2.0));
+        s.look.hit(-(1.5 * k));
     }
     /// Qualcosa gli va giù per la gola.
     pub(super) fn gulp(&mut self, big: f32) {
         let s = &mut self.sway;
-        s.nod.v -= 1.1 * big;
-        s.bob.v -= 0.35 * big;
-        s.cages.iter_mut().for_each(|c| c.v += 1.3 * big);
-        s.doors.iter_mut().for_each(|c| c.v -= 0.5 * big);
+        s.nod.hit(-(1.1 * big));
+        s.bob.hit(-(0.35 * big));
+        s.cages.iter_mut().for_each(|c| c.hit(1.3 * big));
+        s.doors.iter_mut().for_each(|c| c.hit(-(0.5 * big)));
     }
 
     fn aim(&self, off: f32) -> Aim {
@@ -155,7 +186,7 @@ impl Bellows {
             },
             Act::Slam => {
                 // si raccoglie, si impenna, resta un attimo lassù, e cala tutto
-                let (dip, up, fall) = (bump(t, 0.0, 0.34), ramp(t, 0.20, 0.72), ramp(t, SLAM.0 - 0.32, SLAM.0));
+                let (dip, up, fall) = (bump(t, 0.0, 0.34), ramp(t, 0.20, 0.72), ramp(t, SLAM.0 - 0.37, SLAM.0 - 0.05));
                 let back = 1.0 - ramp(t, SLAM.0 + 0.30, SLAM.1);
                 let high = up * (1.0 - fall);
                 Aim {
@@ -304,9 +335,12 @@ impl Bellows {
 
     /// Un istante del corpo: `vel` è quanto si sposta, `spin` quanto gira.
     pub(super) fn sway(&mut self, soil: &Soil, vel: Vec3, spin: f32, off: f32, out: &mut Out) {
-        let to = self.aim(off);
+        let want = self.aim(off);
         let turn = Quat::from_rotation_y(self.way);
         let mut s = std::mem::take(&mut self.sway);
+        // l'intenzione cambia in fretta ma mai di colpo: fra un atto e l'altro il corpo ci mette un attimo a girarsi
+        let to = if s.set { s.aim.toward(&want, 0.22) } else { want };
+        s.aim = to;
         self.tread_feet(&mut s, soil, vel, spin, out);
 
         // --- il tronco: sta sopra le zampe che reggono, segue la pendenza
@@ -389,7 +423,8 @@ impl Bellows {
                     s.shut[i] = true;
                     let at = self.gola();
                     out.ev.push(Ev::Sound(Snd::Crack, at, 1.1));
-                    (s.nod.v, s.roll.v) = (s.nod.v + 0.7, s.roll.v + 0.18 * k);
+                    s.nod.hit(0.7);
+                    s.roll.hit(0.18 * k);
                 }
             } else if s.doors[i].x > 0.4 {
                 s.shut[i] = false;
@@ -401,13 +436,24 @@ impl Bellows {
             // un polmone bucato si svuota a scatti, e resta floscio
             let left = self.boil[i].iter().filter(|b| **b > 0.0).count() as f32 / 2.0;
             s.leak[i] = (s.leak[i] - DT).max(0.0);
-            let flap = 0.30 * (s.leak[i] / 1.4) * (self.age * 33.0).sin();
+            let flap = 0.30 * (s.leak[i] / 1.4) * (self.age * 21.0).sin();
             s.flat[i] += ((1.0 - left) * 0.85 - s.flat[i]) * damp(2.2, DT);
             self.how.flat[i] = (s.flat[i] + flap).clamp(0.0, 1.0);
         }
         s.set = true;
 
-        let paws = self.paws(&s, soil);
+        let mut paws = self.paws(&s, soil);
+        for (i, _) in SIDES {
+            for l in 0..2 {
+                let (f, p) = (&mut s.feet[i][l], &mut paws[i][l]);
+                let ground = soil.on(f.at).y;
+                // a scendere non resta indietro: il colpo a terra deve arrivare quando si sente
+                let quick = if p.at.y - ground < f.lift { 0.6 } else { 0.25 };
+                f.lift += (p.at.y - ground - f.lift) * quick;
+                f.tilt += (p.pitch - f.tilt) * 0.22;
+                (p.at.y, p.pitch) = (ground + f.lift, f.tilt);
+            }
+        }
         let quick = damp(if self.act == Act::Blast { 18.0 } else { 9.0 }, DT);
         let h = &mut self.how;
         h.plant += (to.plant - h.plant) * quick;
@@ -449,7 +495,7 @@ impl Bellows {
         if !s.set {
             for (i, _) in SIDES {
                 for l in 0..2 {
-                    s.feet[i][l] = Foot { at: soil.on(self.home(self.pos, self.way, i, l, wide)), yaw: self.way, step: None };
+                    s.feet[i][l] = Foot { at: soil.on(self.home(self.pos, self.way, i, l, wide)), yaw: self.way, ..Default::default() };
                 }
             }
         }
@@ -480,8 +526,8 @@ impl Bellows {
                         // cerca di riprendersi
                         Act::Dying if (i, l) == (1, 0) => (self.t >= 0.85 && self.t - DT < 0.85).then(|| new(0.36, 0.5, 1.4)),
                         _ if walks && (REST..REST + 0.12).contains(&phase) => Some(new(((1.0 - REST) / rate).clamp(0.30, 0.95), LIFT[l], 1.0)),
-                        _ if !walks && busy == 0 && (i, l) == worst && err > slack => Some(new(0.46, 0.50, 0.7)),
-                        _ if err > 2.6 && busy < 2 && self.act != Act::Dying => Some(new(0.34, 0.6, 1.0)),
+                        _ if !walks && busy == 0 && (i, l) == worst && err > slack => Some(new(0.60, 0.50, 0.7)),
+                        _ if err > 2.6 && busy < 2 && self.act != Act::Dying => Some(new(0.55, 0.8, 1.0)),
                         _ => None,
                     };
                     busy += step.is_some() as usize;
@@ -494,7 +540,7 @@ impl Bellows {
                 let way = self.way + spin * ahead;
                 let to = self.home(self.pos + vel * ahead, way, i, l, wide) + Quat::from_rotation_y(way) * Vec3::NEG_Z * st.far;
                 // la meta si corregge a mezz'aria, non di colpo
-                st.to = if st.to.is_nan() { to } else { st.to.lerp(to, 0.12) };
+                st.to = if st.to.is_nan() { to } else { st.to.lerp(to, 0.05) };
                 let to = st.to;
                 let u = smooth(st.t / 0.90);
                 let f = &mut s.feet[i][l];
@@ -511,9 +557,9 @@ impl Bellows {
                 // il piede cade di peso: la botta sale nel corpo, da quel lato
                 let hard = st.hard * [1.0, 0.8][l];
                 let at = f.at;
-                s.bob.v -= 0.62 * hard;
-                s.roll.v -= 0.11 * k * hard;
-                s.pitch.v -= [0.10, -0.07][l] * hard;
+                s.bob.hit(-0.62 * hard);
+                s.roll.hit(-0.11 * k * hard);
+                s.pitch.hit(-[0.10, -0.07][l] * hard);
                 out.ev.push(Ev::Thud(at, 0.7 * hard));
                 out.ev.push(Ev::Dust(at, hard));
                 out.ev.push(Ev::Sound(Snd::Thud, at, 0.8 + 0.3 * hard));
@@ -538,8 +584,8 @@ impl Bellows {
                     // sale in fretta, resta su, e cade: arriva a terra veloce
                     let u = st.t.min(1.0);
                     let drop = ((u - 0.62) / 0.38).max(0.0);
-                    let lift = st.high * ramp(u, -0.10, 0.42) * (1.0 - drop * drop);
-                    (lift, -0.60 * bump(u, -0.25, 0.62) + 0.26 * bump(u, 0.55, 1.05))
+                    let lift = st.high * ramp(u, 0.0, 0.46) * (1.0 - drop * drop);
+                    (lift, -0.60 * bump(u, -0.03, 0.62) + 0.26 * bump(u, 0.55, 1.05))
                 } else if walks {
                     // prima di staccarsi si alza sulle punte
                     let phase = (self.how.walk + 0.25 * l as f32 + 0.5 * i as f32).rem_euclid(1.0);

@@ -42,7 +42,7 @@ const SINK: f32 = 0.55;
 const CRAWL: f32 = 2.1;
 /// Quanto sta alto da terra il tronco, poggiato sugli uncini e sul rocchetto.
 const LOW: f32 = 0.78;
-const TAIL: usize = 9;
+const TAIL: usize = 13;
 const BRIDLE: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -111,6 +111,9 @@ pub struct Kite {
     feed: Option<Body>,
     ties: [Vec<Body>; 4],
     tail: Vec<Body>,
+    /// I nodi della coda, dove sono e dov'erano: è una catena col suo peso. L'età serve a non muoverla due volte.
+    lash: Vec<(Vec3, Vec3)>,
+    lashed: f32,
     line: Vec<Body>,
     pub pos: Vec3,
     pub vel: Vec3,
@@ -118,6 +121,8 @@ pub struct Kite {
     pitch: f32,
     roll: f32,
     turn: f32,
+    /// Quanto in fretta cambiano beccheggio e rollio.
+    veer: (f32, f32),
     pub air: Air,
     /// E quello prima, per non ripetersi.
     before: Air,
@@ -210,6 +215,8 @@ impl Kite {
             feed: Some(make(7)),
             ties: [(); 4].map(|_| (0..BRIDLE).map(|_| make(7)).collect()),
             tail: (0..TAIL).map(|_| make(6)).collect(),
+            lash: vec![],
+            lashed: -1.0,
             line: vec![],
             pos,
             vel: Vec3::ZERO,
@@ -217,6 +224,7 @@ impl Kite {
             pitch: 0.0,
             roll: 0.0,
             turn: 0.0,
+            veer: (0.0, 0.0),
             air: Air::Soar,
             before: Air::Soar,
             left: 1.0,
@@ -606,6 +614,74 @@ impl Kite {
 
     // --------------------------------------------------------------- la posa
 
+    /// La punta della coda vista dal corpo: per le prove.
+    #[cfg(test)]
+    pub fn lash_tip(&self) -> Option<Vec3> {
+        Some(self.trunk.as_ref()?.pose.inverse().transform_point(self.lash.last()?.0))
+    }
+    /// La coda: una catena di vertebre che ha peso. Il tronco la tira, l'aria la frena, e lei resta indietro in virata,
+    /// passa oltre, frusta quando picchia. Ci corre sopra l'onda dei muscoli, più ampia verso la punta.
+    fn whip(&mut self, root: Pose, down: bool) {
+        let q = root.rotation;
+        let (from, rear, side, up) = (root.transform_point(vec3(0.0, 0.02, 1.34)), q * Vec3::Z, q * Vec3::X, q * Vec3::Y);
+        if self.lash.is_empty() || self.lash[0].0.distance(from) > 4.0 {
+            let way = (rear + Vec3::NEG_Y * 0.3).normalize();
+            self.lash = (0..=TAIL).map(|k| (from + way * LINK * k as f32, from + way * LINK * k as f32)).collect();
+        }
+        if self.lashed != self.age {
+            self.lashed = self.age;
+            let t = self.age;
+            // mirando la tiene alta e tesa, come uno scorpione, e la punta freme; cadendo è un cencio
+            let aims = if self.act == Act::Aim { self.draw } else { 0.0 };
+            let limp = down || self.act == Act::Fall || self.still > 0.0;
+            let force = if limp { 0.25 } else { 1.0 };
+            let old: Vec<Vec3> = self.lash.iter().map(|p| p.0).collect();
+            for k in 1..=TAIL {
+                let s = k as f32 / TAIL as f32;
+                let (at, was) = self.lash[k];
+                // la radice è dura e segue la spina, la punta è molle
+                let before = if k > 1 { old[k - 1] - old[k - 2] } else { rear * LINK };
+                let bend = old[k - 1] + before.normalize_or(rear) * LINK - at;
+                let firm = 620.0 * (1.0 - s).powi(2) + 60.0 + 120.0 * aims;
+                // frusta, ma non schiocca: rispetto al corpo non corre più di tanto
+                let vel = self.vel + ((at - was) / DT - self.vel).clamp_length_max(8.0);
+                // a destra e a sinistra da sola, in su e in giù coi colpi d'ala che la percorrono
+                let wave = side * (21.0 * (t * 3.4 - k as f32 * 0.55).sin() + 15.0 * (t * 1.3 - k as f32 * 0.3).sin()) * (0.25 + s) * (1.0 - 0.8 * aims)
+                    - up * 36.0 * self.span.amp * (self.beat - 0.6 - k as f32 * 0.42).sin() * (0.3 + s)
+                    + (up * 34.0 - side * 14.0 * (t * 31.0).sin() * s) * aims;
+                let acc = wave * force + Vec3::NEG_Y * if down { 16.0 } else { 6.5 } - vel * 2.6 + bend * firm;
+                let mut to = at + vel * DT + acc * DT * DT;
+                if down {
+                    to.y = to.y.max(self.pos.y - LOW + 0.06);
+                }
+                self.lash[k] = (to, at);
+            }
+            self.lash[0] = (from, from);
+            for _ in 0..14 {
+                for k in 1..=TAIL {
+                    let (a, b) = (self.lash[k - 1].0, self.lash[k].0);
+                    let off = (b - a).normalize_or(rear) * LINK - (b - a);
+                    if k == 1 {
+                        self.lash[k].0 += off;
+                    } else {
+                        self.lash[k - 1].0 -= off * 0.5;
+                        self.lash[k].0 += off * 0.5;
+                    }
+                }
+            }
+        } else {
+            let by = from - self.lash[0].0;
+            self.lash.iter_mut().for_each(|p| *p = (p.0 + by, p.1 + by));
+        }
+        // ogni vertebra gira dalla precedente il meno possibile: così non si torce di colpo
+        let mut turn = q * Quat::from_rotation_arc(Vec3::NEG_Y, Vec3::Z);
+        for (k, b) in self.tail.iter_mut().enumerate() {
+            let (at, to) = (self.lash[k].0, self.lash[k + 1].0);
+            let way = (to - at).normalize_or(rear);
+            turn = (Quat::from_rotation_arc((turn * Vec3::NEG_Y).normalize(), way) * turn).normalize();
+            b.pose = Pose::from_parts(at, turn * Quat::from_rotation_y(0.35 * k as f32));
+        }
+    }
     fn place(&mut self, ids: &mut u32) {
         let t = self.age;
         let down = self.act == Act::Crawl;
@@ -684,17 +760,7 @@ impl Kite {
             let from = root.transform_point(REEL + vec3(0.0, 0.5 * DRUM, -0.8 * DRUM));
             b.pose = between(from, root.transform_point(LIPS + vec3(0.0, 0.02, 0.10)));
         }
-        // la coda va dove va l'aria, e serpeggia
-        let back = (q * Vec3::Z * 5.0 - self.vel).normalize_or(q * Vec3::Z);
-        let (mut at, side) = (root.transform_point(vec3(0.0, 0.02, 1.34)), q * Vec3::X);
-        for (k, b) in self.tail.iter_mut().enumerate() {
-            let s = k as f32 / TAIL as f32;
-            let wave = 0.55 * (t * 2.2 - k as f32 * 0.75).sin() * (0.3 + s);
-            let sag = if down { (at.y - self.pos.y + LOW - 0.06).clamp(-0.4, 1.0) } else { 0.25 + 0.75 * s };
-            let way = (back + Vec3::NEG_Y * sag + side * wave).normalize_or(back);
-            b.pose = Pose::from_parts(at, Quat::from_rotation_arc(Vec3::NEG_Y, way) * Quat::from_rotation_y(0.5 * k as f32));
-            at += way * LINK;
-        }
+        self.whip(root, down);
         // il dente: nella guaina, o in punta al tendine
         let fired = self.out();
         if fired {
@@ -1264,8 +1330,13 @@ impl World {
         if !matches!(k.act, Act::Fall | Act::Crawl | Act::Reel) {
             roll += (-lame * 0.9).clamp(-0.5, 0.5);
         }
-        k.pitch += (pitch - k.pitch) * damp(5.0, DT);
-        k.roll += (roll - k.roll) * damp(if round { 5.5 } else { 3.5 }, DT);
+        // anche l'assetto ha inerzia: prima a ogni cambio di volo girava di dieci gradi in un istante
+        let veer = |x: &mut f32, v: &mut f32, to: f32, w: f32| {
+            *v += (w * w * (to - *x) - 2.0 * w * *v) * DT;
+            *x += *v * DT;
+        };
+        veer(&mut k.pitch, &mut k.veer.0, pitch, 9.0);
+        veer(&mut k.roll, &mut k.veer.1, roll, if round { 10.0 } else { 6.5 });
         k.flex();
         k.slack += (slack - k.slack) * damp(12.0, DT);
         k.vel += (want - k.vel) * damp(pull, DT);

@@ -5615,6 +5615,33 @@ mod kiting {
         assert!(top - low > 5.0 && fast.1 > 1.8 * fast.0 && lean > 0.7 && dull < 4.0 && jerk < 90.0);
         assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
     }
+    /// La coda è viva: la punta spazia per metri attorno al corpo, e lo fa senza scatti.
+    #[test]
+    fn aquilone_muove_la_coda() {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
+        until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
+        let (mut lo, mut hi, mut jerk, mut fast, mut path) = (Vec3::MAX, Vec3::MIN, 0.0f32, 0.0f32, 0.0f32);
+        let (mut was, mut vel) = (None::<Vec3>, Vec3::ZERO);
+        for i in 0..2400 {
+            w.kites[0].rest = 5.0;
+            w.step(&[Input::default()]);
+            let tip = w.kites[0].lash_tip().unwrap();
+            if let (Some(old), true) = (was, i > 60) {
+                let now = (tip - old) / DT;
+                (lo, hi) = (lo.min(tip), hi.max(tip));
+                path += (tip - old).length();
+                fast = fast.max(now.length());
+                if i > 62 {
+                    jerk = jerk.max((now - vel).length());
+                }
+                vel = now;
+            }
+            was = Some(tip);
+        }
+        println!("AQUILONE coda: la punta spazia {:.1?} m, fa {:.1} m al secondo, al massimo {fast:.1}, strappo {jerk:.1} m/s in un istante", (hi - lo).to_array(), path / 39.0);
+        assert!((hi - lo).x > 2.0 && (hi - lo).y > 1.2 && jerk < 10.0);
+    }
     #[test]
     fn aquilone_avvisa_poi_aggancia_chi_sta_fermo() {
         let mut w = hunter();
@@ -6122,6 +6149,39 @@ mod bellows {
         let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
         println!("MANTICE morto: {} pezzi, il più basso a {low:.1} m", w.chunks.len());
         assert!(w.chunks.len() > 10 && low > -4.0);
+    }
+    /// Gli strappi: quanto cambia di colpo la velocità di ogni pezzo, atto per atto.
+    #[test]
+    fn mantice_si_muove_senza_strappi() {
+        let mut w = field(-48.0);
+        let mut past: Vec<[Vec3; 2]> = vec![];
+        let mut by = std::collections::BTreeMap::<String, (f32, f32, usize, f32, u32, f32)>::new();
+        for _ in 0..3000 {
+            w.players[0].hp = 100.0;
+            step(&mut w, Input::default());
+            let m = &w.bellows[0];
+            // punte lontane dallo snodo: lì si vede anche lo strappo di rotazione
+            let now: Vec<Vec3> = m.bodies().flat_map(|b| [b.pose.translation, b.pose.transform_point(vec3(0.0, -1.5, -1.5))]).collect();
+            if past.len() == now.len() {
+                for (k, p) in now.iter().enumerate() {
+                    let vel = (*p - past[k][0]) / DT;
+                    let acc = (vel - past[k][1]).length();
+                    let e = by.entry(format!("{:?}", m.act)).or_default();
+                    e.3 += acc;
+                    e.4 += 1;
+                    e.5 = e.5.max(vel.length());
+                    if acc > e.0 {
+                        (e.0, e.1, e.2) = (acc, m.t, k);
+                    }
+                }
+            }
+            past = now.iter().enumerate().map(|(k, p)| [*p, past.get(k).map_or(Vec3::ZERO, |q| (*p - q[0]) / DT)]).collect();
+        }
+        for (act, (most, t, k, sum, n, fast)) in &by {
+            println!("STRAPPI {act}: il peggiore {most:.1} m/s in un istante ({t:.2} s, pezzo {} {}), in media {:.3}; corre al massimo a {fast:.1} m/s", k / 2, k % 2, sum / *n as f32);
+        }
+        // erano 63: un piede si piegava di mezzo radiante in un istante, a ogni passo
+        assert!(by.values().all(|e| e.0 < 12.0));
     }
     /// Con qualunque ginocchio perso va giù e ci resta: niente mezze carcasse in piedi.
     #[test]
