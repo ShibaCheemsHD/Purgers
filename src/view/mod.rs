@@ -641,6 +641,11 @@ fn controls(
     let ring = view.sim.players[0].halo.busy();
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+    let load = view.sim.players[0].kit.load;
+    // chi ha cambiato dotazione alla rastrelliera si trova in mano l'arma nuova dello stesso posto
+    if !load.contains(&look.arm) {
+        look.arm = load[look.arm.slot()];
+    }
     let round = view.sim.players[0].halo.open.is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
@@ -649,10 +654,10 @@ fn controls(
         look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
     } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
-        let now = Arm::KIT.iter().position(|a| *a == look.arm).unwrap_or(0);
-        look.arm = Arm::KIT[(now + step) % 3];
+        let now = load.iter().position(|a| *a == look.arm).unwrap_or(0);
+        look.arm = load[(now + step) % 3];
     }
-    for (k, arm) in digits.into_iter().zip(Arm::KIT) {
+    for (k, arm) in digits.into_iter().zip(load) {
         if !round && keys.just_pressed(k) {
             look.arm = arm;
         }
@@ -676,7 +681,8 @@ fn controls(
     let held = mouse.pressed(MouseButton::Right) && armed;
     // nel lancio il destro esce, e non deve portare in prima persona
     let right = held && !ring;
-    let blade = look.arm == Arm::Scraper;
+    // col Martello, coi Guanti e con la Presa il destro fa altro
+    let blade = look.arm.melee() || look.arm == Arm::Grasp;
     look.cmd = Input {
         mv: vec2(ax(Do::Right, Do::Left), ax(Do::Ahead, Do::Back)),
         sprint: keys.pressed(opts.key(Do::Run)),

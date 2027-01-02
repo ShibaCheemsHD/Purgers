@@ -274,22 +274,24 @@ impl World {
             (b.at, b.station, b.yaw, b.prop)
         };
         let p = &mut self.players[i];
-        let most = p.kit.most();
-        let full = p.kit.spare_tank >= most.0 && p.kit.spare_drum >= most.1;
+        let full = p.kit.full(1);
         if full && (!station || p.hp >= 100.0 && p.hurt.full()) {
             out.ev.push(Ev::Label("Ammo already full: the crate stays here".into()));
             return;
         }
-        let (tank, drum) = if station { most } else { BOX };
-        let (a, b) = p.kit.stock(tank, drum);
+        let got = if station { vec![] } else { p.kit.unpack() };
         if station {
+            p.kit.restock(1);
             p.hp = 100.0;
             p.hurt = Default::default();
         }
         self.boxes[k].open = true;
         out.ev.push(Ev::Label(match station {
             true => "Station: ammo and gauze full, wounds closed".into(),
-            false => format!("Crate: {a} rounds for the Boiler, {b} for the Punch"),
+            false => {
+                let got: Vec<String> = got.iter().map(|(n, a)| format!("{n} for the {}", a.name())).collect();
+                format!("Crate: {}", got.join(", "))
+            }
         }));
         out.ev.push(Ev::Supplied(at));
         out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));

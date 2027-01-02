@@ -147,6 +147,8 @@ pub struct Kit {
     pub(super) dry: bool,
     /// Ciò che serve alle armi nuove.
     pub rack: super::rack::Rack,
+    /// Le tre armi portate: primaria, secondaria, corpo a corpo.
+    pub load: [Arm; 3],
 }
 impl Default for Kit {
     fn default() -> Kit {
@@ -176,6 +178,7 @@ impl Default for Kit {
             tap: false,
             dry: false,
             rack: Default::default(),
+            load: Arm::KIT,
         }
     }
 }
@@ -222,7 +225,7 @@ impl Kit {
             _ if self.endless => u32::MAX,
             Arm::Boiler => self.spare_tank,
             Arm::Punch => self.spare_drum,
-            _ => u32::MAX,
+            _ => arm.nth().map_or(u32::MAX, |k| self.rack.spare[k]),
         }
     }
     /// Quanti colpi di riserva ci stanno: Caldaia, Punzone.

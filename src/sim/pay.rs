@@ -116,6 +116,8 @@ pub struct Ledger {
     owned: u32,
     parts: u8,
     pub mods: Mods,
+    /// Le tre armi che si porta in missione.
+    pub load: [Arm; 3],
     /// Medaglie da spendere e colombe da mandare.
     pub medals: u32,
     pub eyes: u32,
@@ -129,7 +131,7 @@ pub struct Ledger {
 impl Default for Ledger {
     fn default() -> Ledger {
         let owned = FIRST.iter().fold(0, |a, w| a | 1 << *w as u32);
-        Ledger { bank: 0, owned, parts: 0, mods: Mods::default(), medals: 0, eyes: EYES.1, war: None, stale: None, shifts: 0, wins: 0 }
+        Ledger { bank: 0, owned, parts: 0, mods: Mods::default(), load: Arm::KIT, medals: 0, eyes: EYES.1, war: None, stale: None, shifts: 0, wins: 0 }
     }
 }
 impl Ledger {
@@ -181,11 +183,12 @@ impl Ledger {
         let owned: Vec<_> = CARDS.iter().filter(|c| self.owns(c.wonder)).map(|c| c.key()).collect();
         let keys = |f: &dyn Fn(Mod) -> bool| PARTS.iter().filter(|p| f(p.part)).map(|p| p.key).collect::<Vec<_>>().join(" ");
         format!(
-            "bank = {}\nmiracles = {}\nparts = {}\nfitted = {}\nmedals = {}\ndoves = {}\nshifts = {}\nwins = {}\nlast = {}\nwar = {}\n",
+            "bank = {}\nmiracles = {}\nparts = {}\nfitted = {}\nweapons = {}\nmedals = {}\ndoves = {}\nshifts = {}\nwins = {}\nlast = {}\nwar = {}\n",
             self.bank,
             owned.join(" "),
             keys(&|m| self.has(m)),
             keys(&|m| self.mods.has(m)),
+            Arm::write(self.load),
             self.medals,
             self.eyes,
             self.shifts,
@@ -210,6 +213,7 @@ impl Ledger {
                         }
                     }
                 }
+                "weapons" => l.load = Arm::read(v),
                 "medals" => l.medals = n.unwrap_or(0),
                 "eyes" => l.eyes = n.unwrap_or(0).min(EYES.0),
                 "war" => l.war = War::load(v),
@@ -242,6 +246,7 @@ fn la_paga_si_salva_e_si_spende() {
     assert!(!l.take(Mod::Bore) && l == was);
     l.war = Some(War::new(2, 77, None));
     l.stale = Some(Finale::Belfry);
+    l.load = [Arm::Ballista, Arm::Grasp, Arm::Founder];
     assert_eq!(Ledger::load(&l.save()), l);
     // rimontarla o toglierla non costa
     assert!(l.take(Mod::Teeth) && l.bank == was.bank && !l.mods.has(Mod::Teeth));

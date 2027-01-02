@@ -69,6 +69,123 @@ impl Arm {
     }
 }
 
+impl Arm {
+    /// Le scelte per ogni posto: primaria, secondaria, corpo a corpo.
+    pub const SLOTS: [&[Arm]; 3] = [
+        &[Arm::Boiler, Arm::Organ, Arm::Mixer, Arm::Ballista],
+        &[Arm::Punch, Arm::Seraph, Arm::Storm, Arm::Grasp, Arm::Eclipse],
+        &[Arm::Scraper, Arm::Jack, Arm::Founder],
+    ];
+    pub fn slot(self) -> usize {
+        Arm::SLOTS.iter().position(|s| s.contains(&self)).unwrap_or(0)
+    }
+    /// Nome a schermo, e nel file dei salvataggi in minuscolo.
+    pub fn name(self) -> &'static str {
+        match self {
+            Arm::Boiler => "Boiler",
+            Arm::Punch => "Punch",
+            Arm::Scraper => "Scraper",
+            Arm::Organ => "Pipe Organ",
+            Arm::Mixer => "Mixer",
+            Arm::Ballista => "Girder Gun",
+            Arm::Seraph => "Seraph",
+            Arm::Storm => "Halo Storm",
+            Arm::Grasp => "Grasp",
+            Arm::Eclipse => "Eclipse",
+            Arm::Jack => "Jackhammer",
+            Arm::Founder => "Founder's Gloves",
+            _ => "Test",
+        }
+    }
+    /// La regola dell'arma, in una frase.
+    pub fn what(self) -> &'static str {
+        match self {
+            Arm::Boiler => "The more you fire, the faster it gets. In the red, every shot goes from body to body.",
+            Arm::Punch => "A single shot that opens a corridor through the crowd, up to 45 metres. Pierces armour.",
+            Arm::Scraper => "Light swings for as long as you like. Hold right click: the blade grows and shovels everything up and away. Tap it: an overhead smash.",
+            Arm::Organ => "Eight pipes at once, in a wide fan: the front row is gone. They reload one by one, and you can fire with what you have.",
+            Arm::Mixer => "Lobs mortar that sets hard on whoever it covers. Lock a whole group in place, then shatter it with anything.",
+            Arm::Ballista => "Fires a steel girder right through the big ones and nails them to the wall behind.",
+            Arm::Seraph => "A small flamethrower. Short reach, sets everything alight, burns filth away.",
+            Arm::Storm => "Lightning that leaps from one body to the next and locks their muscles. Leaps further in the rain.",
+            Arm::Grasp => "Hold to grab a small or medium enemy and slam it around until it falls apart. Right click hurls it. Overheats.",
+            Arm::Eclipse => "A black hole. Pulls everything in and erases what it passes through. You included.",
+            Arm::Jack => "Hold it against something big: it pins it down and cracks armour open. You cannot move while it works.",
+            Arm::Founder => "Fast punches. Hold right click to grab, then left click crushes, letting go throws.",
+            _ => "",
+        }
+    }
+    fn key(self) -> String {
+        self.name().to_lowercase().replace([' ', '\''], "-")
+    }
+    pub fn write(load: [Arm; 3]) -> String {
+        load.map(Arm::key).join(" ")
+    }
+    /// Tre armi da una riga salvata: ciò che non si capisce torna quello di base.
+    pub fn read(text: &str) -> [Arm; 3] {
+        let mut load = Arm::KIT;
+        for w in text.split_whitespace() {
+            for (k, s) in Arm::SLOTS.iter().enumerate() {
+                load[k] = s.iter().copied().find(|a| a.key() == w).unwrap_or(load[k]);
+            }
+        }
+        load
+    }
+}
+/// La scorta, qualunque arma si porti.
+impl super::arms::Kit {
+    /// Colpi di riserva e quanti ce ne stanno; niente per chi non ne usa.
+    pub fn store(&self, arm: Arm) -> Option<(u32, u32)> {
+        match arm {
+            Arm::Boiler => Some((self.spare_tank, self.most().0)),
+            Arm::Punch => Some((self.spare_drum, self.most().1)),
+            _ => {
+                let k = arm.nth()?;
+                (FEEDS[k].size > 0).then(|| (self.rack.spare[k], FEEDS[k].spare))
+            }
+        }
+    }
+    fn shelf(&mut self, arm: Arm) -> Option<&mut u32> {
+        match arm {
+            Arm::Boiler => Some(&mut self.spare_tank),
+            Arm::Punch => Some(&mut self.spare_drum),
+            _ => arm.nth().map(|k| &mut self.rack.spare[k]),
+        }
+    }
+    /// Tutte le armi portate hanno la scorta piena, `times` volte tanto.
+    pub fn full(&self, times: u32) -> bool {
+        self.load.iter().filter_map(|a| self.store(*a)).all(|(n, most)| n >= most * times)
+    }
+    /// Una delle armi portate è sotto questa parte della scorta.
+    pub fn low(&self, part: f32) -> bool {
+        self.load.iter().filter_map(|a| self.store(*a)).any(|(n, most)| (n as f32) < most as f32 * part)
+    }
+    /// Riempie la scorta di ciò che si porta; chi ne ha di più se la tiene.
+    pub fn restock(&mut self, times: u32) {
+        for a in self.load {
+            if let Some((n, most)) = self.store(a) {
+                *self.shelf(a).unwrap() = n.max(most * times);
+            }
+        }
+    }
+    /// Una cassa: un po' di colpi per ogni arma portata. Dice quanti e per chi.
+    pub fn unpack(&mut self) -> Vec<(u32, Arm)> {
+        let mut got = vec![];
+        for a in self.load {
+            let Some((n, most)) = self.store(a) else { continue };
+            let gift = match a {
+                Arm::Boiler => super::supply::BOX.0,
+                Arm::Punch => super::supply::BOX.1,
+                _ => a.feed().map_or(0, |f| f.gift),
+            };
+            let take = gift.min(most.saturating_sub(n));
+            *self.shelf(a).unwrap() += take;
+            got.push((take, a));
+        }
+        got
+    }
+}
+
 /// Ventaglio delle canne: mezzo angolo, e fin dove una canna ammazza.
 const FAN: f32 = 0.50;
 const PIPES: u32 = 8;

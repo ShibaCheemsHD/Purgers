@@ -14,7 +14,7 @@ use crate::sim::deck::Deck;
 use crate::sim::pay::{self, Bill, Ledger, Mod};
 use crate::sim::quest::Goal;
 use crate::sim::shift::{End, Phase, Zone};
-use crate::sim::{Ev, Input, Mode, Snd, World as Sim};
+use crate::sim::{Arm, Ev, Input, Mode, Snd, World as Sim};
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions};
@@ -84,6 +84,7 @@ pub enum Act {
     /// Compra un miracolo; compra o monta una modifica.
     Buy(Wonder),
     Fit(Mod),
+    Take(Arm),
     /// Dal rapporto: al tavolo della guerra, a vedere che cosa è cambiato.
     Front,
 }
@@ -595,6 +596,11 @@ pub fn run(
                 }
                 flow.dirty = true;
             }
+            Act::Take(a) => {
+                flow.ledger.load[a.slot()] = a;
+                flow.keep();
+                flow.dirty = true;
+            }
             Act::Fit(m) => {
                 if flow.ledger.take(m) {
                     flow.keep();
@@ -608,7 +614,7 @@ pub fn run(
     // --------------------------------------------------------------- le fasi
     if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
         let p = &mut view.sim.players[0];
-        (p.halo.deck, p.kit.mods) = (opts.deck, flow.ledger.mods);
+        (p.halo.deck, p.kit.mods, p.kit.load) = (opts.deck, flow.ledger.mods, flow.ledger.load);
     }
     if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyB) {
         // al campo prova il banco si apre dovunque: è lì che si provano tutti
@@ -691,9 +697,10 @@ pub fn run(
             let endless = p.kit.endless;
             p.kit = Kit::with(flow.ledger.mods);
             p.kit.endless = endless;
+            p.kit.load = flow.ledger.load;
             if !flow.range && flow.zone.brief.helped(crate::sim::war::Mission::Groundwork) {
                 // i genieri hanno lasciato il doppio dei colpi
-                (p.kit.spare_tank, p.kit.spare_drum) = (p.kit.spare_tank * 2, p.kit.spare_drum * 2);
+                p.kit.restock(2);
             }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;
