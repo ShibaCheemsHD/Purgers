@@ -999,6 +999,7 @@ fn sync(
     mut pace: ResMut<pace::Pace>,
     lens: Single<(&Transform, &Projection), With<Cam>>,
     skies: Res<day::Skies>,
+    lines: Query<&style::Line>,
 ) {
     if pace.stop.1 {
         return;
@@ -1144,6 +1145,22 @@ fn sync(
                         p.wear(&mut cmd, small, key.1, s.root, &mats.3);
                     }
                 }
+            }
+        }
+    }
+    // chi respira: lo sanno i vertici, dai bit del `MeshTag`. Il tratto è un oggetto a parte, figlio della pelle
+    for (id, code) in view.sim.bellows.iter().flat_map(|b| b.puffs(view.alpha)) {
+        // l'ombra la fa una forma ferma: il polmone sgonfio stava al buio dentro quella di sé pieno, e a mezzo respiro ne usciva
+        // acceso di colpo. L'ombra la fanno le coste
+        if code >> 30 < 3 {
+            let parts = view.shown.get_mut(&id).into_iter().flat_map(|s| s.parts.values_mut());
+            parts.filter_map(|p| p.shade.take()).for_each(|e| cmd.entity(e).despawn());
+        }
+        for e in view.surfaces(id) {
+            let tag = style::HUGE + 1 + code;
+            cmd.entity(e).insert(MeshTag::new(tag));
+            if let Ok(l) = lines.get(e) {
+                cmd.entity(l.0).insert(MeshTag::new(tag));
             }
         }
     }

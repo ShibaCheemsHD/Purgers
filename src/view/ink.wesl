@@ -96,13 +96,72 @@ fn before(clip: vec4<f32>, tag: u32) -> vec4<f32> {
     return select(clip, vec4<f32>(clip.xy, mix(clip.z, clip.w, 0.35), clip.w), (tag & 32u) != 0u && clip.w > 0.0);
 }
 
+// ---- il respiro del Mantice: le stesse righe in skin.wesl, early.wesl e ink.wesl, e la stessa formula in `mantice::Breath`
+const PIVOT: vec3<f32> = vec3<f32>(0.35, 7.6, 0.5);
+fn breath(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    let z = c.z - 0.42 * max(7.6 - c.y, 0.0);
+    let u = clamp((z + 2.25) / 5.6, 0.0, 1.0);
+    let g = clamp(how.x * 1.35 - 0.35 * u, 0.0, 1.0);
+    return vec3<f32>(z, g, how.z * sin(6.2831853 * (how.y - 0.8 * u)));
+}
+fn bulk(b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(0.49 + 0.59 * b.y + 0.06 * b.z, 0.82 + 0.23 * b.y + 0.03 * b.z, 0.94 + 0.10 * b.y);
+}
+fn membrane(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    let b = breath(c, how);
+    let near = 0.5 - 0.5 * cos(6.2831853 * (b.x + 1.95) / 1.25);
+    let off = smoothstep(0.0, 1.0, (c.x - 0.35) / 2.2);
+    return PIVOT + (c - PIVOT) * bulk(b) + vec3<f32>(off * near * (0.54 * b.y - 0.28), -0.55 * (1.0 - b.y) * off, 0.0);
+}
+fn lung(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
+    var to = membrane(c, how);
+    var sores = array<vec3<f32>, 2>(vec3<f32>(3.412, 6.763, 0.362), vec3<f32>(2.230, 5.400, 2.912));
+    for (var k = 0; k < 2; k++) {
+        let s = sores[k];
+        let b = breath(s, how);
+        to = mix(membrane(s, how) + (c - s) * (0.85 + 0.20 * b.y + 0.10 * b.z), to, smoothstep(0.50, 1.0, distance(c, s)));
+    }
+    return to;
+}
+fn how_full(tag: u32) -> vec3<f32> {
+    return vec3<f32>(f32((tag >> 8u) & 1023u) / 1023.0, f32((tag >> 18u) & 255u) / 256.0, f32((tag >> 26u) & 15u) / 15.0);
+}
+// Dove va il punto `p` di un pezzo che respira: 1 e 2 i polmoni, 3 la gerla, che si apre una costa dopo l'altra.
+fn swell(p: vec3<f32>, tag: u32) -> vec3<f32> {
+    let kind = tag >> 30u;
+    let how = how_full(tag);
+    if (kind == 3u) {
+        let s = select(-1.0, 1.0, p.x >= 0.0);
+        let q = vec3<f32>(p.x * s, p.yz);
+        let b = breath(vec3<f32>(q.x, q.y + 7.1, q.z + 0.6), how);
+        let a = 0.30 * (b.y - how.x) + 0.05 * b.z;
+        return vec3<f32>((q.x * cos(a) - q.y * sin(a)) * s, q.x * sin(a) + q.y * cos(a), q.z);
+    }
+    let s = vec3<f32>(select(1.0, -1.0, kind == 2u), 1.0, 1.0);
+    let root = vec3<f32>(1.45, 5.7, 0.4);
+    return (lung(p * s + root, how) - root) * s;
+}
+fn swell_turn(p: vec3<f32>, n: vec3<f32>, tag: u32) -> vec3<f32> {
+    let a = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.8)));
+    let b = cross(n, a);
+    let at = swell(p, tag);
+    let c = cross(swell(p + a * 0.03, tag) - at, swell(p + b * 0.03, tag) - at);
+    return normalize(c * sign(dot(cross(a, b), n)) + n * 1e-7);
+}
+// ---- fine del respiro
+
 @vertex
 fn vertex(packed: Vertex) -> Out {
-    let v = decompress_vertex(packed, packed.instance_index);
+    var v = decompress_vertex(packed, packed.instance_index);
+    let puff = mesh_functions::get_tag(packed.instance_index);
+    var shape = open(v.uv_b.y);
+    if ((puff >> 30u) != 0u) {
+        shape = vec4<f32>(swell_turn(v.position, shape.xyz, puff), shape.w);
+        v.position = swell(v.position, puff);
+    }
     let m = mesh_functions::get_world_from_local(packed.instance_index);
     var world = mesh_functions::mesh_position_local_to_world(m, vec4<f32>(v.position, 1.0));
     if (dents.count.x > 0.0) { world += vec4<f32>(give(world.xyz) * soft(v.color.r * 255.0), 0.0); }
-    let shape = open(v.uv_b.y);
     let n = mesh_functions::mesh_normal_local_to_world(shape.xyz, packed.instance_index);
     let seen = normalize(direction_world_to_view(n));
     let away = distance(world.xyz, view.world_position);

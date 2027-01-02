@@ -6514,6 +6514,52 @@ mod bellows {
         // erano 63: un piede si piegava di mezzo radiante in un istante, a ogni passo
         assert!(by.values().all(|e| e.0 < 12.0));
     }
+    /// Il respiro è continuo: nessun punto della pelle salta, le pustole stanno dove la formula dice, e gli shader la ripetono.
+    #[test]
+    fn mantice_i_polmoni_si_gonfiano_senza_gradini() {
+        use crate::sim::mantice::{Breath, mould};
+        let g = mould(5);
+        for (k, want) in crate::sim::mantice::SORES.into_iter().enumerate() {
+            let (mut sum, mut n) = (Vec3::ZERO, 0.0);
+            for i in g.solid().filter(|i| g.cells[*i] == mat::HEART) {
+                let c = g.center(g.cell_of(i));
+                if (c.z > 1.55) == (k == 1) {
+                    (sum, n) = (sum + c, n + 1.0);
+                }
+            }
+            let at = sum / n + vec3(1.45, 5.7, 0.4);
+            println!("RESPIRO pustola {k}: {at:?} invece di {want:?}");
+            assert!(at.distance(want) < 0.25);
+        }
+        // un giro intero: inspira, trattiene, soffia
+        let mut w = field(-24.0);
+        until(&mut w, 25.0, act(Act::Suck));
+        let spots: Vec<Vec3> = g.solid().step_by(97).map(|i| g.center(g.cell_of(i)) + vec3(1.45, 5.7, 0.4)).collect();
+        let (mut past, mut worst, mut low, mut high) = (vec![], 0.0f32, f32::MAX, 0.0f32);
+        let mut same = 0;
+        for _ in 0..330 {
+            step(&mut w, Input::default());
+            let Some(b) = w.bellows.first() else { break };
+            let how: Breath = b.respiro();
+            let now: Vec<Vec3> = spots.iter().map(|c| how.shift(*c)).collect();
+            let wide = now.iter().map(|p| p.x).fold(0.0, f32::max);
+            (low, high) = (low.min(wide), high.max(wide));
+            let far = now.iter().zip(&past).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b)).fold(0.0, f32::max);
+            if b.act == Act::Suck {
+                worst = worst.max(far);
+                same += (!past.is_empty() && far < 0.0005) as usize;
+            }
+            past = now;
+        }
+        println!("RESPIRO largo da {low:.2} a {high:.2} m, in un fotogramma al massimo {worst:.3} m, fermi {same}");
+        assert!(high > low * 1.7 && worst < 0.09 && same < 5);
+        let how = Breath { full: 0.5, beat: 0.3, gust: 1.0 };
+        let off = spots.iter().map(|c| how.undo(how.shift(*c)).distance(*c)).fold(0.0, f32::max);
+        println!("RESPIRO a ritroso sbaglia di {off:.3} m");
+        let part = |s: &'static str| s.split("// ---- il respiro del Mantice").nth(1).and_then(|s| s.split("// ---- fine del respiro").next()).unwrap();
+        let [a, b, c] = [include_str!("../view/skin.wesl"), include_str!("../view/early.wesl"), include_str!("../view/ink.wesl")].map(part);
+        assert!(a == b && b == c);
+    }
     /// Con qualunque ginocchio perso va giù e ci resta: niente mezze carcasse in piedi.
     #[test]
     fn mantice_la_carcassa_resta_giu() {

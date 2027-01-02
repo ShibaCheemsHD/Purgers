@@ -5,7 +5,7 @@
 mod sway;
 
 use super::flayed::{damp, flat};
-use super::mantice::{ARM, FILLS, LEGS, SHIN, STRIDE, Stance, REST, joints, mould, sized};
+use super::mantice::{ARM, Breath, FULL, LEGS, LIMP, SHIN, STRIDE, Stance, REST, joints, mould, sized};
 use super::voxel::{Grid, mat, raycast_world};
 use super::{G_DEBRIS, Body, DT, Ev, Group, Mode, Out, RAM, Rng, Shot, Snd, Target, World, wrap};
 use bevy::prelude::default;
@@ -81,8 +81,10 @@ const fn slot(side: usize, k: usize) -> usize {
 pub struct Bellows {
     pub id: u32,
     parts: Vec<Option<Body>>,
-    /// I sette gradi di pieno di ogni polmone: ognuno tiene i suoi buchi.
-    lungs: [Vec<Body>; 2],
+    /// Scolpiti pieni: quanto sono gonfi lo dice `Breath`.
+    lungs: [Body; 2],
+    /// Il respiro di ogni polmone, un passo fa e adesso.
+    puff: [[Breath; 2]; 2],
     pub pos: Vec3,
     /// Verso dove guarda: 0 = -z.
     pub way: f32,
@@ -117,10 +119,21 @@ fn smooth(x: f32) -> f32 {
 
 impl Bellows {
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.parts.iter().flatten().chain(self.lungs.iter().enumerate().filter_map(|(s, l)| l.get(self.fill(s))))
+        self.parts.iter().flatten().chain(&self.lungs)
     }
-    fn fill(&self, side: usize) -> usize {
-        self.how.level(side)
+    #[cfg(test)]
+    pub fn respiro(&self) -> Breath {
+        self.puff[1][0]
+    }
+    /// Quali pezzi si deformano, e come: il pezzo, e i bit per il suo `MeshTag`.
+    pub fn puffs(&self, alpha: f32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        [0, 1].into_iter().flat_map(move |odd| {
+            let (a, b) = (self.puff[0][odd], self.puff[1][odd]);
+            let mix = |a: f32, b: f32| a + (b - a) * alpha;
+            let now = Breath { full: mix(a.full, b.full), beat: mix(a.beat, b.beat), gust: mix(a.gust, b.gust) };
+            let cage = self.parts[slot(odd, 2)].as_ref().map(|c| (c.id, now.code(3)));
+            std::iter::once((self.lungs[odd].id, now.code(1 + odd as u32))).chain(cage)
+        })
     }
     pub fn ahead(&self) -> Vec3 {
         vec3(-self.way.sin(), 0.0, -self.way.cos())
@@ -151,12 +164,7 @@ impl Bellows {
         self.knee.iter().flatten().filter(|k| **k <= 0.0).count()
     }
     pub fn on_boil(&self, side: usize, k: usize) -> Vec3 {
-        let b = &self.lungs[side][self.fill(side)];
-        let (mut sum, mut n) = (Vec3::ZERO, 0.0);
-        for i in pustule(b, k) {
-            (sum, n) = (sum + b.grid.center(b.grid.cell_of(i)), n + 1.0);
-        }
-        if n > 0.0 { b.pose.transform_point(sum / n) } else { b.pose.translation }
+        self.lungs[side].pose.transform_point(self.puff[1][side].sore(side, k).0)
     }
     pub fn part(&self, k: usize) -> Option<&Body> {
         self.parts[k].as_ref()
@@ -205,24 +213,26 @@ impl Bellows {
             test(b, hit);
         }
         for (s, l) in self.lungs.iter().enumerate() {
-            // quale delle due si guarda dopo, dal punto colpito
-            if let Some(b) = l.get(self.fill(s)) {
-                test(b, Hit::Boil(s, 0));
+            let how = self.puff[1][s];
+            // le pustole prima, ognuna dov'è adesso
+            for k in (0..2).filter(|k| self.boil[s][*k] > 0.0) {
+                let (c, r) = how.sore(s, k);
+                let c = l.pose.transform_point(c) - o;
+                let (t, off) = (c.dot(d), c.length_squared() - c.dot(d).powi(2));
+                let t = t - (r * r - off).max(0.0).sqrt();
+                if off < r * r && t > 0.0 && t < best.map_or(max, |b| b.0) {
+                    best = Some((t, Hit::Boil(s, k), (d * t - c).normalize_or(-d), mat::HEART));
+                }
+            }
+            // la pelle: il raggio si piega come il polmone, e si prova su quello pieno
+            let back = l.pose.rotation.inverse();
+            let (at, way) = how.ray(s, back * (o - l.pose.translation), back * d);
+            let long = way.length();
+            if let Some(h) = l.grid.raycast(at, way / long, best.map_or(max, |b| b.0) * long) {
+                best = Some((h.t / long, Hit::Gut, l.pose.rotation * h.normal, l.grid.get(h.cell)));
             }
         }
-        best.map(|(t, hit, n, m)| {
-            let hit = match hit {
-                Hit::Boil(..) if m != mat::HEART => Hit::Gut,
-                Hit::Boil(s, _) => {
-                    let p = o + d * t;
-                    let near = |k: usize| self.on_boil(s, k).distance(p);
-                    Hit::Boil(s, (self.boil[s][0] <= 0.0 || self.boil[s][1] > 0.0 && near(1) < near(0)) as usize)
-                }
-                Hit::Shell(0) if m == mat::MAW => Hit::Gut,
-                h => h,
-            };
-            (t, hit, n, m)
-        })
+        best.map(|(t, hit, n, m)| (t, if matches!(hit, Hit::Shell(0)) && m == mat::MAW { Hit::Gut } else { hit }, n, m))
     }
     pub fn damage(&mut self, hit: Hit, at: Vec3, dir: Vec3, shot: &Shot, rng: &mut Rng, out: &mut Out) {
         if !self.alive || self.act == Act::Dying {
@@ -241,7 +251,7 @@ impl Bellows {
         self.flinch(dir, if shot.force > 4.5 { 0.6 } else if shot.heat > 0.0 { 0.0 } else { 0.05 });
         match hit {
             Hit::Boil(s, k) => {
-                let id = self.lungs[s][self.fill(s)].id;
+                let id = self.lungs[s].id;
                 out.ev.push(Ev::Dent { body: id, at, dir, deep: super::dent(shot.force) });
                 if self.boil[s][k] > 0.0 {
                     self.boil[s][k] -= of(BOIL);
@@ -272,16 +282,26 @@ impl Bellows {
             Hit::Shell(k) => chip(&mut self.parts[k], at, dir, shot, out),
         }
     }
+    /// Il polmone della carcassa: sgonfio davvero, con gli stessi buchi.
+    fn limp(&self, s: usize) -> Body {
+        let mut g = mould(LIMP + s).clone();
+        for k in (0..2).filter(|k| self.boil[s][*k] <= 0.0) {
+            let cells: Vec<usize> = pustule(&g, k).collect();
+            if !cells.is_empty() {
+                g.extract(&cells);
+            }
+        }
+        Body::new(self.lungs[s].id, g, self.lungs[s].pose)
+    }
     /// Una pustola scoppia: da lì il polmone perde aria, e il risucchio con lui.
     fn pop(&mut self, s: usize, k: usize, out: &mut Out) {
         self.boil[s][k] = 0.0;
         self.wince(s);
         let at = self.on_boil(s, k);
-        for b in &mut self.lungs[s] {
-            let cells: Vec<usize> = pustule(b, k).collect();
-            if !cells.is_empty() {
-                b.grid.extract(&cells);
-            }
+        let b = &mut self.lungs[s];
+        let cells: Vec<usize> = pustule(&b.grid, k).collect();
+        if !cells.is_empty() {
+            b.grid.extract(&cells);
         }
         splash(at, Vec3::Y, mat::HEART, 14, out);
         out.ev.push(Ev::Burst(at));
@@ -290,8 +310,8 @@ impl Bellows {
         out.ev.push(Ev::Sound(Snd::Steam, at, 1.6));
         let left = (self.breath() * 4.0) as usize;
         out.ev.push(Ev::Label(match left {
-            0 => "Polmoni sgonfi: il Mantice resta a petto aperto".into(),
-            n => format!("Pustola scoppiata: ne restano {n}"),
+            0 => "Lungs burst: its chest hangs open".into(),
+            n => format!("Pustule burst: {n} left"),
         }));
         // colto a metà del respiro lo perde
         if left == 0 || matches!(self.act, Act::Suck | Act::Hold) && self.boil[s] == [0.0; 2] {
@@ -377,8 +397,7 @@ impl Bellows {
 }
 
 /// I cubetti di una pustola: 0 = quella davanti.
-fn pustule(b: &Body, k: usize) -> impl Iterator<Item = usize> + '_ {
-    let g = &b.grid;
+fn pustule(g: &Grid, k: usize) -> impl Iterator<Item = usize> + '_ {
     let heart = move || g.solid().filter(|i| g.cells[*i] == mat::HEART);
     // le due stanno a più di due metri: il taglio è a metà del polmone, che ha l'origine nel suo snodo
     let cut = 1.55;
@@ -423,13 +442,14 @@ impl World {
         };
         let lungs = [0, 1].map(|odd| {
             let (_, pos, rot, _) = all[slot(odd, 1)];
-            FILLS.map(|k| make(k + odd, pos, rot, 1.0)).into_iter().collect::<Vec<_>>()
+            make(FULL + odd, pos, rot, 1.0)
         });
         let parts: Vec<_> = all.iter().enumerate().map(|(i, a)| (i < 2 || (i - 2) % SIDE != 1).then(|| make(a.0, a.1, a.2, a.3))).collect();
         self.bellows.push(Bellows {
             id: parts[0].as_ref().unwrap().id,
             parts,
             lungs,
+            puff: default(),
             pos: at,
             way,
             speed: 0.0,
@@ -485,7 +505,7 @@ impl World {
     pub(super) fn run_bellows(&mut self, out: &mut Out) {
         let mut all = std::mem::take(&mut self.bellows);
         for w in &mut all {
-            w.parts.iter_mut().flatten().chain(w.lungs.iter_mut().flatten()).for_each(|b| b.prev = b.pose);
+            w.parts.iter_mut().flatten().chain(&mut w.lungs).for_each(|b| b.prev = b.pose);
             if w.mode == Mode::Fight && w.alive {
                 self.run_bellow(w, out);
             }
@@ -591,13 +611,14 @@ impl World {
         }
         let vel = flat(w.pos - from) / DT;
         w.sway(&self.soil, vel, wrap(w.way - faced) / DT, off, out);
+        w.puff = [w.puff[1], [0, 1].map(|odd| w.how.breath(odd))];
         let all = self.pose_mantice(w.pos, w.way, w.how);
         for (i, (_, pos, rot, _)) in all.into_iter().enumerate() {
             let pose = Pose::from_parts(pos, rot);
             if let Some(b) = &mut w.parts[i] {
                 b.pose = pose;
             } else if i > 2 && (i - 2) % SIDE == 1 {
-                w.lungs[(i - 2) / SIDE].iter_mut().for_each(|b| b.pose = pose);
+                w.lungs[(i - 2) / SIDE].pose = pose;
             }
         }
         if w.act == Act::Dying && w.t > FALL {
@@ -862,11 +883,10 @@ impl World {
     /// Morto: si è già seduto sulle zampe; ora va giù tutto, tenuto insieme dalle sue giunture.
     fn sag_down(&mut self, w: &mut Bellows, out: &mut Out) {
         w.alive = false;
-        let full = [w.fill(0), w.fill(1)];
         let mut items = vec![];
         let mut place = [usize::MAX; 2 + 2 * SIDE];
         for (k, spot) in place.iter_mut().enumerate() {
-            let b = if k > 2 && (k - 2) % SIDE == 1 { Some(w.lungs[(k - 2) / SIDE].swap_remove(full[(k - 2) / SIDE])) } else { w.parts[k].take() };
+            let b = if k > 2 && (k - 2) % SIDE == 1 { Some(w.limp((k - 2) / SIDE)) } else { w.parts[k].take() };
             if let Some(b) = b {
                 *spot = items.len();
                 items.push((b.grid, b.pose));

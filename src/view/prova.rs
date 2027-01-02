@@ -1182,6 +1182,12 @@ pub fn plugin(app: &mut App) {
                             s.bellows[0].wind = 9.0;
                             return;
                         }
+                        // `--respiro`: un respiro intero, coi polmoni da vicino
+                        if std::env::args().any(|a| a == "--respiro") {
+                            s.spawn_bellows(p + d * 17.5, Mode::Fight);
+                            s.bellows[0].wind = 0.8;
+                            return;
+                        }
                         s.spawn_bellows(p + d * 42.0, Mode::Fight);
                         // una casa sulla sua strada, i compagni davanti, e un muro dietro cui ripararsi
                         let g = crate::sim::flora::Kind::House(0).grid(0);
@@ -4873,6 +4879,11 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                     let at = at.with_y(sim.soil.at(at) + 2.2);
                     let at = Transform::from_translation(at).looking_at(m.pos + Vec3::Y * 4.4 + m.ahead() * 0.8, Vec3::Y);
                     l.fixed = Some((at, 0.85));
+                }
+                if std::env::args().any(|a| a == "--respiro") {
+                    let at = m.pos - side * 11.5 + m.ahead() * (1.5 + 0.004 * f as f32);
+                    let at = at.with_y(sim.soil.at(at) + 5.2);
+                    l.fixed = Some((Transform::from_translation(at).looking_at(m.pos + Vec3::Y * 5.2 + m.ahead() * 0.2, Vec3::Y), 0.80));
                 }
                 if f % 30 == 0 {
                     println!("MANTICE {f}: respiro {turn} {:?} {:.1}s a {gap:.1} m, {:.1} m/s, pustole {:?}, vita {:.2}, ingoiati {}, chi gioca {:.0}", m.act, m.t, m.speed, m.boil, m.pool, m.eaten, sim.players[0].hp);
