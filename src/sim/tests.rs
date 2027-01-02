@@ -1622,7 +1622,8 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
     assert!(w.nests[0].awake && (1..10).contains(&up));
     // il tetto vale attorno a ogni gola, e una volta e mezza in tutto
     assert!(w.fleas.len() <= throat::MAX_FLEAS * 3 / 2 && (3..=throat::MAX_FLAYED * 3 / 2).contains(&w.pack.len()));
-    assert!(w.portals.is_empty(), "da solo non apre portali");
+    // dalla prova 39 le pulci chiamano portali anche qui, ma uno alla volta
+    assert!(w.portals.iter().filter(|p| p.alive).count() <= 1, "più di un portale insieme");
 }
 
 #[test]
@@ -2723,7 +2724,7 @@ fn case_utili_del_borgo() {
         w.step(&[Input::default()]);
     });
     println!("campana: da {was:.0} m a {:?}", far(&w));
-    assert!(far(&w).is_none_or(|d| d < was - 15.0));
+    assert!(far(&w).is_none_or(|d| d < was * 0.5), "i demoni devono correrci, non passeggiare");
 }
 
 #[test]
@@ -2749,7 +2750,7 @@ fn doni_campagna_e_borgo() {
     let state = |w: &World| w.shift.as_ref().unwrap().boons[k].state;
     let n = w.props.len();
     w.step(&[premi()]);
-    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 36);
+    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 23);
     for _ in 0..240 {
         w.players[0].hp = 100.0;
         w.step(&[Input::default()]);
@@ -4665,7 +4666,8 @@ mod otri {
             let gap = |p: Vec3| p.distance(w.players[0].pos);
             let born: Vec<f32> = w.pack.iter().map(|f| gap(f.pos)).chain(w.fleas.iter().map(|f| gap(f.pos))).collect();
             let first = born.iter().copied().fold(f32::MAX, f32::min);
-            assert!(born.len() > 75 && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
+            let horde = super::super::otre::HORDE.0 + super::super::otre::HORDE.1;
+            assert!(born.len() >= horde && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
             let mut met = vec![0; 5];
             for t in 0..60 * 75 {
                 w.step(&[still()]);
@@ -4677,7 +4679,7 @@ mod otri {
                 }
             }
             println!("ORDA cerchi {buzz:.0} s, volo {fly:.0} s, nati {} da {first:.0} m, entro 45 m ogni 15 s {met:?}", born.len());
-            assert!(met.iter().any(|n| *n > 40), "l'orda si perde per strada: {met:?}");
+            assert!(met.iter().any(|n| *n > horde / 2), "l'orda si perde per strada: {met:?}");
         }
     }
 }

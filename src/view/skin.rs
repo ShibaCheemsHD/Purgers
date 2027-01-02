@@ -22,7 +22,7 @@ pub const ROWS: usize = 79;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
-#[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
+#[derive(ShaderType, Clone, Copy, PartialEq, Debug, Default, Reflect)]
 pub struct Row {
     /// Colore; w ruvidezza.
     color: Vec4,
@@ -70,8 +70,10 @@ pub struct Surface {
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
     grain: Handle<Image>,
-    #[uniform(103)]
-    pub mood: Mood,
+    /// Luce e tempo (`Mood`). Sta in un posto a parte come le botte: col cielo che cambia si riscrive due volte al secondo, e dal
+    /// materiale farebbe rimandare alla scheda video tutta la scena.
+    #[storage(103, read_only, visibility(vertex, fragment))]
+    pub mood: Handle<ShaderBuffer>,
     #[storage(104, read_only, visibility(vertex, fragment))]
     pub dents: Handle<ShaderBuffer>,
     /// Di che cosa è fatto il terreno, casella per casella: solo per le zone.
@@ -118,11 +120,28 @@ pub struct Mood {
     /// x quanto tira il vento, y quanto è bagnato, zw verso dove va il vento.
     pub air: Vec4,
 }
+pub const MOOD: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("7c1f3a52-6a0e-4d7b-9a57-0d1f6be0a122");
+impl Mood {
+    pub fn sheet(&self) -> ShaderBuffer {
+        ShaderBuffer::new([self.dial, self.shade, self.lit, self.air].map(|v| v.to_array()).to_vec(), default())
+    }
+}
 impl Surface {
-    /// Cambia tavolozza e luce tenendo le trame. Con `only` tutto diventa di quella materia sola.
-    pub fn wear(&mut self, style: usize, mood: Mood, only: Option<u8>) {
+    /// Cambia tavolozza tenendo le trame. Con `only` tutto diventa di quella materia sola.
+    fn wear(&mut self, style: usize, only: Option<u8>) {
         self.table = std::array::from_fn(|m| row(only.unwrap_or(m as u8), style));
-        self.mood = mood;
+    }
+    /// Veste un materiale, e lo tocca solo se la tavolozza cambia davvero: toccarlo rimanda alla scheda video ogni cosa che lo porta.
+    pub fn dress(skins: &mut Assets<Skin>, h: &Handle<Skin>, style: usize, only: Option<u8>, more: fn(&mut Surface)) {
+        let Some(old) = skins.get(h) else { return };
+        let mut new = old.extension.clone();
+        new.wear(style, only);
+        more(&mut new);
+        if new.table != old.extension.table
+            && let Some(mut m) = skins.get_mut(h)
+        {
+            m.extension.table = new.table;
+        }
     }
     /// La carne della creatura enorme: il muscolo è bruno rosso, il tendine quasi bianco, e dentro è tutto più scuro dei
     /// nemici.
@@ -427,7 +446,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             ways: Ways::default(),
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
-            mood: default(),
+            mood: MOOD,
             dents: super::dent::NONE,
             paint: None,
             cause: None,
@@ -486,7 +505,7 @@ pub fn follow(mut news: MessageReader<AssetEvent<Skin>>, mats: Res<super::Mats>,
 }
 
 /// Tratto nero attorno a ogni oggetto.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+#[derive(Asset, TypePath, AsBindGroup, Clone, PartialEq, Debug, Default)]
 pub struct Ink {
     #[uniform(0)]
     pub ink: Vec4,
