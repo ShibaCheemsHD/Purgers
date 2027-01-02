@@ -332,11 +332,56 @@ fn door(p: Vec3, side: usize) -> Shape {
 
 /// Dove il polmone è appeso al bronco.
 const HILUM: Vec3 = Vec3::new(1.45, 5.7, 0.4);
-/// Le cinque coste di fuori: dove stano, e quanto è grande ognuna.
+/// Le cinque coste di fuori: dove stanno, e quanto è grande ognuna. Accanto alle due pustole lasciano più posto.
 const ROOT: Vec3 = Vec3::new(0.35, 7.1, 0.6);
-const STAVES: [(f32, [f32; 1]); 5] = [(-1.95, [0.90]), (-0.75, [1.10]), (0.55, [1.00]), (1.85, [0.80]), (3.05, [0.58])];
+const STAVES: [(f32, [f32; 1]); 5] = [(-2.05, [0.90]), (-1.00, [1.10]), (0.70, [1.00]), (1.65, [0.80]), (3.25, [0.58])];
+/// Quanto si aprono le coste: sgonfio, e in più da pieno.
+const OPEN: (f32, f32) = (-0.14, 0.50);
 /// Quanto le coste vanno all'indietro scendendo.
 const SWEEP: f32 = 0.42;
+/// L'asse di una costa.
+fn stave(k: usize) -> [Vec3; 3] {
+    let (z, [big]) = STAVES[k];
+    let c = back(z);
+    [c + vec3(0.20, -0.05, 0.0), c + vec3(5.1 * big, 1.35 * big, 0.55 * big), c + vec3(2.25 * big, -4.5 * big, SWEEP * 4.5 * big + 0.5)]
+}
+/// Il calco delle coste sul polmone pieno: negativo dove passa una costa, e da lì in fuori. La pelle sporge solo fra l'una e
+/// l'altra, o da gonfio le attraversava.
+fn imprint(p: Vec3) -> f32 {
+    static AXES: OnceLock<[[Vec3; 3]; 5]> = OnceLock::new();
+    let axes = AXES.get_or_init(|| std::array::from_fn(stave));
+    // le coste si aprono col pieno: il calco è di quando sono aperte
+    let p = Quat::from_rotation_z(-(OPEN.0 + OPEN.1)) * (p - ROOT) + ROOT;
+    let mut least = f32::MAX;
+    for (k, [a, b, c]) in axes.iter().enumerate() {
+        let (a, b, c, big) = (*a, *b, *c, STAVES[k].1[0]);
+        let on = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
+        const N: usize = 14;
+        let (mut best, mut u, mut from) = (f32::MAX, 0.0, a);
+        for i in 0..N {
+            let to = on((i + 1) as f32 / N as f32);
+            let e = to - from;
+            let f = ((p - from).dot(e) / e.length_squared()).clamp(0.0, 1.0);
+            let d = p.distance_squared(from + e * f);
+            if d < best {
+                (best, u) = (d, (i as f32 + f) / N as f32);
+            }
+            from = to;
+        }
+        if best > 9.0 {
+            continue;
+        }
+        let run = (b - a).lerp(c - b, u).normalize();
+        let edge = (a.lerp(c, 0.5) - b).normalize();
+        let edge = (edge - run * edge.dot(run)).normalize();
+        let q = p - on(u);
+        let slim = 1.0 - ((u - 0.35).max(0.0) / 0.65).powf(1.9) * 0.6;
+        let (w, t) = ((0.20 + 0.20 * big) * slim + 0.12, (0.12 + 0.10 * big) * slim * 1.15 + 0.12);
+        let past = if u >= 1.0 { q.dot(run).abs() - 0.15 } else { f32::MIN };
+        least = least.min((q.dot(edge) - w).max(q.dot(run.cross(edge)).abs() - t).max(past));
+    }
+    least
+}
 /// Un polmone, il destro: carne tesa fra le coste, non un sacco. Fra una costa e l'altra rientra, sotto pende a
 /// brandelli. `full` 0 = vuoto: stretto, a pieghe fonde. 1 = pieno: spinge fuori ed è tutto teso.
 fn lung(p: Vec3, full: f32) -> Shape {
@@ -378,6 +423,10 @@ fn lung(p: Vec3, full: f32) -> Shape {
     let raw = rough(p * vec3(0.9, 0.55, 0.9), 337) + 0.35 * rough(p * 2.6, 338);
     let rip = ((raw - 0.20) / 0.05).clamp(0.0, 1.0);
     let d = d + 0.11 * rip;
+    let d = if full > 0.5 && d < 0.4 { soft(d, -imprint(p), 0.10) } else { d };
+    // e si scansa dalla coscia e dallo sperone della spalla
+    let limbs = (p.distance(vec3(1.95, 3.85, 2.45)) - 1.30).min(cap(p, vec3(2.55, 5.0, -1.4), vec3(2.85, 7.0, -1.45), 0.45, 0.40));
+    let d = soft(d, -limbs, 0.15);
     let skin = if crease > 0.35 { mat::FLESH } else if rip > 0.4 { mat::MUSCLE } else { mat::SAIL };
     let mut o = (if d < 0.0 { skin } else { mat::AIR }, d);
     // il bronco che entra, ad anelli
@@ -401,25 +450,26 @@ pub struct Breath {
     pub gust: f32,
 }
 /// Il centro delle due pustole sul polmone pieno.
-pub(super) const SORES: [Vec3; 2] = [Vec3::new(3.412, 6.763, 0.362), Vec3::new(2.230, 5.400, 2.912)];
+pub(super) const SORES: [Vec3; 2] = [Vec3::new(3.411, 6.785, 0.312), Vec3::new(2.242, 5.402, 2.912)];
 impl Breath {
-    /// Quanto è pieno in quel punto: l'aria entra dal davanti e arriva in fondo per ultima. E l'onda delle boccate.
+    /// Quanto è pieno in quel punto: l'aria entra dal davanti e arriva in fondo per ultima. E l'onda delle boccate, che
+    /// tira solo in dentro: in fuori ci sono le coste.
     fn here(&self, c: Vec3) -> (f32, f32, f32) {
         let z = c.z - SWEEP * (7.6 - c.y).max(0.0);
         let u = ((z + 2.25) / 5.6).clamp(0.0, 1.0);
         let g = (self.full * 1.35 - 0.35 * u).clamp(0.0, 1.0);
-        (z, g, self.gust * (TAU * (self.beat - 0.8 * u)).sin())
+        (z, g, self.gust * ((TAU * (self.beat - 0.8 * u)).sin() - 1.0))
     }
     /// Il grosso del movimento, senza le pieghe: si sa disfare.
     fn bulk(g: f32, wave: f32) -> Vec3 {
-        vec3(0.49 + 0.59 * g + 0.06 * wave, 0.82 + 0.23 * g + 0.03 * wave, 0.94 + 0.10 * g)
+        vec3(0.47 + 0.53 * g + 0.06 * wave, 0.82 + 0.18 * g + 0.02 * wave, 0.97 + 0.03 * g)
     }
     fn skin(&self, c: Vec3) -> Vec3 {
         let (z, g, wave) = self.here(c);
         let near = 0.5 - 0.5 * (TAU * (z + 1.95) / 1.25).cos();
         let out = ((c.x - 0.35) / 2.2).clamp(0.0, 1.0);
         let out = out * out * (3.0 - 2.0 * out);
-        PIVOT + (c - PIVOT) * Self::bulk(g, wave) + vec3(out * near * (0.54 * g - 0.28), -0.55 * (1.0 - g) * out, 0.0)
+        PIVOT + (c - PIVOT) * Self::bulk(g, wave) + vec3(-0.26 * out * near * (1.0 - g), -0.55 * (1.0 - g) * out, 0.0)
     }
     /// Dove va un punto del polmone destro, nelle coordinate del modello.
     pub fn shift(&self, c: Vec3) -> Vec3 {
@@ -454,6 +504,12 @@ impl Breath {
         let into = |p: Vec3| (((p * side(odd) + HILUM) - PIVOT) / far + PIVOT - HILUM) * side(odd);
         (into(o), into(o + d) - into(o))
     }
+    /// La gerla destra si apre una costa dopo l'altra (`swell` negli shader): qui si torna indietro.
+    #[cfg(test)]
+    pub fn unfan(&self, q: Vec3) -> Vec3 {
+        let (_, g, wave) = self.here(q + vec3(0.0, 7.1, 0.6));
+        Quat::from_rotation_z(-(OPEN.1 * (g - self.full) + 0.02 * wave)) * q
+    }
     /// Il respiro chiuso nei bit liberi del `MeshTag`. `kind`: 1 e 2 polmone destro e sinistro, 3 gerla.
     pub fn code(&self, kind: u32) -> u32 {
         let whole = |x: f32, n: u32| (x.clamp(0.0, 1.0) * n as f32).round() as u32;
@@ -469,11 +525,6 @@ fn side(odd: usize) -> Vec3 {
 /// basso. Girano attorno alla spina per lasciarlo gonfiare.
 fn basket(p: Vec3) -> Shape {
     let mut o = (mat::AIR, 0.4);
-    let stave = |k: usize| {
-        let (z, [big]) = STAVES[k];
-        let c = back(z);
-        [c + vec3(0.20, -0.05, 0.0), c + vec3(5.1 * big, 1.35 * big, 0.55 * big), c + vec3(2.25 * big, -4.5 * big, SWEEP * 4.5 * big + 0.5)]
-    };
     for k in 0..STAVES.len() {
         let [a, b, c] = stave(k);
         let big = STAVES[k].1[0];
@@ -686,7 +737,7 @@ impl World {
             let open = Quat::from_axis_angle(PIN * vec3(1.0, s, s), -2.10 * (how.gape + how.doors[odd]));
             all.push((1 + odd, on(side(HINGE)), lean * open, 1.0));
             all.push((FULL + odd, on(side(HILUM)), lean, 1.0));
-            all.push((7 + odd, on(side(ROOT)), lean * Quat::from_rotation_z(s * (0.30 * how.full * (1.0 - how.flat[odd]) - 0.22 + how.cages[odd])), 1.0));
+            all.push((7 + odd, on(side(ROOT)), lean * Quat::from_rotation_z(s * (OPEN.0 + OPEN.1 * how.full * (1.0 - how.flat[odd]) + how.cages[odd])), 1.0));
             for (n, (hip, rest, big, bend)) in LEGS.into_iter().enumerate() {
                 // passo da elefante: una zampa per volta
                 let t = (w + 0.25 * n as f32 + 0.5 * odd as f32).rem_euclid(1.0);

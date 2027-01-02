@@ -458,20 +458,20 @@ fn breath(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
     let z = c.z - 0.42 * max(7.6 - c.y, 0.0);
     let u = clamp((z + 2.25) / 5.6, 0.0, 1.0);
     let g = clamp(how.x * 1.35 - 0.35 * u, 0.0, 1.0);
-    return vec3<f32>(z, g, how.z * sin(6.2831853 * (how.y - 0.8 * u)));
+    return vec3<f32>(z, g, how.z * (sin(6.2831853 * (how.y - 0.8 * u)) - 1.0));
 }
 fn bulk(b: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(0.49 + 0.59 * b.y + 0.06 * b.z, 0.82 + 0.23 * b.y + 0.03 * b.z, 0.94 + 0.10 * b.y);
+    return vec3<f32>(0.47 + 0.53 * b.y + 0.06 * b.z, 0.82 + 0.18 * b.y + 0.02 * b.z, 0.97 + 0.03 * b.y);
 }
 fn membrane(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
     let b = breath(c, how);
     let near = 0.5 - 0.5 * cos(6.2831853 * (b.x + 1.95) / 1.25);
     let off = smoothstep(0.0, 1.0, (c.x - 0.35) / 2.2);
-    return PIVOT + (c - PIVOT) * bulk(b) + vec3<f32>(off * near * (0.54 * b.y - 0.28), -0.55 * (1.0 - b.y) * off, 0.0);
+    return PIVOT + (c - PIVOT) * bulk(b) + vec3<f32>(-0.26 * off * near * (1.0 - b.y), -0.55 * (1.0 - b.y) * off, 0.0);
 }
 fn lung(c: vec3<f32>, how: vec3<f32>) -> vec3<f32> {
     var to = membrane(c, how);
-    var sores = array<vec3<f32>, 2>(vec3<f32>(3.412, 6.763, 0.362), vec3<f32>(2.230, 5.400, 2.912));
+    var sores = array<vec3<f32>, 2>(vec3<f32>(3.411, 6.785, 0.312), vec3<f32>(2.242, 5.402, 2.912));
     for (var k = 0; k < 2; k++) {
         let s = sores[k];
         let b = breath(s, how);
@@ -490,7 +490,7 @@ fn swell(p: vec3<f32>, tag: u32) -> vec3<f32> {
         let s = select(-1.0, 1.0, p.x >= 0.0);
         let q = vec3<f32>(p.x * s, p.yz);
         let b = breath(vec3<f32>(q.x, q.y + 7.1, q.z + 0.6), how);
-        let a = 0.30 * (b.y - how.x) + 0.05 * b.z;
+        let a = 0.50 * (b.y - how.x) + 0.02 * b.z;
         return vec3<f32>((q.x * cos(a) - q.y * sin(a)) * s, q.x * sin(a) + q.y * cos(a), q.z);
     }
     let s = vec3<f32>(select(1.0, -1.0, kind == 2u), 1.0, 1.0);

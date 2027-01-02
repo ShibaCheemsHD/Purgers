@@ -125,6 +125,10 @@ impl Bellows {
     pub fn respiro(&self) -> Breath {
         self.puff[1][0]
     }
+    #[cfg(test)]
+    pub fn lung(&self, odd: usize) -> Pose {
+        self.lungs[odd].pose
+    }
     /// Quali pezzi si deformano, e come: il pezzo, e i bit per il suo `MeshTag`.
     pub fn puffs(&self, alpha: f32) -> impl Iterator<Item = (u32, u32)> + '_ {
         [0, 1].into_iter().flat_map(move |odd| {
