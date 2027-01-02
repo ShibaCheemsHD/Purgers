@@ -2,6 +2,7 @@
 mod afar;
 mod angel;
 mod bench;
+mod birth;
 mod board;
 mod burst;
 mod chart;
@@ -506,7 +507,7 @@ impl Plugin for ViewPlugin {
             Update,
             (
                 ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
-                ((launch::leave, launch::petals, launch::scope).chain(), pace::mark::<1>).chain(),
+                ((birth::run, launch::leave, launch::petals, launch::scope).chain(), pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
                 ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse, launch::show).chain(), pace::mark::<3>).chain(),
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
