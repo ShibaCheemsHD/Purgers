@@ -1133,6 +1133,10 @@ impl Own {
         let fight = if shown == Arm::Boiler { strain.max(0.0) } else { hose * spool.warm * (1.0 - 0.6 * aim) };
         let buzz = vec3((c.now * 91.0).sin(), (c.now * 103.0).cos(), (c.now * 77.0).sin()) * 0.0022 * hose * spool.warm;
         gun.translation += buzz + vec3(0.0, 0.012, 0.030) * hose * spool.warm;
+        if shown == Arm::Mixer {
+            // spruzzando la si abbassa contro il fianco: il tamburo copriva proprio il getto
+            gun.translation += vec3(0.035, -0.085, 0.0) * spool.warm * (1.0 - aim);
+        }
         let stray = vec3((c.now * 2.9).sin() + 0.5 * (c.now * 4.7).sin(), (c.now * 3.7).cos() + 0.4 * (c.now * 6.1).sin(), 0.0);
         gun.translation += stray * vec3(0.026, 0.018, 0.0) * fight;
         gun.rotation = Quat::from_euler(EulerRot::YXZ, stray.x * -0.050 * fight, stray.y * 0.030 * fight, stray.x * 0.060 * fight) * gun.rotation;

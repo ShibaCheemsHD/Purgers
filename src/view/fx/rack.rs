@@ -239,7 +239,7 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
             for j in 0..5 {
                 let t = j as f32 / 5.0;
                 let (old, own) = (b.1 + (c.1 - b.1) * t, b.2 + (c.2 - b.2) * t);
-                let fat = (0.060 + 0.022 * (own * 1.3).sin() + 0.016 * (own * 2.9).sin()) * (1.0 - old / 0.42);
+                let fat = (0.085 + 0.034 * (own * 1.3).sin() + 0.024 * (own * 2.9).sin()) * (1.0 - old / 0.55) * (0.45 + 9.0 * old).min(1.0);
                 if fat > 0.008 {
                     let p = ((b.0 * 2.0) + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
                     line.push((p, fat));
@@ -271,7 +271,7 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
                 let (turn, far) = (own(2) * TAU, own(3).sqrt());
                 let off = (side * turn.cos() + up * turn.sin()) * far * (0.015 + 0.75 * old);
                 // grosse quelle in mezzo, minute quelle che scappano di lato
-                let fat = (0.018 + 0.042 * own(4) * own(4)) * (1.25 - 0.6 * far) * (0.75 + 1.1 * old).min(1.35);
+                let fat = (0.026 + 0.066 * own(4) * own(4)) * (1.25 - 0.6 * far) * (0.75 + 1.1 * old).min(1.35);
                 let long = (0.26 + 0.42 * own(5)) * (1.0 - 0.5 * old).max(0.5);
                 let (q, tail) = (p + off, go * long + off * 0.25);
                 s.cord(&[(q - tail * 0.6, 0.003), (q, fat * 0.65), (q + tail * 0.25, fat), (q + tail * 0.38, fat * 0.7), (q + tail * 0.42, 0.003)], false, mat::PLASTER_C);
@@ -394,6 +394,22 @@ pub fn alive(time: Res<Time>, view: Res<View>, mut look: ResMut<Look>, mut cloud
         }
     }
 
+    // ---- la colata della Betoniera: sul labbro la malta ribolle, schizza di lato e sgocciola
+    if arm == Arm::Mixer && look.spool.run > 0.0 {
+        let wet = vec4(0.56, 0.52, 0.45, 1.0);
+        b.owed += dt * 75.0;
+        while b.owed >= 1.0 {
+            b.owed -= 1.0;
+            let vel = ahead * (9.0 + 12.0 * c.r()) + c.s() * 1.5 + Vec3::Y * 0.6 + p.vel;
+            let (off, size) = (c.s() * 0.035 * small, 0.010 + 0.026 * c.r() * c.r());
+            drip(c, from + off, vel, size, wet);
+        }
+        if c.r() < dt * 20.0 {
+            let vel = ahead * 5.0 + c.s() * 0.6;
+            c.smoke(from + ahead * 0.3, vel, 0.30, 0.45, wet * vec4(1.0, 1.0, 1.0, 0.35));
+        }
+    }
+
     // ---- le altre
     let since = p.since_shot;
     let chance = |c: &mut Cloud, rate: f32| c.r() < dt * rate;
@@ -423,10 +439,10 @@ pub fn alive(time: Res<Time>, view: Res<View>, mut look: ResMut<Look>, mut cloud
         }
         // gli scarichi sbuffano a ogni colpo, uno per parte
         Arm::Jack if spots.len() == 2 && p.kit.rack.blows > b.blows => {
-            let (at, up) = (spots[(p.kit.rack.blows % 2) as usize], Vec3::Y * 1.5 - ahead * 0.9);
-            for _ in 0..5 {
-                let (vel, size) = (up * (0.5 + 0.8 * c.r()) + c.s() * 0.35 + p.vel, (0.012 * small, (0.055 + 0.05 * c.r()) * small));
-                b.all.push(Tongue { at, vel, age: 0.0, life: 0.20 + 0.16 * c.r(), size, color: vec4(0.50, 0.46, 0.40, 1.0), seed: c.r(), left: 9.0, solid: false });
+            let (at, up) = (spots[(p.kit.rack.blows % 2) as usize], Vec3::Y * 0.55 - ahead * 0.35);
+            for _ in 0..6 {
+                let (vel, size) = (up * (0.4 + 0.8 * c.r()) + c.s() * 0.16 + p.vel, (0.012 * small, (0.040 + 0.035 * c.r()) * small));
+                b.all.push(Tongue { at, vel, age: 0.0, life: 0.18 + 0.14 * c.r(), size, color: vec4(0.80, 0.74, 0.64, 0.75), seed: c.r(), left: 9.0, solid: false });
             }
         }
         // il metallo nel crogiolo sfrigola, e a ogni pugno ne scappa via qualche goccia

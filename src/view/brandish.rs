@@ -260,8 +260,8 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
             ([vec3(0.28, -0.36, -0.62), vec3(0.20, 0.16, -0.22)], hill(u, 0.60, 0.74, 0.84, 1.0)),
         ],
         Arm::Seraph if u > 0.0 => vec![
-            ([vec3(0.15, -0.36, -0.74), vec3(0.50, 0.26, 0.30)], hill(u, 0.0, 0.18, 0.66, 0.86)),
-            ([vec3(0.15, -0.42, -0.74), vec3(0.50, 0.18, 0.34)], hill(u, 0.44, 0.52, 0.55, 0.66)),
+            ([vec3(0.15, -0.32, -0.76), vec3(0.50, 0.26, 0.30)], hill(u, 0.0, 0.18, 0.66, 0.86)),
+            ([vec3(0.15, -0.38, -0.76), vec3(0.50, 0.18, 0.34)], hill(u, 0.44, 0.52, 0.55, 0.66)),
         ],
         Arm::Storm if u > 0.0 => vec![([vec3(0.14, -0.17, -0.52), vec3(0.34, 0.22, 0.10)], hill(u, 0.0, 0.16, 0.80, 0.98))],
         Arm::Eclipse if u > 0.0 => vec![
@@ -331,7 +331,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32, spool: Spool) -> Moves {
             if !shown {
                 parts[2] = gone(parts[2]);
             }
-            let heave = vec3(0.16 * hill(u, 0.42, 0.50, 0.53, 0.64) + 0.10 * spool.warm, 0.16 * o.left.1, 0.0);
+            let heave = vec3(0.16 * hill(u, 0.42, 0.50, 0.53, 0.64) + 0.03 * spool.warm, 0.16 * o.left.1, 0.0);
             Moves { heave, look: hill(u, 0.02, 0.16, 0.55, 0.75), parts, ..o }
         }
         Arm::Seraph => {
@@ -360,7 +360,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32, spool: Spool) -> Moves {
             // un'ampolla nuova, avvitata sopra
             let push = span(u, 0.44, 0.52);
             let top = vec3(0.0, 0.300 - 0.060 * push, 0.055);
-            let turn = Quat::from_rotation_y(1.2 * span(u, 0.52, 0.64));
+            let turn = Quat::from_rotation_y(-0.9 * span(u, 0.52, 0.64));
             // presa di fianco, dal basso: di sopra il dorso della mano copriva mezzo schermo e l'ampolla con lui
             let hand = lay(top + turn * vec3(-0.055, 0.02, 0.0), turn * vec3(1.0, -0.1, 0.0), vec3(0.1, 0.75, -0.65), -1.0);
             let (o, shown) = fetch(hand, 2, vec3(0.0, 0.03, 0.0), 0.66);

@@ -717,6 +717,13 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let k = smoothstep(cut, cut + 0.03, body);
             if (k <= 0.0) { discard; }
             let t = clamp((body - cut) / 0.6, 0.0, 1.0);
+            if (in.color.a < 0.9) {
+                // vapore: due tinte piatte, senza segno nero, e si dirada
+                let lit = 0.55 + 0.45 * step(0.34, t + uv.y * 0.25);
+                let thin = k * in.color.a * (1.0 - age);
+                o = vec4<f32>(c * (sheet.gold.rgb * 0.45 + sheet.air.rgb) * lit * thin, thin);
+                break;
+            }
             let warm = 1.0 - smoothstep(0.02, 0.50, age);
             let w = t * 0.62 + warm * 0.36 + (f - 0.5) * 0.34;
             let v = 0.10 + 0.28 * step(0.22, w) + 0.26 * step(0.46, w) + 0.30 * step(0.80, w);
