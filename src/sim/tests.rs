@@ -7087,6 +7087,11 @@ fn trasformati_ognuno_a_modo_suo() {
     w.players[0].yaw = PI;
     run(&mut w, 5.0);
     assert!(w.kills == 1, "il tornado non ci è arrivato");
+    // dieci secondi interi, poi si spegne
+    run(&mut w, 3.8);
+    assert!(w.miracles.casts[0].burning().is_some_and(|b| b.0 > 9.0 && b.0 < 10.0), "{:?}", w.miracles.casts[0].burning());
+    run(&mut w, 3.0);
+    assert!(w.miracles.casts.is_empty());
     // il Raggio tiene occupate le mani per cinque secondi, e gira meno in fretta di chi lo tiene
     let mut w = blest(Wonder::Ray);
     cast(&mut w, vec3(0.0, 1.0, -12.0), 1.2);

@@ -3425,6 +3425,13 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let t = (g - CLICK) as f32 / 60.0;
                 target = me + Quat::from_rotation_y(0.55 * (t * 1.1).sin()) * vec3(0.0, 0.4, -12.0);
             }
+            if let Some(at) = v.sim.miracles.casts.iter().find(|c| gilt() && c.burning().is_some_and(|b| b.0 > 0.0)).and_then(|c| match c.acts.first()?.form {
+                crate::sim::miracle::Form::Pillar { at, .. } => Some(at),
+                _ => None,
+            }) {
+                // il tornado va dove vuole: lo si segue
+                target = at + Vec3::Y * 3.0;
+            }
             static LAST: std::sync::Mutex<Option<(u32, Vec3)>> = std::sync::Mutex::new(None);
             if let Some(b) = v.sim.balls.first() {
                 // la Valanga la si segue con lo sguardo, e si resta lì a vedere lo scoppio
