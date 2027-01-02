@@ -630,7 +630,7 @@ pub const INKED: usize = 7;
 
 /// La pelle nera di un oggetto; segue la sua mesh.
 #[derive(Component)]
-pub struct Line(Entity);
+pub struct Line(pub Entity);
 /// Oggetto che non va contornato.
 #[derive(Component)]
 pub struct Bare;
@@ -652,7 +652,8 @@ pub const OWN: u32 = ANGEL + 32;
 /// In più per Macina e Aquilone: nemici come gli altri, ma con l'osso e la carne loro (`beast` in skin.wesl non li prende).
 pub const TITAN: u32 = 16;
 /// In più per chi ha la carne degli altri ma è alto come una casa: chiazze più grandi, viste da più lontano.
-pub const HUGE: u32 = 32;
+/// Non 32, che è di `OWN`: passerebbe davanti ai muri. I bit dall'ottavo in su sono del respiro (`mantice::Breath::code`).
+pub const HUGE: u32 = 128;
 
 /// La forma più semplice su cui passa il tratto, per chi ne ha una.
 #[derive(Component)]
@@ -686,7 +687,7 @@ pub fn outline(
             cmd.entity(l.0).insert(mesh.clone());
         } else {
             let tag = tag.map_or(0, |t| t.value);
-            let far = super::within(if tag == 1 { REACH_FOE } else { REACH });
+            let far = super::within(if tag & 15 == 1 { REACH_FOE } else { REACH });
             let l = cmd.spawn((mesh.clone(), MeshMaterial3d(nib.0.clone()), MeshTag::new(tag), NotShadowCaster, show, far, ChildOf(e))).id();
             cmd.entity(e).insert(Line(l));
         }

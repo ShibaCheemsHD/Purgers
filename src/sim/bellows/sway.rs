@@ -225,14 +225,15 @@ impl Bellows {
                 Aim {
                     plant: 1.0,
                     gape: [0.0, 9.0].map(|k| 1.0 + (0.010 + 0.022 * more) * noise(k) + 0.03 * late),
-                    full: ramp(t, 0.0, SUCK * 0.85) * (0.92 + 0.08 * late),
+                    // una boccata dopo l'altra, fino all'ultimo: ognuna spinge e cede appena, e non c'è un momento in cui è già pieno
+                    full: ((t / SUCK).min(1.0) * 0.97 - 0.022 * (t * TAU * 1.15).sin() * (t / 0.4).min(1.0)).max(0.0),
                     down: 0.10 + 0.07 * beat,
                     pitch: 0.05 + 0.035 * beat,
                     roll: 0.035 * (t * 2.3).sin(),
                     kick: 0.30 + (0.10 + 0.16 * more) * beat,
                     nod: 0.10 - 0.09 * late,
                     look: turn.look + 0.05 * noise(4.0) * more,
-                    cage: 0.12 * late + 0.10 * more,
+                    cage: 0.07 * late + 0.10 * more,
                     yaw: turn.yaw * 1.6,
                     stiff: 1.8,
                 }
@@ -432,7 +433,8 @@ impl Bellows {
             s.doors[i].x = s.doors[i].x.min(1.14);
             s.cages[i].v += 0.45 * k * roll - 0.16 * bob;
             s.cages[i].go(to.cage, 2.2, 0.28);
-            s.cages[i].x = s.cages[i].x.clamp(-0.34, 0.45);
+            // piene tengono: più si è gonfiato, meno possono stringersi, o schiaccerebbero il polmone
+            s.cages[i].x = s.cages[i].x.clamp(-0.30 * (1.0 - self.how.full).max(0.0), 0.45);
             // un polmone bucato si svuota a scatti, e resta floscio
             let left = self.boil[i].iter().filter(|b| **b > 0.0).count() as f32 / 2.0;
             s.leak[i] = (s.leak[i] - DT).max(0.0);
@@ -458,6 +460,17 @@ impl Bellows {
         let h = &mut self.how;
         h.plant += (to.plant - h.plant) * quick;
         h.full += (to.full - h.full) * quick;
+        // le boccate corrono lungo i polmoni; trattenendo tremano, soffiando sbattono
+        let (pace, gust) = match self.act {
+            Act::Suck => (1.15, 0.45 + 0.55 * ramp(self.t, 0.0, SUCK * 0.6)),
+            Act::Hold => (7.0, 0.30),
+            Act::Blast => (5.0, 0.80 * (1.0 - ramp(self.t, 0.3, 1.0))),
+            Act::Gasp => (1.9, 0.5),
+            Act::Dying => (0.8, 0.3 * (1.0 - ramp(self.t, 0.2, 1.2))),
+            _ => (0.34, 0.18),
+        };
+        h.gust += (gust - h.gust) * damp(3.0, DT);
+        h.beat += pace * DT;
         h.gape = 0.5 * (s.doors[0].x + s.doors[1].x);
         h.doors = s.doors.map(|d| d.x - h.gape);
         h.cages = s.cages.map(|c| c.x);
