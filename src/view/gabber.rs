@@ -59,17 +59,19 @@ impl Grid {
         // solo i bassi, e la loro forza duecento volte al secondo
         const HZ: f32 = 200.0;
         let k = 1.0 - (-TAU * 120.0 / rate).exp();
-        let (mut a, mut b, mut sum, mut n, mut next) = (0.0f32, 0.0f32, 0.0f32, 0usize, rate / HZ);
+        // in doppia precisione: dopo tre minuti i campioni sono milioni, e mezzo campione perso a ogni giro sposta il tempo
+        let each = rate as f64 / HZ as f64;
+        let (mut a, mut b, mut sum, mut n, mut next) = (0.0f32, 0.0f32, 0.0f32, 0u64, each);
         let mut low = vec![];
         for x in mono {
             a += (x - a) * k;
             b += (a - b) * k;
             sum += b * b;
             n += 1;
-            if n as f32 >= next {
+            if n as f64 >= next {
                 low.push((1.0 + 400.0 * (sum / (rate / HZ)).sqrt()).ln());
                 sum = 0.0;
-                next += rate / HZ;
+                next += each;
             }
         }
         if low.len() < 400 {
@@ -493,6 +495,31 @@ mod tests {
             assert!((off * t).abs() < 0.02, "{bpm}: fuori di {:.3} s", off * t);
             assert!(g.force(g.beat(10.0)) > 0.8 && g.force(g.beat(29.0)) < 0.2, "{bpm}: la pausa non si sente");
             assert!(g.drops.iter().any(|k| (g.time(*k as f32) - 34.0).abs() < 1.5), "{bpm}: {:?}", g.drops);
+        }
+    }
+    /// Il brano vero che c'è in `music/`: a mano, perché non sta nel repository.
+    #[test]
+    #[ignore]
+    fn brano_vero() {
+        let s = open(&shelf()[0]).expect("nessun brano in music/");
+        let g = &s.grid;
+        println!("{} a {:.3}, primo {:.3}, riparte {:?}", s.name, g.bpm, g.first, g.drops.iter().map(|k| g.time(*k as f32)).collect::<Vec<_>>());
+        // pezzo per pezzo: di quanto la cassa sta fuori dalla griglia
+        let (r, t) = (s.rate as f64, 60.0 / g.bpm as f64);
+        for c in 0..(s.pcm.len() as f64 / r / 10.0) as usize {
+            let (mut z, mut a, mut b, mut old) = (Vec2::ZERO, 0.0f32, 0.0f32, 0.0f32);
+            for i in (c as f64 * 10.0 * r) as usize..((c + 1) as f64 * 10.0 * r) as usize {
+                a += (s.pcm[i][0] as f32 / 32768.0 - a) * 0.017;
+                b = b.max(a.abs()) * 0.9995;
+                if i % 220 == 0 {
+                    let u = ((i as f64 / r - g.first as f64) / t).rem_euclid(1.0) as f32;
+                    z += Vec2::from_angle(u * TAU) * (b - old).max(0.0);
+                    old = b;
+                }
+            }
+            let m = g.beat(c as f32 * 10.0 + 5.0) as usize;
+            let hard = (m..m + 1).map(|k| g.force(k as f32)).sum::<f32>();
+            println!("{:>4} s  fuori di {:+.3} s  forza {:.2}  picchia {:.2}", c * 10, z.to_angle() / TAU * t as f32, z.length(), hard);
         }
     }
     /// Nessun osso stirato, nessun piede sotto terra, nessuno strappo tra un fotogramma e l'altro.
