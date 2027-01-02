@@ -2030,25 +2030,13 @@ mod turno {
     }
 
     #[test]
-    fn nel_deposito_si_cammina_e_ci_si_butta() {
+    fn nel_deposito_niente_cade() {
         let mut w = World::depot(1);
         idle(&mut w, 60);
         for (k, p) in w.props.iter().enumerate() {
             let c = p.check();
             assert!(c.loose.is_empty() && c.crushed.is_empty(), "cade {k}: {} {}", c.loose.len(), c.crushed.len());
         }
-        // camminando si urta il bordo della botola, saltando ci si finisce dentro
-        for _ in 0..240 {
-            w.step(&[Input { mv: Vec2::new(-0.08, 1.0), ..Default::default() }]);
-        }
-        assert!(!w.leapt(), "ci è caduto camminando: {:?}", w.players[0].pos);
-        for k in 0..120 {
-            w.step(&[Input { mv: Vec2::new(0.0, 1.0), jump: k == 5, ..Default::default() }]);
-            if w.leapt() {
-                return;
-            }
-        }
-        panic!("non riesce a buttarsi: {:?}", w.players[0].pos);
     }
 
     /// Una zona intera giocata dal giocatore automatico: niente crash, e il passo resta sotto controllo.

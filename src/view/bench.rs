@@ -103,7 +103,7 @@ pub fn all(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             p,
             62.0,
             853.0,
-            &[("ENTER", "open the page"), ("1-4", "put it in that seat"), ("ESC", "back to the depot")],
+            &[("ENTER", "open the page"), ("1-4", "put it in that seat"), ("ESC", "back to the cathedral")],
         );
     });
 }

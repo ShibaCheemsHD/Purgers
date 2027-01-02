@@ -1374,8 +1374,8 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
     let (title, task): (String, String) = match (flow.stage, &sim.shift) {
         (Stage::Depot, _) => {
             match flow.errand() {
-                Some(what) => (what, format!("{}. {}. Jump down the hatch", flow.zone.goal().name(), flow.sky())),
-                None => ("Depot".into(), format!("Pick a mission at the war table. {} obols, {} medals", flow.ledger.bank, flow.ledger.medals)),
+                Some(what) => (what, format!("{}. {}. Walk onto the map and drop", flow.zone.goal().name(), flow.sky())),
+                None => ("Cathedral".into(), format!("Pick a mission on the war map, under the dome. {} obols, {} medals", flow.ledger.bank, flow.ledger.medals)),
             }
         }
         (Stage::Shift, Some(s)) => match s.phase {
@@ -1399,7 +1399,7 @@ fn goals(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player, b: &mut Brief, dt: 
     let called = sim.shift.as_ref().is_some_and(|s| matches!(s.phase, Phase::Called(_) | Phase::Here(_)));
     let stay = new && !called || flow.stage == Stage::Depot;
     let at = b.mandate.pull(stay, 6.0, dt);
-    c.keep(Tag::Mandate, at > 0.0 && flow.sheet != super::flow::Sheet::Table);
+    c.keep(Tag::Mandate, at > 0.0 && flow.sheet != super::flow::Sheet::Table && !flow.walk);
     slide(c, Tag::Mandate, at, vec2(-330.0, 0.0));
     c.keep(Tag::NestDots, flow.stage == Stage::Shift);
     for k in 0..NESTS {
@@ -1618,7 +1618,8 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
-            Some(Stop::Map) => (true, "Zone table", "See where you are going, pick the level or another zone"),
+            Some(Stop::Map) if flow.here().is_some() => (true, "Drop here", "Or walk onto another mission"),
+            Some(Stop::Map) => (true, "Rise to the dome", "See the whole war from above, and choose"),
             Some(Stop::Rack) => (true, "Weapon rack", "What each weapon does, and its mods"),
             Some(Stop::Altar) => (true, "Miracle bench", "Choose the four to carry, and unlock more"),
             Some(Stop::Range) => (true, "Test range", "Still enemies, nests, and every miracle to try with B"),
@@ -1678,7 +1679,7 @@ fn tips(
             flow.stage == Stage::Depot,
             flow.toured,
             format!(
-                "Use the table, rack and miracle bench with {}. When you are ready, jump down the hatch",
+                "Weapons and miracles are in the chapels: use them with {}. The war is on the floor under the dome",
                 k(Do::Use)
             ),
         ),

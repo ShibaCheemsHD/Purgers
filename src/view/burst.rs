@@ -151,6 +151,8 @@ pub struct Cloud {
     pub air: super::volume::Air,
     /// Le nuvole aggiunte adesso bruciano d'oro, col tratto bruno: solo per i miracoli. Chi lo accende poi lo spegne.
     pub gold: bool,
+    /// Ciò che si aggiunge adesso è in miniatura: dov'è l'origine, e quanto è piccolo. Chi lo accende poi lo spegne.
+    pub lens: Option<(Vec3, f32)>,
 }
 pub fn rgb(hex: u32, k: f32) -> Vec4 {
     let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
@@ -177,6 +179,9 @@ impl Cloud {
     pub fn add(&mut self, mut m: Mote) {
         if !m.at.is_finite() || !m.vel.is_finite() {
             return;
+        }
+        if let Some((at, s)) = self.lens {
+            (m.at, m.vel, m.size, m.fall) = (at + m.at * s, m.vel * s, (m.size.0 * s, m.size.1 * s), m.fall * s);
         }
         m.seed = self.r();
         if Self::stain(m.kind) {

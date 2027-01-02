@@ -153,6 +153,10 @@ pub struct Flow {
     pub front: Front,
     /// Un comando dato da una prova automatica, come se l'avesse scelto chi gioca.
     pub force: Option<Act>,
+    /// La missione è scelta e confermata: si parte.
+    pub launch: bool,
+    /// Si cammina sulla mappa della guerra: le scritte stanno attorno a chi cammina.
+    pub walk: bool,
     pub spoils: f32,
     /// Il mazzo con cui si è entrati al campo prova, dove si prova anche ciò che non si possiede.
     kept: Option<Deck>,
@@ -185,6 +189,8 @@ impl Flow {
             front: Front::new(if scripted { zone_seed } else { next_seed(now) }),
             spoils: 1.0,
             force: None,
+            launch: false,
+            walk: false,
             kept: None,
             keeps: !scripted,
             picked: 0.0,
@@ -543,7 +549,7 @@ pub fn run(
                 flow.go(Stage::Depot);
                 if told {
                     // davanti al tavolo, già aperto
-                    let at = depot::stop(Stop::Map) + Vec3::Z * 1.9;
+                    let at = depot::BACK;
                     let p = &mut view.sim.players[0];
                     (p.pos, p.prev) = (at.with_y(p.pos.y), at.with_y(p.pos.y));
                     flow.open(Sheet::Table);
@@ -621,8 +627,13 @@ pub fn run(
             flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
         }
         let near = view.sim.stop();
+        if flow.walk && flow.sheet == Sheet::None && keys.just_pressed(opts.key(Do::Map)) {
+            flow.open(Sheet::Table);
+            (flow.t, flow.toured) = (0.0, true);
+        }
         if std::mem::take(&mut look.hand) {
             match near {
+                Some(Stop::Map) if let Some(k) = flow.here() => flow.depart(k),
                 Some(Stop::Map) => {
                     flow.open(Sheet::Table);
                     (flow.t, flow.toured) = (0.0, true);
@@ -648,13 +659,7 @@ pub fn run(
                 None => {}
             }
         }
-        if flow.stage == Stage::Depot && view.sim.leapt() && !flow.ready() {
-            // senza missione non si va da nessuna parte: prima si sceglie
-            home(&mut view, &mut look);
-            (flow.white, flow.hold) = (1.0, 2);
-            flow.open(Sheet::Table);
-            (flow.t, flow.toured) = (0.0, true);
-        } else if flow.stage == Stage::Depot && view.sim.leapt() {
+        if flow.stage == Stage::Depot && std::mem::take(&mut flow.launch) && flow.ready() {
             flow.range = false;
             if flow.job.is_none() && flow.baked.is_none() {
                 flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));

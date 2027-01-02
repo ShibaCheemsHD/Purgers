@@ -1,4 +1,4 @@
-//! Il deposito: la stanza da cui si parte. Qui non si spara e non c'è nessun nemico.
+//! La cattedrale da cui si parte (nel codice: deposito). Qui non si spara e non c'è nessun nemico.
 //! Gli arredi a cubetti servono agli urti: ciò che si vede è `view::furnish`, da cambiare insieme.
 use super::soil::lump;
 use super::voxel::{Grid, hash3, mat};
@@ -6,17 +6,32 @@ use super::{World, model, prop};
 use bevy::math::{IVec3, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
-/// Metà misura della piattaforma.
-pub const HALF: Vec3 = Vec3::new(11.0, 0.0, 8.0);
-/// La botola: ci si butta dentro, e il turno comincia. Il bordo è abbastanza alto da doverlo saltare.
-pub const HATCH: Vec3 = Vec3::new(0.0, 0.0, -3.4);
-pub const HATCH_R: f32 = 1.75;
-pub const CURB: f32 = 0.62;
+/// La cattedrale, da sud a nord (si entra guardando verso -z): il battistero ottagonale dove si nasce, la navata con le
+/// cappelle dove ci si arma, e sotto la cupola la sala della guerra, con la mappa nel pavimento.
+/// Il battistero: centro e apotema.
+pub const FONT: (Vec3, f32) = (Vec3::new(0.0, 0.0, 17.0), 6.0);
+/// La crociera sotto la cupola.
+pub const DOME: (Vec3, f32) = (Vec3::new(0.0, 0.0, -22.0), 13.5);
+/// La navata: da dove a dove, mezza luce, fondo delle cappelle.
+pub const NAVE: (f32, f32) = (-8.1, 10.6);
+pub const AISLE: f32 = 5.0;
+pub const DEEP: f32 = 8.6;
+/// Il centro di ogni campata, e mezza apertura dei suoi archi.
+pub const BAYS: [f32; 3] = [7.45, 1.25, -4.95];
+pub const ARCH: f32 = 2.2;
+/// Mezza luce del portale del battistero e dell'arco di trionfo.
+pub const PORTAL: f32 = 1.7;
+pub const TRIUMPH: f32 = 3.6;
+/// La vasca della mappa: mezze misure. I monti dell'ultimo tratto a nord escono dal pavimento, e lì non si cammina.
+pub const BASIN: Vec2 = Vec2::new(10.5, 6.6);
+pub const PEAKS: f32 = -4.5;
+/// Quanto è alto l'altare su cui si nasce.
+pub const DAIS: f32 = 0.45;
 
 /// Ciò che si può usare o guardare da vicino.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
-    /// Il tavolo con la zona in miniatura.
+    /// La mappa della guerra, calpestabile.
     Map,
     /// Le armi.
     Rack,
@@ -25,19 +40,75 @@ pub enum Stop {
     /// La porta del campo prova.
     Range,
 }
-pub const STOPS: [(Stop, Vec3); 4] = [
-    (Stop::Map, Vec3::new(-4.6, 0.0, 1.6)),
-    (Stop::Rack, Vec3::new(-10.0, 0.0, -2.6)),
-    (Stop::Altar, Vec3::new(9.4, 0.0, -2.8)),
-    (Stop::Range, Vec3::new(9.8, 0.0, 3.8)),
+pub const STOPS: [(Stop, Vec3); 3] = [
+    (Stop::Rack, Vec3::new(-7.6, 0.0, BAYS[1])),
+    (Stop::Altar, Vec3::new(7.2, 0.0, BAYS[1])),
+    (Stop::Range, Vec3::new(7.9, 0.0, BAYS[2])),
 ];
-/// Altezza e raggio del piano del tavolo.
-pub const TABLE: (f32, f32) = (0.92, 1.25);
-/// Dove si compare.
-pub const START: Vec3 = Vec3::new(0.6, 0.0, 5.0);
+/// Dove si compare: sull'altare. E dove si torna risalendo dalla mappa.
+pub const START: Vec3 = Vec3::new(0.0, DAIS, 17.0);
+pub const BACK: Vec3 = Vec3::new(0.0, 0.0, -14.2);
 
 pub fn stop(k: Stop) -> Vec3 {
-    STOPS.iter().find(|s| s.0 == k).unwrap().1
+    STOPS.iter().find(|s| s.0 == k).map_or(DOME.0, |s| s.1)
+}
+/// In un ottagono coi lati verso gli assi: quanto manca al muro.
+pub fn octagon(p: Vec2, a: f32) -> f32 {
+    let q = p.abs();
+    a - q.x.max(q.y).max((q.x + q.y) * FRAC_1_SQRT_2)
+}
+/// Il punto più vicino dentro un ottagono.
+fn into_octagon(p: Vec2, a: f32) -> Vec2 {
+    let mut q = p;
+    for _ in 0..3 {
+        for k in 0..8 {
+            let n = Vec2::from_angle(k as f32 * TAU / 8.0);
+            q -= n * (q.dot(n) - a).max(0.0);
+        }
+    }
+    q
+}
+/// Tiene chi cammina dentro i muri della cattedrale. Le sale sono figure convesse che si toccano: chi esce da tutte torna
+/// nel punto più vicino di una.
+pub fn confine(p: Vec3) -> Vec3 {
+    const SKIN: f32 = 0.45;
+    let q = vec2(p.x, p.z);
+    let rect = |x0: f32, x1: f32, z0: f32, z1: f32| q.clamp(vec2(x0, z0), vec2(x1, z1));
+    let round = |(c, a): (Vec3, f32)| vec2(c.x, c.z) + into_octagon(q - vec2(c.x, c.z), a - SKIN);
+    let (aisle, deep) = (AISLE - SKIN, DEEP - SKIN);
+    let mut all = vec![
+        round(FONT),
+        round(DOME),
+        rect(-aisle, aisle, NAVE.0 + SKIN, NAVE.1 - SKIN),
+        rect(SKIN - PORTAL, PORTAL - SKIN, NAVE.1 - 1.0, NAVE.1 + 1.4),
+        rect(SKIN - TRIUMPH, TRIUMPH - SKIN, NAVE.0 - 1.8, NAVE.0 + 1.0),
+    ];
+    for z in BAYS {
+        let w = ARCH - SKIN * 0.7;
+        all.push(rect(-deep, -aisle + 0.5, z - w, z + w));
+        all.push(rect(aisle - 0.5, deep, z - w, z + w));
+    }
+    let mut q = all.into_iter().min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q))).unwrap();
+    // i monti della mappa
+    let m = q - vec2(DOME.0.x, DOME.0.z);
+    let (side, south, north) = (BASIN.x + 0.3 - m.x.abs(), PEAKS - m.y, m.y + BASIN.y + 0.3);
+    if side > 0.0 && south > 0.0 && north > 0.0 {
+        if south <= side && south <= north {
+            q.y += south;
+        } else if side <= north {
+            q.x += side * m.x.signum();
+        } else {
+            q.y -= north;
+        }
+    }
+    vec3(q.x, p.y, q.y)
+}
+/// L'altare dove si nasce: tre gradini tondi.
+fn dais() -> Grid {
+    Grid::sculpt(vec3(-2.1, 0.0, -2.1), vec3(2.1, DAIS + 0.05, 2.1), 0.075, |p| {
+        let step = |k: f32| model::disc(p, Vec3::Y * 0.075 * (2.0 * k + 1.0), Vec3::Y, 2.0 - 0.32 * k, 0.075, 0.01);
+        model::add((0, 9.0), mat::CONCRETE, step(0.0).min(step(1.0)).min(step(2.0)))
+    })
 }
 
 /// Teste di bullone in cerchio attorno a `c`, asse y: `n` a distanza `r`.
@@ -50,67 +121,6 @@ fn studs(p: Vec3, c: Vec3, r: f32, n: f32, size: f32) -> f32 {
     vec3(l * a.cos() - r, q.y, l * a.sin()).length() - size
 }
 
-/// Bordo della botola: anello d'acciaio a strisce in dodici settori, coi bulloni e un gradino attorno.
-fn curb() -> Grid {
-    let r = HATCH_R + 0.45;
-    Grid::sculpt(vec3(-r, 0.0, -r), vec3(r, CURB + 0.05, r), 0.08, |p| {
-        let l = vec2(p.x, p.z).length();
-        let a = p.z.atan2(p.x);
-        let step = TAU / 12.0;
-        let off = (a - (a / step).round() * step) * l;
-        let at = vec3(l, p.y, 0.0);
-        let ring = model::bx(at, vec3(HATCH_R + 0.18, CURB * 0.5, 0.0), vec3(0.13, CURB * 0.5, 1.0), 0.03);
-        // strisce di pericolo inclinate
-        let band = ((a / TAU * 36.0 + p.y * 1.4).rem_euclid(2.0)) < 1.0;
-        let out = model::add((0, 9.0), if band { mat::STRIPE } else { mat::DARK }, ring);
-        // orlo d'acciaio diviso in settori, piede e costole tra un settore e l'altro
-        let lip = model::bx(at, vec3(HATCH_R + 0.18, CURB - 0.045, 0.0), vec3(0.15, 0.045, 1.0), 0.02);
-        let out = model::add(out, mat::STEEL, lip + model::groove(off, 0.03, 0.03));
-        let foot = model::bx(at, vec3(HATCH_R + 0.24, 0.035, 0.0), vec3(0.11, 0.035, 1.0), 0.015);
-        let rib =
-            model::bx(vec3(l, p.y, off), vec3(HATCH_R + 0.29, CURB * 0.42, 0.0), vec3(0.05, CURB * 0.42, 0.035), 0.01);
-        let out = model::add(out, mat::STEEL, foot.min(rib));
-        let bolt = studs(p, vec3(0.0, CURB - 0.012, 0.0), HATCH_R + 0.18, 24.0, 0.032);
-        model::add(out, mat::DARK, bolt.min(studs(p, vec3(0.0, 0.22, 0.0), HATCH_R + 0.31, 24.0, 0.035)))
-    })
-}
-/// Tavolo rotondo su un basamento di lamiera, con un orlo che tiene la miniatura e una pulsantiera.
-fn table() -> Grid {
-    let (high, r) = TABLE;
-    Grid::sculpt(vec3(-r - 0.15, 0.0, -r - 0.15), vec3(r + 0.15, high + 0.15, r + 0.15), 0.05, |p| {
-        let l = vec2(p.x, p.z).length();
-        let a = p.z.atan2(p.x);
-        let flat = vec3(l, p.y, 0.0);
-        let near = |n: f32| (a - (a / TAU * n).round() * TAU / n) * l;
-        let top = model::bx(flat, vec3(0.0, high - 0.05, 0.0), vec3(r, 0.05, 1.0), 0.01);
-        let rim =
-            model::bx(flat, vec3(r, high, 0.0), vec3(0.055, 0.10, 1.0), 0.025) + model::groove(near(8.0), 0.03, 0.02);
-        // colonna a coste, con un collare in alto e uno in basso
-        let leg = l - 0.34 - 0.22 * (0.4 - p.y).max(0.0) - 0.018 * (a * 12.0).cos();
-        let leg = leg.max(p.y - high).max(-p.y) * 0.9;
-        let collar = model::disc(p, vec3(0.0, high - 0.16, 0.0), Vec3::Y, 0.42, 0.05, 0.02);
-        let foot = model::disc(p, vec3(0.0, 0.05, 0.0), Vec3::Y, 0.75, 0.05, 0.02);
-        // mensole che reggono il piano
-        let drop = ((l - 0.34) / (r - 0.40)).clamp(0.0, 1.0);
-        let arm =
-            model::both((p.y - high + 0.30 - 0.18 * drop).abs() - 0.10 * (1.0 - drop) - 0.03, near(6.0).abs() - 0.03);
-        let arm = model::both(arm, l - r + 0.06);
-        let out = model::add((0, 9.0), mat::IRON, top);
-        let out = model::add(out, mat::STEEL, leg.min(foot).min(arm.max(0.30 - l)));
-        let out = model::add(out, mat::DARK, collar.min(studs(p, vec3(0.0, 0.10, 0.0), 0.62, 10.0, 0.036)));
-        let out = model::add(out, mat::STRIPE, rim);
-        // pulsantiera sul bordo verso chi arriva
-        let q = vec3(p.x.abs(), p.y, p.z);
-        let desk = model::bx(p, vec3(0.0, high - 0.02, r + 0.06), vec3(0.34, 0.09, 0.08), 0.02);
-        let out = model::add(out, mat::DARK, desk);
-        let keys = model::disc(q, vec3(0.08, high + 0.07, r + 0.06), Vec3::Y, 0.032, 0.025, 0.008);
-        model::add(
-            out,
-            mat::VISOR,
-            keys.min(model::disc(q, vec3(0.22, high + 0.07, r + 0.06), Vec3::Y, 0.032, 0.025, 0.008)),
-        )
-    })
-}
 /// Rastrelliera: pannello forato in un telaio, ganci, una lampada in alto e una cassettiera sotto.
 fn rack() -> Grid {
     Grid::sculpt(vec3(-2.1, 0.0, -0.4), vec3(2.1, 2.7, 0.45), 0.05, |p| {
@@ -294,50 +304,67 @@ fn crate_(s: f32) -> Grid {
     })
 }
 
-/// Le casse sparse: dove, giro, lato.
-pub fn crates() -> [(Vec3, f32, f32); 6] {
+/// Le casse del cantiere, nelle cappelle libere: dove, giro, lato.
+pub fn crates() -> [(Vec3, f32, f32); 4] {
     [
-        (vec3(-9.6, 0.0, 4.9), 0.2, 1.1),
-        (vec3(-9.5, 0.0, 6.3), -0.1, 0.9),
-        (vec3(-8.3, 0.0, 6.4), 0.5, 0.7),
-        (vec3(9.4, 0.0, -6.6), 0.3, 1.1),
-        (vec3(8.0, 0.0, -6.9), -0.2, 0.75),
-        (vec3(9.6, 0.0, 6.7), 0.1, 0.9),
+        (vec3(-7.6, 0.0, BAYS[2] - 1.2), 0.2, 1.1),
+        (vec3(-7.7, 0.0, BAYS[2] + 0.1), -0.1, 0.9),
+        (vec3(-6.7, 0.0, BAYS[2] - 1.1), 0.5, 0.7),
+        (vec3(-7.8, 0.0, BAYS[2] + 1.3), 0.3, 0.9),
     ]
 }
+/// Gli armadietti, in fondo alla cappella degli attrezzi: dove, giro, quanti.
+pub const LOCKERS: (Vec3, f32, usize) = (Vec3::new(-DEEP + 0.15, 0.0, BAYS[0] + 1.86), FRAC_PI_2, 6);
 
 impl World {
     pub fn depot(players: usize) -> World {
         let mut w = World::new(players);
         w.clear();
-        w.fence = Some(HALF - vec3(0.5, 0.0, 0.5));
-        w.add(HATCH, 0.0, curb());
-        w.add(stop(Stop::Map), 0.0, table());
+        w.fence = Some(vec3(14.0, 0.0, 36.0));
+        w.add(FONT.0, 0.0, dais());
         w.add(stop(Stop::Rack), FRAC_PI_2, rack());
         w.add(stop(Stop::Altar), 0.0, altar());
         w.add(stop(Stop::Range), 0.0, gate());
-        w.add(vec3(-8.6, 0.0, -7.7), 0.0, lockers(6));
-        w.add(vec3(4.4, 0.0, -7.7), 0.0, lockers(4));
+        w.add(LOCKERS.0, LOCKERS.1, lockers(LOCKERS.2));
         for (at, yaw, s) in crates() {
             w.add(at, yaw, crate_(s));
         }
-        w.add(vec3(-9.7, 0.0, 2.6), FRAC_PI_2 + 0.1, prop::container());
         for (i, p) in w.players.iter_mut().enumerate() {
-            p.pos = START + Vec3::X * 1.4 * i as f32;
+            p.pos = START + Vec3::X * 0.8 * i as f32;
             p.prev = p.pos;
         }
         w
     }
-    /// Ciò che chi gioca ha davanti nel deposito.
+    /// Ciò che chi gioca ha davanti nella cattedrale.
     pub fn stop(&self) -> Option<Stop> {
         self.fence?;
         let p = self.players[0].pos;
+        if on_map(p) {
+            return Some(Stop::Map);
+        }
         let far = |s: &(Stop, Vec3)| vec2(s.1.x - p.x, s.1.z - p.z).length();
         STOPS.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|s| far(s) < 2.9).map(|s| s.0)
     }
-    /// Si è buttato nella botola?
-    pub fn leapt(&self) -> bool {
-        let p = self.players[0].pos;
-        self.fence.is_some() && Vec2::new(p.x - HATCH.x, p.z - HATCH.z).length() < HATCH_R - 0.35
+}
+/// Sotto la cupola: la mappa è sotto i piedi, o lì accanto.
+pub fn on_map(p: Vec3) -> bool {
+    octagon(vec2(p.x - DOME.0.x, p.z - DOME.0.z), DOME.1) > -0.2
+}
+
+#[test]
+fn la_cattedrale_si_attraversa_e_non_si_esce() {
+    // dall'altare alla mappa camminando sempre dritti
+    let mut w = World::depot(1);
+    for _ in 0..1500 {
+        w.step(&[super::Input { mv: Vec2::new(0.0, 1.0), ..Default::default() }]);
+    }
+    let p = w.players[0].pos;
+    assert!(on_map(p) && p.z < DOME.0.z, "si è fermato in {p}");
+    assert!(p.z > DOME.0.z + PEAKS - 0.1, "è entrato nei monti: {p}");
+    // in qualunque verso si spinga, si resta in una sala
+    for k in 0..400 {
+        let q = Vec2::from_angle(k as f32 * 0.7) * (k as f32 * 0.15);
+        let c = confine(vec3(q.x, 0.0, q.y));
+        assert!(confine(c).distance(c) < 0.02, "{q} finisce in {c} e poi si sposta ancora");
     }
 }

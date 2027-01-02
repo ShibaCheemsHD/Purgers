@@ -400,8 +400,9 @@ pub fn setup(
     cmd.insert_resource(Nib(inks.add(Ink { dents: super::dent::LIVE, ..default() })));
     cmd.insert_resource(Chalk(inks.add(Ink { dents: super::dent::LIVE, ..default() }), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
-    let airs = (0..NAMES.len()).map(|k| {
-        let (c, v) = set(k).air;
+    let hall = ([[0.30, 0.34, 0.44], [0.34, 0.27, 0.19], [0.20, 0.15, 0.10]], 520.0);
+    let airs = (0..=NAMES.len()).map(|k| {
+        let (c, v) = if k == NAMES.len() { hall } else { set(k).air };
         EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c[0]), rgb(c[1]), rgb(c[2])).with_intensity(v)
     });
     cmd.insert_resource(Airs(airs.collect()));
@@ -788,6 +789,11 @@ pub fn wear(
             finish: day::finish(d, s.finish.ink),
         };
     }
+    if !now.out && style.0 == INKED {
+        // in cattedrale l'aria è chiara e calda: il giorno che entra dalle finestre d'alabastro
+        (s.sun.0, s.rim.0) = (0.0, 0.0);
+        (s.haze, s.glare, s.density) = ([0.34, 0.27, 0.19], [0.5, 0.4, 0.26], 0.0075);
+    }
     if style.0 == INKED {
         let (_, dark, light, fill) = PENS[pen.0];
         s.mood.shade.x = fill;
@@ -854,7 +860,8 @@ pub fn wear(
                 }
             }
         }
-        None => airs.0[style.0].clone(),
+        // e la pietra chiara ne rimanda da ogni parte
+        None => airs.0[if style.0 == INKED { NAMES.len() } else { style.0 }].clone(),
     };
     *finish = s.finish;
     for (l, mut d, mut t) in &mut lamps {

@@ -2,16 +2,16 @@
 //! La carne avanza e si ritira sul terreno, i boschi cadono e ricrescono, i demoni si spostano a balzi, e ogni `Beat` ha la sua
 //! scena.
 //!
-//! Il tavolo vero sta lontano dal deposito, dieci volte più grande: così contorni, trame e ombre sono quelli del gioco. Sul
-//! tavolo del deposito c'è lo stesso modello rimpicciolito, e aprendolo la telecamera ci si tuffa: l'inquadratura
-//! d'arrivo è la stessa nei due posti, quindi il passaggio non si vede.
+//! La mappa sta nel pavimento della cattedrale, sotto un vetro: ci si cammina sopra, e da una certa quota la si guarda
+//! tutta. Le misure qui dentro sono quelle del vecchio tavolo; `SCALE` le porta alla grandezza della vasca.
 use super::burst::{Cloud, Kind, Lay, Mote, rgb};
 use super::flow::Flow;
 use super::plat::{self, ARROWS, Ground, Plat, Relief, Sod, Spot, Turf, When, ZONES};
 use super::realm::{self, DEMONS, Piece};
+use super::skin::Beam;
 use super::style::Style;
 use super::{Cam, Look, Mats, View, style};
-use crate::sim::depot::{self, Stop, TABLE};
+use crate::sim::depot;
 use crate::sim::voxel::hash3;
 use crate::sim::war::{Beat, Cell, Land, Mission, Move, Offer, War, Work};
 use crate::sim::{Ev, Snd};
@@ -27,11 +27,14 @@ use std::sync::mpsc::{Receiver, channel};
 
 /// Metri del tavolo per ogni metro vero delle miniature.
 const K: f32 = 0.15;
-/// Dove sta il tavolo grande.
-/// Lontano da tutto ma dentro la zona: oltre il bordo il Buio annerisce ogni cosa.
-const SPOT: Vec3 = vec3(0.0, 120.0, -200.0);
-/// Quanto è più piccolo quello del deposito.
-const MINI: f32 = 0.050;
+/// Dove sta la mappa: sotto la cupola, abbastanza giù perché i boschi non buchino il vetro.
+const SPOT: Vec3 = vec3(depot::DOME.0.x, -1.05, depot::DOME.0.z);
+/// Quanto è grande rispetto alle misure di questo file.
+const SCALE: f32 = 0.46;
+/// Dalle misure di questo file al mondo.
+fn out(p: Vec3) -> Vec3 {
+    SPOT + p * SCALE
+}
 /// Quanto sono più grandi del vero le figurine dei demoni.
 const PAWN: f32 = 2.3;
 /// I posti delle figurine attorno al luogo, in metri veri: prima quelli davanti.
@@ -295,7 +298,6 @@ pub struct Board {
     focus: Option<usize>,
     eye: Vec3,
     near: f32,
-    lit: bool,
     beat_of_heart: Tw,
     /// Quanto è aperto il Cuore, e quanta luce resta sul tavolo.
     heart: Tw,
@@ -308,6 +310,8 @@ pub struct Board {
     /// Le zone accese dal foglio, e quella che si sta guardando.
     pub marks: Vec<Mark>,
     pub gaze: Option<usize>,
+    /// Dove si alza una colonna di luce per chi cammina: contrada, colore, forza.
+    pub posts: Vec<(usize, Vec3, f32)>,
     /// Il foglio copre la parte destra dello schermo: la mappa si sposta.
     pub tray: bool,
     low: f32,
@@ -335,6 +339,9 @@ pub enum Part {
 }
 #[derive(Component)]
 pub struct Only;
+/// Una colonna di luce sopra una missione, per chi cammina sulla mappa: quale, e quanto è accesa.
+#[derive(Component)]
+pub struct Pillar(usize, f32);
 
 fn rnd(k: u32, s: u32) -> f32 {
     hash3(IVec3::new(k as i32, 8, 3), s)
@@ -431,7 +438,15 @@ impl Board {
     }
     /// Il luogo della contrada, nel mondo.
     pub fn point(&self, k: usize) -> Vec3 {
-        SPOT + self.at(k)
+        out(self.at(k))
+    }
+    /// La contrada sotto i piedi di chi cammina sul vetro.
+    pub fn foot(&self, p: Vec3) -> Option<usize> {
+        let q = (vec2(p.x, p.z) - vec2(SPOT.x, SPOT.z)) / (SCALE * K);
+        if q.abs().cmpgt(plat::HALF).any() {
+            return None;
+        }
+        self.plat.as_ref().map(|l| l.zone(q).zone).filter(|k| *k < self.cells.len())
     }
     /// La contrada sotto il mouse: `at` va da -1 a 1 in mezzi schermi d'altezza, col mezzo nell'origine e y in su.
     pub fn under(&self, at: Vec2) -> Option<usize> {
@@ -441,7 +456,7 @@ impl Board {
         let pose = self.pose();
         let tan = (FOV * 0.5).tan();
         let ray = pose.rotation * vec3(at.x * tan, at.y * tan, -1.0);
-        let from = pose.translation - SPOT;
+        let from = (pose.translation - SPOT) / SCALE;
         // si scende fino alla quota di quel punto, che cambia un poco a ogni passo
         let mut high = 2.0 * K;
         let mut p = Vec2::ZERO;
@@ -878,14 +893,14 @@ impl Board {
         let tilt = 0.93f32;
         let far = 37.5 - 17.0 * self.near;
         let sway = vec3((self.clock * 0.23).sin() * 0.25, (self.clock * 0.17).sin() * 0.15, 0.0);
-        let to = SPOT + vec3(6.6 * self.low, 0.2, 0.9) + self.eye;
-        Transform::from_translation(to + vec3(0.0, tilt.sin(), tilt.cos()) * far + sway).looking_at(to, Vec3::Y)
+        let to = vec3(6.6 * self.low, 0.2, 0.9) + self.eye;
+        Transform::from_translation(out(to + vec3(0.0, tilt.sin(), tilt.cos()) * far + sway)).looking_at(out(to), Vec3::Y)
     }
     /// Le miniature che servono sempre, più quelle di questa terra.
     fn wanted(land: &Ground) -> Vec<Piece> {
         let mut out: Vec<Piece> = (0..DEMONS).map(Piece::Demon).collect();
         out.extend(Work::ALL.iter().map(|w| Piece::Work(*w)));
-        out.extend([Piece::Banner, Piece::Heart, Piece::Desk, Piece::Trench, Piece::Eye, Piece::Wing, Piece::Angel]);
+        out.extend([Piece::Banner, Piece::Heart, Piece::Trench, Piece::Eye, Piece::Wing, Piece::Angel]);
         out.extend(land.things.iter().map(|t| t.piece));
         out
     }
@@ -904,6 +919,7 @@ pub fn build(
     mut meshes: ResMut<Assets<Mesh>>,
     mut turfs: ResMut<Assets<Turf>>,
     mut images: ResMut<Assets<Image>>,
+    mut beams: ResMut<Assets<Beam>>,
     old: Query<Entity, With<Only>>,
 ) {
     let home = view.sim.fence.is_some();
@@ -948,7 +964,7 @@ pub fn build(
         board.land = Some(Laid { seed, mesh: meshes.add(land.mesh.take().unwrap()), turf, things: land.things });
         (board.plat, board.relief) = (Some(land.plat), Some(land.relief));
     }
-    (board.fresh, board.lit) = (false, false);
+    board.fresh = false;
     board.stir = board.clock + 1.0;
     old.iter().for_each(|e| cmd.entity(e).despawn());
     let skin = MeshMaterial3d(mats.0.clone());
@@ -958,9 +974,6 @@ pub fn build(
         let foe = matches!(piece, Piece::Demon(_)) as u32;
         cmd.spawn((Only, part, Mesh3d(m[1].clone()), Sizes(m.clone()), skin.clone(), MeshTag::new(foe), Transform::default(), Visibility::Inherited, ChildOf(up)));
     };
-    if let Some(m) = board.meshes.get(&Piece::Desk) {
-        cmd.spawn((Only, style::Bare, Mesh3d(m[0].clone()), skin.clone(), Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
-    }
     board.fine = false;
     let Some(land) = &board.land else { return };
     cmd.spawn((Only, style::Bare, Mesh3d(land.mesh.clone()), MeshMaterial3d(land.turf.clone()), NotShadowCaster, NoFrustumCulling, Transform::from_scale(Vec3::splat(K)), ChildOf(root)));
@@ -994,22 +1007,28 @@ pub fn build(
     // le luci del tavolo grande: un sole basso che fa ombra, il cielo di fronte, il rosso del Cuore
     let lamps = [(SUN, vec3(1.0, 0.86, 0.66), 1150.0e6, true), (vec3(16.0, 34.0, 26.0), vec3(0.50, 0.66, 1.0), 330.0e6, false)];
     for (from, c, power, shade) in lamps {
+        let power = power * SCALE * SCALE;
         let light = SpotLight {
             color: Color::linear_rgb(c.x, c.y, c.z),
             intensity: power,
-            range: 140.0,
-            radius: 0.5,
+            range: 140.0 * SCALE,
+            radius: 0.3,
             inner_angle: 0.60,
             outer_angle: 0.80,
             shadow_maps_enabled: shade,
             ..default()
         };
-        cmd.spawn((Only, Lume { power, hue: c, sun: shade }, light, super::lit(), Transform::from_translation(SPOT + from).looking_at(SPOT, Vec3::X), Visibility::Hidden));
+        cmd.spawn((Only, Lume { power, hue: c, sun: shade }, light, super::lit(), Transform::from_translation(out(from)).looking_at(SPOT, Vec3::X), Visibility::Hidden));
     }
     let hue = vec3(1.0, 0.10, 0.05);
-    let red = PointLight { color: Color::linear_rgb(hue.x, hue.y, hue.z), intensity: 9.0e6, range: 16.0, ..default() };
+    let red = PointLight { color: Color::linear_rgb(hue.x, hue.y, hue.z), intensity: 9.0e6 * SCALE * SCALE, range: 16.0 * SCALE, ..default() };
     let heart = board.heart_at();
-    cmd.spawn((Only, Lume { power: red.intensity, hue, sun: false }, red, Transform::from_translation(SPOT + heart + Vec3::Y * 4.0), Visibility::Hidden));
+    cmd.spawn((Only, Lume { power: red.intensity, hue, sun: false }, red, Transform::from_translation(out(heart + Vec3::Y * 4.0)), Visibility::Hidden));
+    let tube = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(24).without_caps());
+    for k in 0..3 {
+        let glow = MeshMaterial3d(beams.add(Beam { color: Vec4::ZERO }));
+        cmd.spawn((Only, Pillar(k, 0.0), Mesh3d(tube.clone()), glow, NotShadowCaster, Transform::default(), Visibility::Hidden));
+    }
     if std::mem::take(&mut board.wait) {
         board.deal();
     }
@@ -1025,7 +1044,7 @@ pub struct Lume {
     sun: bool,
 }
 /// Da dove viene il sole sul tavolo.
-const SUN: Vec3 = vec3(-27.0, 30.0, -17.0);
+const SUN: Vec3 = vec3(-21.0, 31.0, -13.0);
 /// Quanto resta sera dopo aver perso tempo a spiare.
 const DUSK: f32 = 0.55;
 
@@ -1038,9 +1057,7 @@ pub fn run(
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
     mut cloud: ResMut<Cloud>,
-    mut style: ResMut<Style>,
     mut turfs: ResMut<Assets<Turf>>,
-    mut fog: Single<&mut DistanceFog, With<Cam>>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Lume>>,
     mut worn: Query<(&Sizes, &mut Mesh3d)>,
     mut lumes: Query<(&Lume, &mut Transform, &mut Visibility, Option<&mut SpotLight>, Option<&mut PointLight>)>,
@@ -1076,7 +1093,9 @@ pub fn run(
     });
     if board.dive >= 1.0 {
         for c in due {
+            cloud.lens = Some((SPOT, SCALE));
             fire(board, c, &mut cloud, &mut view, &mut look);
+            cloud.lens = None;
         }
     }
 
@@ -1090,37 +1109,25 @@ pub fn run(
     board.low += (board.tray as u8 as f32 - board.low) * k;
     let was = board.dive;
     board.dive = if board.open { (board.dive + dt / 0.85).min(1.0) } else { 0.0 };
-    let top = depot::stop(Stop::Map) + Vec3::Y * (TABLE.0 + 0.02);
     let big = board.dive >= 1.0;
     let pose = board.pose();
     if big {
         look.fixed = Some((pose, FOV));
     } else if board.dive > 0.0 {
-        // si arriva dove il modellino si vede come si vedrà il tavolo grande
-        let there = Transform::from_translation(top + (pose.translation - SPOT) * MINI).with_rotation(pose.rotation);
+        let there = pose;
         let u = board.dive * board.dive * (3.0 - 2.0 * board.dive);
         let c = look.cam;
         look.fixed = Some((Transform::from_translation(c.translation.lerp(there.translation, u)).with_rotation(c.rotation.slerp(there.rotation, u)), 1.25 + (FOV - 1.25) * u));
     } else if was > 0.0 {
         look.fixed = None;
     }
-    // già dal tuffo: all'arrivo il modellino riempie lo schermo come il tavolo grande
-    let fine = board.dive > 0.0;
+    // chi è già in fondo alla navata la vede da vicino
+    let here = view.sim.fence.is_some() && view.sim.players[0].pos.z < depot::NAVE.0 + 3.0;
+    let fine = board.dive > 0.0 || here;
     if fine != board.fine {
         board.fine = fine;
         worn.iter_mut().for_each(|(s, mut m)| m.0 = s.0[!fine as usize].clone());
     }
-    if big != board.lit {
-        board.lit = big;
-        if big {
-            fog.color = Color::linear_rgb(0.004, 0.003, 0.004);
-            fog.directional_light_color = Color::BLACK;
-            fog.falloff = FogFalloff::ExponentialSquared { density: 0.004 };
-        } else {
-            style.set_changed();
-        }
-    }
-
     // ------------------------------------------------------------- le luci
     let open = board.heart.now(t);
     let left = board.light.map_or(1.0, |l| l.now(t));
@@ -1129,7 +1136,7 @@ pub fn run(
         board.dusk = Some(Tw { a: 1.0, b: DUSK, from: t, len: 1.4, ease: Ease::Soft });
     }
     for (l, mut to, mut v, spot, point) in &mut lumes {
-        v.set_if_neq(if big { Visibility::Visible } else { Visibility::Hidden });
+        v.set_if_neq(if view.sim.fence.is_some() { Visibility::Visible } else { Visibility::Hidden });
         if let Some(mut s) = spot {
             s.intensity = l.power * left * if l.sun { 1.0 - 0.72 * dusk } else { 1.0 - 0.35 * dusk };
             if l.sun {
@@ -1137,7 +1144,7 @@ pub fn run(
                 let c = l.hue.lerp(vec3(1.0, 0.36, 0.14), dusk);
                 s.color = Color::linear_rgb(c.x, c.y, c.z);
                 let from = SUN * vec3(1.0 + 0.30 * dusk, 1.0 - 0.45 * dusk, 1.0 - 1.5 * dusk);
-                let new = Transform::from_translation(SPOT + from).looking_at(SPOT, Vec3::X);
+                let new = Transform::from_translation(out(from)).looking_at(SPOT, Vec3::X);
                 if *to != new {
                     *to = new;
                 }
@@ -1146,7 +1153,7 @@ pub fn run(
         if let Some(mut p) = point {
             // il rosso del Cuore cresce quando la luce cala
             p.intensity = l.power * (1.0 + 5.0 * open) * (0.7 + 0.5 * (t * 6.6).sin().max(0.0)) * (1.6 - 0.6 * left.min(1.0)) * (1.0 + 1.5 * dusk);
-            p.range = 16.0 + 12.0 * open;
+            p.range = (16.0 + 12.0 * open) * SCALE;
         }
     }
     let beat = {
@@ -1212,7 +1219,7 @@ pub fn run(
         let new = match part {
             Part::Root => {
                 hide = board.cells.is_empty() || board.land.is_none();
-                if big { Transform::from_translation(SPOT) } else { Transform::from_translation(top).with_scale(Vec3::splat(MINI)) }
+                Transform::from_translation(SPOT).with_scale(Vec3::splat(SCALE))
             }
             Part::Thing { spot, at, when, rest, late } => {
                 let shake = board.tiles.get(spot.zone).map_or(0.0, |i| i.shake.fade(t));
@@ -1342,6 +1349,23 @@ pub fn run(
     }
 }
 
+/// Le colonne di luce delle missioni: si alzano dal vetro dove c'è da fare, e quella sotto i piedi si allarga.
+pub fn pillars(time: Res<Time>, board: Res<Board>, mut beams: ResMut<Assets<Beam>>, mut all: Query<(&mut Pillar, &MeshMaterial3d<Beam>, &mut Transform, &mut Visibility)>) {
+    let k = 1.0 - (-6.0 * time.delta_secs()).exp();
+    for (mut p, m, mut t, mut v) in &mut all {
+        let post = board.posts.get(p.0).copied();
+        p.1 += (post.map_or(0.0, |p| p.2) - p.1) * k;
+        v.set_if_neq(if p.1 > 0.02 { Visibility::Visible } else { Visibility::Hidden });
+        let Some((zone, hue, _)) = post else { continue };
+        let beat = 0.9 + 0.1 * (time.elapsed_secs() * 2.2 + p.0 as f32).sin();
+        let (high, wide) = (7.0, 0.16 + 0.34 * p.1 * p.1);
+        let at = board.point(zone);
+        *t = Transform::from_translation(at + Vec3::Y * high * 0.5).with_scale(vec3(wide, high, wide));
+        if let Some(mut b) = beams.get_mut(&m.0) {
+            b.color = (hue * 0.55 * p.1 * beat).extend(0.0);
+        }
+    }
+}
 /// La colomba parte in basso a destra, dalla mano di chi gioca, gira attorno alla zona e ci si posa.
 fn flight(to: Vec3, u: f32) -> Transform {
     let hand = vec3(6.0, 9.0, 17.0);
@@ -1400,10 +1424,11 @@ fn travel(g: Trip, to: Vec3, u: f32) -> Transform {
 }
 
 fn fire(b: &Board, c: Cue, cloud: &mut Cloud, view: &mut View, look: &mut Look) {
-    let mid = |k: usize| b.point(k) + Vec3::Y * 0.1;
+    // sono misure del tavolo: `Cloud::lens` le porta nella vasca
+    let mid = |k: usize| b.at(k) + Vec3::Y * 0.1;
     let side = WIDE;
     match c {
-        Cue::Say(s, k, v) => view.pending.push(Ev::Sound(s, look.eye().lerp(mid(k), 0.25), v)),
+        Cue::Say(s, k, v) => view.pending.push(Ev::Sound(s, look.eye().lerp(b.point(k), 0.25), v)),
         Cue::Shake(v) => look.shake(v),
         Cue::Dust(k, v) => {
             let land = b.cells[k].land;

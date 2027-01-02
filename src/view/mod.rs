@@ -9,6 +9,7 @@ mod crowd;
 mod dawn;
 mod day;
 mod dress;
+mod duomo;
 mod dent;
 mod fauna;
 mod flock;
@@ -497,7 +498,7 @@ impl Plugin for ViewPlugin {
         .add_systems(
             Update,
             (
-                ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run).chain(), pace::mark::<0>).chain(),
+                ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
                 (plunge, pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
                 ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(), pace::mark::<3>).chain(),
@@ -788,7 +789,7 @@ fn plunge(time: Res<Time>, flow: Res<Flow>, mut view: ResMut<View>, mut wind: Lo
     let view = &mut *view;
     let p = &mut view.sim.players[0];
     p.vel.y = (p.vel.y - 26.0 * dt).max(-34.0);
-    p.pos = (p.pos + p.vel.with_x(0.0).with_z(0.0) * dt).lerp(depot::HATCH.with_y(p.pos.y), 1.0 - (-4.0 * dt).exp());
+    p.pos = (p.pos + p.vel.with_x(0.0).with_z(0.0) * dt).lerp(depot::DOME.0.with_y(p.pos.y.min(-scene::DEEP)), 1.0 - (-4.0 * dt).exp());
     (p.prev, p.air, p.grounded) = (p.pos, 1.0, false);
     *wind -= dt;
     if *wind < 0.0 {

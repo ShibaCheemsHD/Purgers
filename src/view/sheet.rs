@@ -161,18 +161,18 @@ pub fn draw(
     rows: Query<(&Row, &MaterialNode<Panel>)>,
     mut dyes: Query<(&Dye, Option<&mut TextColor>, Option<&mut ImageNode>), Without<Hint>>,
     mut white: Single<&mut BackgroundColor, With<White>>,
-    mut shown: Local<Option<Sheet>>,
+    mut shown: Local<Option<(Sheet, bool)>>,
     mut hints: Query<&mut Text, (With<Hint>, Without<Count>)>,
     mut counts: Query<(&Count, &mut Text), Without<Hint>>,
 ) {
     white.0 = Color::srgba(1.0, 0.97, 0.88, flow.white.clamp(0.0, 1.0));
-    if *shown != Some(flow.sheet) || flow.dirty {
-        let fresh = *shown != Some(flow.sheet);
-        *shown = Some(flow.sheet);
+    if *shown != Some((flow.sheet, flow.walk)) || flow.dirty {
+        let fresh = *shown != Some((flow.sheet, flow.walk));
+        *shown = Some((flow.sheet, flow.walk));
         flow.dirty = false;
         pages.iter().for_each(|p| cmd.entity(p.0).despawn());
         let mut l = Leaf { kit: kit.clone(), panels: &mut panels, acts: vec![], flow: &flow, opts: &opts };
-        if flow.sheet != Sheet::None {
+        if flow.sheet != Sheet::None || flow.walk {
             page(&mut cmd, &mut l, &board, if fresh { 0.0 } else { 1.0 });
         }
         flow.acts = l.acts;
@@ -242,7 +242,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
     // il deposito resta in vista dietro al menu; altrove si scurisce, perché ciò che si legge venga prima
     let dark = match sheet {
         // la mappa della guerra È il foglio
-        Sheet::Main | Sheet::Table => 0.0,
+        Sheet::Main | Sheet::Table | Sheet::None => 0.0,
         Sheet::Wonders | Sheet::Wonder => 0.80,
         _ => 0.66,
     };
@@ -268,7 +268,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
             Sheet::Wonder => bench::one(l, p),
             Sheet::Table => front::page(l, p, war),
             Sheet::Rack => rack(l, p),
-            Sheet::None => {}
+            Sheet::None => front::walk(l, p, war),
         }
     });
 }
@@ -316,7 +316,7 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         let leave = match stage {
             Stage::Depot => (Act::Menu, "MAIN MENU"),
             Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON MISSION"),
-            _ => (Act::Depot, "BACK TO DEPOT"),
+            _ => (Act::Depot, "BACK TO THE CATHEDRAL"),
         };
         let quit = if stage == Stage::Shift { Act::Open(Sheet::Sure(Ask::Quit)) } else { Act::Quit };
         let all = [
@@ -642,7 +642,7 @@ fn report(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             if l.flow.ledger.war.is_some() {
                 l.button(p, Act::Front, "TO THE WAR TABLE", 32.0);
             }
-            l.button(p, Act::Depot, "BACK TO DEPOT", 32.0);
+            l.button(p, Act::Depot, "BACK TO THE CATHEDRAL", 32.0);
             l.button(p, Act::Quit, "QUIT", 32.0);
         });
     });

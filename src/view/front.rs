@@ -1,6 +1,7 @@
 //! Il foglio della guerra, sopra al tavolo grande: le carte delle missioni che si sbattono sulla mappa, la carta coperta
 //! dei demoni, i nomi delle zone, e che cosa sta succedendo mentre `board.rs` lo mette in scena. Qui si decide anche
 //! quando si può scegliere e quando si guarda.
+use crate::sim::depot;
 use super::board::{Aim, Board, Mark, tone};
 use super::bench::{spot, stage};
 use super::flow::{Act, Ask, Flow, Sheet};
@@ -59,6 +60,8 @@ pub struct Front {
     battle: usize,
     /// Il tavolo va apparecchiato.
     relay: bool,
+    /// La contrada sotto i piedi di chi cammina sulla mappa.
+    pub foot: Option<usize>,
 }
 impl Front {
     pub fn new(seed: u32) -> Front {
@@ -234,6 +237,7 @@ impl Flow {
                     board.tell(beats);
                 }
             } else {
+                self.front.show = Show::None;
                 // chi chiude a metà del racconto ritrova tutto al suo posto
                 board.skip_all();
                 self.front.relay = true;
@@ -242,8 +246,28 @@ impl Flow {
         board.marks.clear();
         (board.gaze, board.tray) = (None, false);
         board.aims.clear();
-        if !open {
+        board.posts.clear();
+        let me = view.sim.players[0].pos;
+        let walk = self.stage == super::flow::Stage::Depot && self.sheet == Sheet::None && view.sim.fence.is_some() && depot::on_map(me);
+        if walk != self.walk {
+            (self.walk, self.front.show, self.dirty) = (walk, Show::None, true);
+        }
+        if walk && self.front.pending.is_some() {
+            // intanto i demoni si sono mossi: si guarda subito dall'alto che cosa è cambiato
+            self.open(Sheet::Table);
+            (self.t, self.toured) = (0.0, true);
             return;
+        }
+        if !open && !walk {
+            return;
+        }
+        let foot = board.foot(me).filter(|_| walk);
+        if foot != self.front.foot {
+            (self.front.foot, self.dirty) = (foot, true);
+            self.front.turned = self.front.clock;
+            if foot.is_some() {
+                view.pending.push(Ev::Sound(Snd::Wood, me, 0.12));
+            }
         }
         let f = &mut self.front;
         // la carta arriva sulla mappa
@@ -260,6 +284,7 @@ impl Flow {
                 let zone = self.ledger.war.as_ref().unwrap().zone(k);
                 self.aim(zone);
                 self.sheet = Sheet::None;
+                self.launch = true;
                 view.pending.push(Ev::Sound(Snd::Latch, look.cam.translation, 0.8));
             }
             return;
@@ -291,7 +316,7 @@ impl Flow {
                 f.phase = 1;
             }
         }
-        board.tray = matches!(show, Show::Start | Show::Pick | Show::One);
+        board.tray = open && matches!(show, Show::Start | Show::Pick | Show::One);
         let (gold, red) = (vec3(1.0, 0.60, 0.15), vec3(1.0, 0.08, 0.04));
         match (show, &self.ledger.war) {
             (Show::Pick, Some(w)) => {
@@ -308,11 +333,12 @@ impl Flow {
                     }
                 }
                 for (k, o) in w.offers.iter().enumerate().filter(|_| f.clock > f.dealt) {
-                    let (mine, hover) = (f.chosen == k, f.over == Some(o.cell));
+                    let (mine, hover) = if walk { (f.foot == Some(o.cell), false) } else { (f.chosen == k, f.over == Some(o.cell)) };
                     let hit = shown && w.spots.contains(&o.cell);
                     board.marks.retain(|m| m.zone != o.cell);
                     let (power, fill) = if mine { (1.3, 0.55) } else if hover { (1.0, 0.4) } else { (0.55, 0.12) };
                     board.marks.push(Mark { zone: o.cell, hue: if hit && !mine { red } else { gold }, power, fill, hatch: hit });
+                    board.posts.push((o.cell, if hit && !mine { red } else { gold }, if mine { 1.0 } else { 0.55 }));
                     if mine {
                         board.gaze = Some(o.cell);
                         if !w.cells[o.cell].ours
@@ -322,7 +348,7 @@ impl Flow {
                         }
                     }
                 }
-                if let Some(k) = f.over
+                if let Some(k) = f.over.or(f.foot)
                     && board.marks.iter().all(|m| m.zone != k)
                 {
                     board.marks.push(Mark { zone: k, hue: vec3(0.95, 0.90, 0.75), power: 0.28, fill: 0.10, hatch: false });
@@ -333,12 +359,30 @@ impl Flow {
                 let all = (0..w.cells.len()).filter(|k| if heart { w.cells[*k].heart() } else { w.cells[*k].col == 0 });
                 board.marks.extend(all.map(|zone| Mark { zone, hue: vec3(1.0, 0.10, 0.03), power: 1.2, fill: 0.35, hatch: false }));
                 let k = w.cells.iter().position(|c| if heart { c.heart() } else { c.col == 0 }).unwrap_or(0);
+                board.posts.push((k, vec3(1.0, 0.10, 0.03), 1.0));
                 if let Some(from) = board.gate(k, heart) {
                     board.aims.push(Aim { from, to: k, ours: heart });
                 }
             }
             _ => {}
         }
+    }
+    /// Camminando sulla mappa: la missione che si può giocare proprio qui.
+    pub fn here(&self) -> Option<usize> {
+        let (w, foot) = self.ledger.war.as_ref().zip(self.front.foot).filter(|_| self.walk)?;
+        match w.now {
+            Now::Choose => w.offers.iter().position(|o| o.cell == foot),
+            Now::Stand => (w.cells[foot].col == 0).then_some(0),
+            Now::Finale(_) => w.cells[foot].heart().then_some(0),
+            Now::Over(_) => None,
+        }
+    }
+    /// Si parte da dove si è.
+    pub fn depart(&mut self, k: usize) {
+        self.front.mission = Some(k);
+        let zone = self.ledger.war.as_ref().unwrap().zone(k);
+        self.aim(zone);
+        self.launch = true;
     }
     fn aim(&mut self, zone: Zone) {
         self.take_zone(zone);
@@ -460,6 +504,62 @@ pub const DESK: Rect = Rect { min: vec2(1122.0, 24.0), max: vec2(1576.0, 876.0) 
 /// Dov'è il sigillo prima di partire.
 const SEAL: Vec2 = vec2(1200.0, 420.0);
 
+/// Chi cammina sulla mappa legge solo ciò che ha attorno: a che punto è la guerra in alto, i segni delle missioni sulla
+/// terra, e la scheda della contrada sotto i piedi.
+pub fn walk(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
+    let f = &l.flow.front;
+    let (foot, here) = (f.foot, l.flow.here());
+    let Some(w) = l.flow.ledger.war.clone() else {
+        p.spawn(stage()).with_children(|p| {
+            title(l, p, "WAR ROOM");
+            p.spawn(Node { width: px(420), left: px(34), top: px(112), position_type: PositionType::Absolute, ..column(6.0) }).with_children(|p| {
+                shaded(l, p, "No campaign under way. Rise to the dome to choose one.", 21.0, BONE);
+            });
+        });
+        return;
+    };
+    p.spawn(stage()).with_children(|p| {
+        let near = |k: usize| foot == Some(k) || w.now == Now::Choose && w.offers.iter().any(|o| o.cell == k) || w.now != Now::Choose && w.cells[k].heart();
+        names(l, p, b, &w, (w.now == Now::Choose).then_some(here.unwrap_or(9)), &near);
+        title(l, p, w.rules().name);
+        p.spawn(Node { width: px(330), left: px(34), top: px(112), position_type: PositionType::Absolute, ..column(6.0) }).with_children(|p| march(l, p, &w));
+        let Some(k) = foot else { return };
+        let c = &w.cells[k];
+        let node = Node { left: px(1146), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(24)), ..column(8.0) };
+        let offer = here.filter(|_| w.now == Now::Choose).map(|n| w.offers[n].mission);
+        p.spawn((fly(Moves::Detail), Node { position_type: PositionType::Absolute, width: px(1600), height: px(900), ..default() })).with_children(|p| {
+            hide(l, p, node, |l, p| {
+                let crowd = if c.ours { "Held by us" } else { ["Few demons", "Few demons", "Many demons", "Packed with demons"][c.crowd as usize] };
+                if let Some(m) = offer {
+                    let hit = w.seen && w.spots.contains(&k);
+                    heading(l, p, face(m), m.name(), &format!("The {}. {crowd}", c.name()));
+                    l.say(p, m.what(), 20.0, BONE);
+                    stake(l, p, Icon::Check, "IF YOU WIN", m.gain(), GRACE);
+                    if hit {
+                        stake(l, p, deed(w.plan), "AND YOU BREAK THEIR MOVE", w.plan.bonus(), LAMP);
+                    }
+                    stake(l, p, Icon::Horde, "IF YOU FAIL", "They take one of our zones.", ALARM);
+                    return;
+                }
+                if here.is_some() {
+                    heading(l, p, Icon::Horde, if w.now == Now::Stand { "LAST STAND" } else { "THE HEART" }, "Everything is decided here");
+                    return;
+                }
+                l.head(p, c.name(), 24.0, if c.ours { GRACE } else { ALARM });
+                l.say(p, if c.heart() { "Their Heart. It opens when you hold the gates" } else { crowd }, 20.0, BONE);
+                if c.dug {
+                    l.say(p, "Trenches: the next attack here breaks", 18.0, GRACE);
+                }
+                if let Some(x) = c.work.filter(|_| !c.ours) {
+                    l.say(p, format!("{}: {}, in every mission", x.name(), x.what()), 18.0, ALARM);
+                }
+                if !c.ours && c.col == 3 {
+                    l.say(p, "A gate to the Heart", 18.0, LAMP);
+                }
+            });
+        });
+    });
+}
 pub fn page(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     let f = &l.flow.front;
     let (show, chosen, over) = (f.show, f.chosen, f.over);
@@ -474,12 +574,12 @@ pub fn page(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
         Show::None => {}
         Show::Tale => tale(l, p, b),
         Show::Start => {
-            names(l, p, b, &l.flow.laid(), None);
+            names(l, p, b, &l.flow.laid(), None, &|_| true);
             start(l, p, chosen);
         }
         Show::Pick | Show::One | Show::End => {
             let Some(w) = g.war.clone() else { return };
-            names(l, p, b, &w, (show == Show::Pick).then_some(chosen));
+            names(l, p, b, &w, (show == Show::Pick).then_some(chosen), &|_| true);
             status(l, p, &w, &g);
             match show {
                 Show::Pick => {
@@ -507,8 +607,8 @@ fn shaded(l: &Leaf, p: &mut ChildSpawnerCommands, s: impl Into<String>, size: f3
     p.spawn((l.kit.say(s, size, c), ui::shade()));
 }
 /// I nomi dei luoghi, che seguono la mappa, e gli spilli numerati delle missioni.
-fn names(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board, w: &War, chosen: Option<usize>) {
-    for (k, c) in w.cells.iter().enumerate() {
+fn names(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board, w: &War, chosen: Option<usize>, near: &dyn Fn(usize) -> bool) {
+    for (k, c) in w.cells.iter().enumerate().filter(|c| near(c.0)) {
         // il Cuore è due contrade e un nome solo; anche l'Approdo
         if (c.heart() || c.col == 0) && c.row > 0 || k >= b.count() {
             continue;
@@ -563,26 +663,31 @@ fn tip(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, k: usize) {
         });
     });
 }
+/// Quanti cancelli e quante missioni restano.
+fn march(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
+    let r = w.rules();
+    if w.now == Now::Choose {
+        let (have, need) = (w.gates().min(r.need), r.need);
+        l.head(p, if need == 1 { "TAKE A GATE TO THE HEART".into() } else { format!("GATES TO THE HEART: {have} OF {need}") }, 18.0, BONE);
+        // quante missioni restano: una tacca ciascuna, e in fondo la campana
+        p.spawn(row(5.0)).with_children(|p| {
+            for k in 0..r.limit() {
+                let c = if k < w.turn { COLD.with_alpha(0.35) } else if k == w.turn { LAMP } else { BONE };
+                let size = if k == w.turn { 20.0 } else { 14.0 };
+                p.spawn((Node { width: px(size), height: px(size), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(if k < w.turn { Color::BLACK.with_alpha(0.4) } else { c }), BorderColor::all(COAL)));
+            }
+            p.spawn(l.kit.icon(Icon::Bell, 32.0, ALARM));
+        });
+        let left = r.limit().saturating_sub(w.turn);
+        shaded(l, p, if left == 1 { "Last mission before the reckoning".into() } else { format!("{left} missions left before the reckoning") }, 18.0, if left < 3 { ALARM } else { COLD });
+    }
+}
 /// A sinistra: a che punto è l'operazione, quanto manca, e che cosa stanno facendo a tutti le loro strutture.
 fn status(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, g: &Ledger) {
     let r = w.rules();
     title(l, p, r.name);
     p.spawn(Node { width: px(330), left: px(34), top: px(112), position_type: PositionType::Absolute, ..column(6.0) }).with_children(|p| {
-        if w.now == Now::Choose {
-            let (have, need) = (w.gates().min(r.need), r.need);
-            l.head(p, if need == 1 { "TAKE A GATE TO THE HEART".into() } else { format!("GATES TO THE HEART: {have} OF {need}") }, 18.0, BONE);
-            // quante missioni restano: una tacca ciascuna, e in fondo la campana
-            p.spawn(row(5.0)).with_children(|p| {
-                for k in 0..r.limit() {
-                    let c = if k < w.turn { COLD.with_alpha(0.35) } else if k == w.turn { LAMP } else { BONE };
-                    let size = if k == w.turn { 20.0 } else { 14.0 };
-                    p.spawn((Node { width: px(size), height: px(size), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(if k < w.turn { Color::BLACK.with_alpha(0.4) } else { c }), BorderColor::all(COAL)));
-                }
-                p.spawn(l.kit.icon(Icon::Bell, 32.0, ALARM));
-            });
-            let left = r.limit().saturating_sub(w.turn);
-            shaded(l, p, if left == 1 { "Last mission before the reckoning".into() } else { format!("{left} missions left before the reckoning") }, 18.0, if left < 3 { ALARM } else { COLD });
-        }
+        march(l, p, w);
         if w.primed {
             shaded(l, p, "Charges ready: the next zone you take brings one more", 18.0, GRACE);
         }
@@ -710,7 +815,7 @@ fn pick(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War, chosen: usize) {
     seal(l, p, w.offers.get(chosen).map_or(Icon::Wing, |o| face(o.mission)));
     p.spawn(Node { left: px(34), top: px(852), position_type: PositionType::Absolute, ..row(14.0) }).with_children(|p| {
         l.button(p, RETREAT, "GIVE UP", 17.0);
-        l.foot(p, &[("ESC", "back to the depot")]);
+        l.foot(p, &[("ESC", "back to the cathedral")]);
     });
 }
 /// Il sigillo che si stampa sulla mappa quando si parte: fino ad allora non si vede.
@@ -818,7 +923,7 @@ fn one(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
         go(l, p, Act::Deploy(0), "GO");
     });
     seal(l, p, icon);
-    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the cathedral")]));
 }
 fn start(l: &mut Leaf, p: &mut ChildSpawnerCommands, chosen: usize) {
     title(l, p, "A NEW FRONT");
@@ -852,7 +957,7 @@ fn start(l: &mut Leaf, p: &mut ChildSpawnerCommands, chosen: usize) {
         });
         go(l, p, Act::Battle(chosen), "BEGIN");
     });
-    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the cathedral")]));
 }
 fn finished(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
     let won = w.now == Now::Over(true);
@@ -870,7 +975,7 @@ fn finished(l: &mut Leaf, p: &mut ChildSpawnerCommands, w: &War) {
         }
         l.button(p, Act::Again, "NEW FRONT", 30.0);
     });
-    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the depot")]));
+    p.spawn(spot(34.0, 852.0, 300.0, 40.0)).with_children(|p| l.foot(p, &[("ESC", "back to the cathedral")]));
 }
 fn tale(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     // a che punto si è: prima ciò che hai fatto, poi ciò che fanno loro, poi si sceglie di nuovo
@@ -942,16 +1047,26 @@ pub fn animate(
     board: Res<Board>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     ui: Res<UiScale>,
+    cam: Single<(&Transform, &Projection), With<super::Cam>>,
     mut all: Query<(&Fly, &mut UiTransform, Option<&Children>)>,
     mut sides: Query<(&Side, &mut Visibility)>,
 ) {
-    if flow.sheet != Sheet::Table {
+    if flow.sheet != Sheet::Table && !flow.walk {
         return;
     }
     let f = &flow.front;
     let t = f.clock;
     let half = window.size() * 0.5 / ui.0;
-    let (pose, fov) = board.shot();
+    let (pose, fov) = if flow.walk {
+        (*cam.0, if let Projection::Perspective(p) = cam.1 { p.fov } else { 1.25 })
+    } else {
+        board.shot()
+    };
+    // camminando, chi sta alle spalle o troppo di lato non si scrive
+    let seen = |k: usize| {
+        let v = pose.rotation.inverse() * (board.point(k) - pose.translation);
+        !flow.walk || v.z < -1.0 && v.x.abs() < -v.z * 1.6
+    };
     // un punto del tavolo, sul foglio da 1600 per 900
     let project = |k: usize| {
         let v = pose.rotation.inverse() * (board.point(k) - pose.translation);
@@ -995,10 +1110,11 @@ pub fn animate(
             }
             Moves::Pin(n, k) => {
                 let e = over(((t - f.dealt - 0.30 - 0.10 * n as f32) / 0.36).clamp(0.0, 1.0));
-                let big = if f.chosen == n { over(((t - f.turned) / 0.22).clamp(0.0, 1.0)) } else if f.over == Some(k) { 0.7 } else { 0.0 };
-                let hop = if f.chosen == n { 5.0 * (t * 3.4).sin().abs() } else { 0.0 };
+                let chosen = if flow.walk { f.foot == Some(k) } else { f.chosen == n };
+                let big = if chosen { over(((t - f.turned) / 0.22).clamp(0.0, 1.0)) } else if f.over == Some(k) { 0.7 } else { 0.0 };
+                let hop = if chosen { 5.0 * (t * 3.4).sin().abs() } else { 0.0 };
                 at = project(k) + vec2(0.0, -16.0 - 5.0 * big - hop - 90.0 * (1.0 - e));
-                size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.3 { 0.0 } else { 0.82 + 0.26 * big });
+                size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.3 || !seen(k) { 0.0 } else { 0.82 + 0.26 * big });
             }
             Moves::Tip(k) => {
                 let q = project(k);
@@ -1040,7 +1156,7 @@ pub fn animate(
             }
             Moves::Name(k, pinned) => {
                 at = project(k) + if pinned { vec2(38.0, -16.0) } else { vec2(0.0, 26.0) };
-                let e = ((t - f.dealt - if f.show == Show::Start { 1.6 } else { 0.1 }) / 0.3).clamp(0.0, 1.0) * if f.slam.is_some() { 0.0 } else { 1.0 };
+                let e = ((t - f.dealt - if f.show == Show::Start { 1.6 } else { 0.1 }) / 0.3).clamp(0.0, 1.0) * if f.slam.is_some() || !seen(k) { 0.0 } else { 1.0 };
                 size = Vec2::splat(e);
             }
             Moves::Say => {

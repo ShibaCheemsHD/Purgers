@@ -86,6 +86,13 @@ pub mod mat {
     pub const TUMOR: u8 = 76; // pelle tesa e malata sopra le masse
     pub const BILE: u8 = 77; // acido
     pub const PHLEGM: u8 = 78; // muco che appiccica
+    // la cattedrale, solo grafica
+    pub const MARBLE: u8 = 79; // marmo bianco, verde di Prato, rosa di Maremma
+    pub const VERDE: u8 = 80;
+    pub const ROSA: u8 = 81;
+    pub const GILT: u8 = 82; // oro in foglia: mosaici, costoloni, bronzi dorati
+    pub const PANE: u8 = 83; // alabastro delle finestre, acceso dal giorno
+    pub const FRESCO: u8 = 84; // l'azzurro delle volte
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

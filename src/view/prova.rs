@@ -624,7 +624,7 @@ pub fn from_args() -> Option<Script> {
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
-        "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170],
+        "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
         "deposito" => vec![90, 120, 150, 180, 210, 240, 270],
         // la caduta, il cielo della zona, il cratere, e la zona dall'alto
@@ -1880,24 +1880,28 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     }
     if name == "banco" {
         let w = &mut v.sim.players[0];
-        (w.pos, w.prev) = (vec3(7.2, 0.0, -2.2), vec3(7.2, 0.0, -2.2));
+        (w.pos, w.prev) = (vec3(5.2, 0.0, 1.25), vec3(5.2, 0.0, 1.25));
         (l.yaw, l.pitch) = (-1.45, -0.25);
         l.hand = f == 45;
         return;
     }
     if name == "arredi" {
-        let (eye, to) = match f {
-            ..=90 => (vec3(-6.0, 1.7, -4.4), vec3(-7.0, 1.1, -7.3)),
-            ..=100 => (vec3(-7.9, 1.5, -5.7), vec3(-7.7, 1.35, -7.1)),
-            ..=110 => (vec3(6.9, 1.8, -4.6), vec3(6.2, 1.0, -7.3)),
-            ..=120 => (vec3(-7.2, 1.7, -1.4), vec3(-10.0, 1.2, -2.7)),
-            ..=130 => (vec3(6.9, 1.8, -0.9), vec3(9.4, 0.8, -2.8)),
-            ..=140 => (vec3(-2.6, 1.9, 3.7), vec3(-4.6, 0.6, 1.6)),
-            ..=150 => (vec3(7.0, 1.9, 6.4), vec3(9.9, 1.0, 4.4)),
-            ..=160 => (vec3(-6.4, 1.8, 3.6), vec3(-9.6, 0.6, 4.4)),
-            _ => (vec3(-1.6, 2.2, 0.4), vec3(0.0, 0.2, -3.4)),
+        // il giro della cattedrale, da occhi fermi
+        let (eye, to, fov) = match f {
+            ..=90 => (vec3(1.2, 1.8, 22.2), vec3(-0.6, 3.2, 11.0), 1.25),
+            ..=100 => (vec3(0.0, 1.0, 21.5), vec3(0.0, 9.0, 16.6), 1.35),
+            ..=110 => (vec3(0.0, 1.7, 10.2), vec3(0.0, 3.0, -8.0), 1.25),
+            ..=120 => (vec3(2.6, 1.7, 4.2), vec3(-7.0, 1.9, 0.6), 1.15),
+            ..=130 => (vec3(-3.4, 1.7, 4.6), vec3(7.2, 1.8, 0.0), 1.15),
+            ..=140 => (vec3(2.0, 1.7, 9.0), vec3(8.0, 1.5, 6.9), 1.0),
+            ..=150 => (vec3(0.0, 1.9, -6.6), vec3(0.0, 2.6, -24.0), 1.30),
+            ..=160 => (vec3(8.6, 1.9, -12.6), vec3(-3.0, 0.4, -25.0), 1.25),
+            ..=170 => (vec3(0.0, 1.5, -12.5), vec3(0.0, 20.0, -23.5), 1.45),
+            ..=180 => (vec3(0.0, 9.0, -11.0), vec3(0.0, -1.0, -23.0), 1.20),
+            _ => (vec3(0.0, 1.7, -8.0), vec3(0.0, 3.6, 11.0), 1.25),
         };
-        l.fixed = still(eye, to, 0.85);
+        l.fixed = still(eye, to, fov);
+        return;
     }
     if name == "guerra" {
         use super::flow::Act;
@@ -1956,28 +1960,22 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             (w.pos, w.prev) = (p, p);
         };
         match f {
-            91 => put(v, vec3(-4.6, 0.0, 4.0)),
-            92..=120 => (l.yaw, l.pitch) = (0.0, -0.42),
-            121 => put(v, vec3(-7.9, 0.0, -2.2)),
-            122..=150 => l.yaw = 1.45,
-            151 => put(v, vec3(7.2, 0.0, -2.2)),
-            152..=180 => l.yaw = -1.45,
-            181 => put(v, vec3(7.4, 0.0, 4.4)),
-            182..=210 => l.yaw = -1.5,
-            211 => l.fixed = still(vec3(-4.4, 2.5, 3.6), vec3(-4.6, 0.9, 1.5), 0.75),
-            225 => {
-                put(v, vec3(-4.6, 0.0, 3.6));
-                l.hand = true;
-            }
-            241.. => l.fixed = still(vec3(17.0, 9.0, 19.0), vec3(0.0, 0.5, -1.0), 0.95),
+            91 => put(v, vec3(-4.6, 0.0, 1.25)),
+            92..=120 => l.yaw = 1.5,
+            121 => put(v, vec3(4.4, 0.0, 1.25)),
+            122..=150 => l.yaw = -1.5,
+            151 => put(v, vec3(0.0, 0.0, -6.0)),
+            181 => put(v, vec3(2.0, 0.0, -18.0)),
+            182..=210 => (l.yaw, l.pitch) = (0.5, -0.7),
+            211 => put(v, vec3(0.0, 0.0, -12.0)),
+            212.. => l.pitch = 0.5,
             _ => {}
         }
         return;
     }
-    // dritti nella botola
+    // dritti in missione
     if f == 20 {
-        let w = &mut v.sim.players[0];
-        (w.pos, w.prev) = (crate::sim::depot::HATCH, crate::sim::depot::HATCH);
+        flow.launch = true;
     }
     if flow.stage != Stage::Shift {
         return;
@@ -3116,7 +3114,7 @@ fn rounds(
     match now {
         (Stage::Menu, _) if beat == 0 => keys.press(KeyCode::Enter),
         // la prima volta ci si butta subito, la seconda con la zona già in costruzione
-        (Stage::Depot, _) if *count <= 2 && flow.t > *count as f32 * 2.0 => put(&mut v, depot::HATCH),
+        (Stage::Depot, _) if *count <= 2 && flow.t > *count as f32 * 2.0 => flow.launch = true,
         (Stage::Depot, _) if *count == 3 && flow.t > 0.5 => {
             put(&mut v, depot::stop(depot::Stop::Range) - Vec3::X * 1.5);
             l.hand = flow.t > 0.7;

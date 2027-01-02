@@ -45,7 +45,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 79>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 85>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
@@ -1450,7 +1450,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
 
-        if (ids[k] != STONE && ids[k] != GROUND && !dressed[k]) {
+        if (ids[k] >= 79u && ids[k] <= 84u) {
+            // la cattedrale: marmo lucido con le vene, e volte a mosaico
+            let q = select(select(p.xy, p.zy, w.x > w.z), p.xz, w.y > max(w.x, w.z));
+            let away = distance(in.world_position.xyz, view.world_position);
+            t.push *= 0.15;
+            c = r.color.rgb * mix(0.90, 1.08, noise(q * 1.1 + 7.0));
+            if (ids[k] <= 81u) {
+                let bent = q * 0.9 + 1.5 * vec2<f32>(noise(q * 0.8 + 11.0), noise(q * 0.8 + 47.0)) + 0.35 * noise(q * 3.7);
+                let big = abs(noise(bent + vec2<f32>(bent.y * 0.7, 0.0)) * 2.0 - 1.0);
+                let thin = abs(noise(bent * 2.9 + 31.0) * 2.0 - 1.0);
+                let edge = 0.03 + away * 0.0035;
+                let vein = (1.0 - smoothstep(0.0, edge * 2.6, big)) * 0.75 + (1.0 - smoothstep(0.0, edge * 2.0, thin)) * 0.30;
+                let ink = select(select(vec3<f32>(0.70, 0.62, 0.56), vec3<f32>(0.34, 0.46, 0.38), ids[k] == 80u), vec3<f32>(0.34, 0.35, 0.38), ids[k] == 79u);
+                c = mix(c, ink, vein * select(0.30, 0.50, ids[k] == 79u) * (1.0 - smoothstep(18.0, 45.0, away)));
+            } else if (p.y > 6.7 && ids[k] != 83u) {
+                // tessere: ognuna girata a modo suo, così l'oro non brilla tutto insieme
+                let cell = q * 15.0;
+                let gap = min(fract(cell.x), fract(cell.y));
+                let near = 1.0 - smoothstep(7.0, 22.0, away);
+                c *= mix(1.0, (0.62 + 0.75 * hash(floor(cell))) * mix(0.55, 1.0, smoothstep(0.04, 0.12, gap)), near);
+            }
+        }
+        if (ids[k] != STONE && ids[k] != GROUND && !dressed[k] && !(ids[k] >= 79u && ids[k] <= 84u)) {
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
             // un intonaco vero ha macchie larghe e leggere

@@ -1660,6 +1660,8 @@ impl World {
             WALK * (1.0 - 0.18 * (-mv.y).max(0.0))
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
+        // tra le navate non si combatte: si va più svelti
+        let mud = if self.fence.is_some() { mud * 1.35 } else { mud };
         let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         // con la lama sopra la testa si va piano
@@ -1747,6 +1749,9 @@ impl World {
         }
         let wide = self.fence.unwrap_or(vec3(ARENA, 0.0, ARENA));
         p.pos = p.pos.clamp(vec3(-wide.x, -20.0, -wide.z), vec3(wide.x, 80.0, wide.z));
+        if self.fence.is_some() {
+            p.pos = depot::confine(p.pos);
+        }
         // il terreno: ci sta attaccato in discesa, e dove è troppo ripido scivola giù
         let was = p.grounded;
         let drop = -p.vel.y;

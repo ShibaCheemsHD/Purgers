@@ -3,8 +3,8 @@ use super::day::Skies;
 use super::flow::{Flow, Stage};
 use super::skin::{Beam, Plain};
 use super::style::{self, Beacon, COLD, Kit, WARM};
-use super::{Look, Mats, View, furnish, mesh, skin, tools};
-use crate::sim::depot::{self, HALF, HATCH, HATCH_R, Stop, TABLE};
+use super::{Look, Mats, View, duomo, furnish, mesh, skin, suit, tools};
+use crate::sim::depot::{self, BAYS, DOME, FONT, Stop};
 use crate::sim::nest::Kind;
 use crate::sim::outpost::Spot;
 use crate::sim::shift::{DECK, Phase, Zone};
@@ -49,6 +49,7 @@ pub fn dress(
     mut meshes: ResMut<Assets<Mesh>>,
     mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
+    mut glass: ResMut<Assets<StandardMaterial>>,
     old: Query<Entity, With<Scene>>,
     mut epoch: Local<Option<u32>>,
 ) {
@@ -61,16 +62,19 @@ pub fn dress(
     let sim = &view.sim;
     let mut lamps = vec![];
     if sim.fence.is_some() {
-        platform(&mut cmd, &mut meshes, &mats);
-        let to = |k: Stop, up: f32| depot::stop(k) + Vec3::Y * up;
-        lamps.extend([
-            // la botola è il punto più illuminato: è lì che si va
-            lamp(HATCH + vec3(0.6, 9.0, 1.2), HATCH, WARM, 34.0e6, true),
-            lamp(to(Stop::Map, 8.0) + Vec3::Z, to(Stop::Map, 0.0), COLD, 8.0e6, true),
-            lamp(to(Stop::Rack, 7.5) + Vec3::X * 3.0, to(Stop::Rack, 1.2), WARM, 13.0e6, false),
-            lamp(to(Stop::Altar, 7.5) - Vec3::X * 3.0, to(Stop::Altar, 0.8), COLD, 11.0e6, false),
-            lamp(to(Stop::Range, 7.0) + vec3(-3.0, 0.0, 1.0), to(Stop::Range, 1.0), WARM, 11.0e6, false),
-        ]);
+        cathedral(&mut cmd, &mut meshes, &mut beams, &mats);
+        // il vetro su cui si cammina: appena un velo, che prende la luce
+        let pane = glass.add(StandardMaterial {
+            base_color: Color::srgba(0.80, 0.92, 1.0, 0.055),
+            perceptual_roughness: 0.05,
+            reflectance: 0.6,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        let size = depot::BASIN * 2.0;
+        cmd.spawn((Scene, Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))), MeshMaterial3d(pane), NotShadowCaster, Transform::from_translation(DOME.0 - Vec3::Y * 0.01)));
+        // il raggio che fa gli angeli: la luce più forte di tutte cade sull'altare
+        lamps.push(lamp(FONT.0 + Vec3::Y * 12.6, FONT.0, WARM, 60.0e6, true));
     } else if let Some(s) = &sim.shift {
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
@@ -212,142 +216,51 @@ fn letters(word: &str) -> Vec<(Vec2, Vec2)> {
     out
 }
 
-fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
-    let mut p: Vec<Pole> = vec![];
-    let hole = |x: f32, z: f32| vec2(x - HATCH.x, z - HATCH.z).length() < HATCH_R + 0.14;
-    // lastre da un metro; attorno alla botola pezzi piccoli tagliati a misura
-    let (nx, nz) = (HALF.x as i32, HALF.z as i32);
-    for i in -nx..nx {
-        for k in -nz..nz {
-            let c = vec3(i as f32 + 0.5, 0.0, k as f32 + 0.5);
-            let h = hash3(IVec3::new(i.div_euclid(2), k, 0), 81);
-            let m = if h < 0.12 { mat::STEEL } else { mat::IRON };
-            if vec2(c.x - HATCH.x, c.z - HATCH.z).length() > HATCH_R + 1.0 {
-                p.push(slab(c - Vec3::Y * 0.05, vec3(0.488, 0.05, 0.488), m));
-                // viti negli angoli; ogni tanto una lastra è una grata
-                for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                    p.push(slab(c + vec3(sx * 0.42, 0.004, sz * 0.42), vec3(0.022, 0.006, 0.022), mat::DARK));
-                }
-                if hash3(IVec3::new(i, k, 1), 82) < 0.07 {
-                    for j in 0..7 {
-                        let z = (j as f32 - 3.0) * 0.11;
-                        p.push(slab(c + vec3(0.0, 0.002, z), vec3(0.36, 0.006, 0.028), mat::DARK));
-                    }
-                }
-                continue;
-            }
-            for j in 0..64 {
-                let q = c + vec3((j % 8) as f32 - 3.5, 0.0, (j / 8) as f32 - 3.5) * 0.125;
-                if !hole(q.x, q.z) {
-                    p.push(slab(q - Vec3::Y * 0.05, vec3(0.063, 0.05, 0.063), mat::IRON));
-                }
-            }
-        }
+/// La cattedrale: i muri di `duomo.rs`, gli arredi, l'insegna sopra il portale e le luci.
+fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, mats: &Mats) {
+    let skin = MeshMaterial3d(mats.0.clone());
+    for m in duomo::all() {
+        cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), Transform::default()));
     }
-    // frecce di vernice da dove si compare fino alla botola
-    for k in 0..4 {
-        let z = 3.2 - k as f32 * 1.05;
-        for s in [-1.0, 1.0] {
-            let tip = vec3(0.0, 0.006, z);
-            p.push((tip + vec3(s * 0.55, 0.0, 0.5), tip, vec2(0.09, 0.006), mat::STRIPE));
-        }
-    }
-    // travi sotto e bordo a strisce
-    for z in [-HALF.z, -5.9, -0.9, 3.6, HALF.z] {
-        p.push((vec3(-HALF.x, -0.4, z), vec3(HALF.x, -0.4, z), vec2(0.12, 0.28), mat::DARK));
-    }
-    for x in [-HALF.x, -2.6, 2.6, HALF.x] {
-        p.push((vec3(x, -0.4, -HALF.z), vec3(x, -0.4, HALF.z), vec2(0.12, 0.28), mat::DARK));
-    }
-    // parapetto su tre lati
-    let rail = |p: &mut Vec<Pole>, a: Vec3, b: Vec3| {
-        let n = (a.distance(b) / 2.0).round() as i32;
-        for k in 0..=n {
-            let c = a.lerp(b, k as f32 / n as f32);
-            p.push(tube(c, c + Vec3::Y * 1.1, 0.04, mat::IRON));
-        }
-        for (y, r, m) in [(1.1, 0.05, mat::STRIPE), (0.6, 0.028, mat::IRON), (0.12, 0.05, mat::IRON)] {
-            p.push(tube(a + Vec3::Y * y, b + Vec3::Y * y, r, m));
-        }
-    };
-    let (x, z) = (HALF.x - 0.08, HALF.z - 0.08);
-    rail(&mut p, vec3(-x, 0.0, z), vec3(x, 0.0, z));
-    rail(&mut p, vec3(-x, 0.0, -z), vec3(-x, 0.0, z));
-    rail(&mut p, vec3(x, 0.0, -z), vec3(x, 0.0, z));
-    // la parete di fondo: montanti, correnti e pannelli, con due finestre sul vuoto
-    let back = -HALF.z - 0.12;
-    for k in 0..=8 {
-        let x = (k as f32 - 4.0) * HALF.x / 4.0;
-        p.push(tube(vec3(x, -0.4, back), vec3(x, 6.4, back), 0.09, mat::DARK));
-        if k < 8 && k != 3 && k != 4 {
-            let mid = x + HALF.x / 8.0;
-            let m = if k % 3 == 1 { mat::CONCRETE } else { mat::IRON };
-            for j in 0..5 {
-                let y = 0.32 + j as f32 * 0.58;
-                p.push(slab(vec3(mid, y, back), vec3(HALF.x / 8.0 - 0.10, 0.275, 0.035), m));
-                for s in [-1.0, 1.0] {
-                    let at = vec3(mid + s * (HALF.x / 8.0 - 0.18), y, back + 0.04);
-                    p.push(slab(at, vec3(0.028, 0.028, 0.012), mat::DARK));
-                }
-            }
-        }
-    }
-    for y in [3.2, 6.4] {
-        p.push(tube(vec3(-HALF.x, y, back), vec3(HALF.x, y, back), 0.11, mat::DARK));
-    }
-    // tubi lungo la parete, con le fascette, e due cassette elettriche
-    for (y, r, m) in [(2.86, 0.075, mat::SUIT), (3.02, 0.045, mat::STEEL), (0.16, 0.06, mat::STEEL)] {
-        let z = back + 0.16;
-        p.push(tube(vec3(-HALF.x + 0.2, y, z), vec3(HALF.x - 0.2, y, z), r, m));
-        for k in 0..14 {
-            let x = (k as f32 - 6.5) * 1.55;
-            p.push(slab(vec3(x, y, z - 0.02), vec3(0.035, r + 0.022, r + 0.03), mat::DARK));
-        }
-    }
-    for x in [-3.0, 3.0] {
-        p.push(slab(vec3(x, 1.5, back + 0.14), vec3(0.24, 0.34, 0.09), mat::STRIPE));
-        p.push(slab(vec3(x, 1.5, back + 0.235), vec3(0.19, 0.28, 0.012), mat::DARK));
-        p.push(slab(vec3(x + 0.12, 1.5, back + 0.26), vec3(0.018, 0.07, 0.02), mat::STEEL));
-        p.push(tube(vec3(x, 1.84, back + 0.14), vec3(x, 2.80, back + 0.14), 0.03, mat::DARK));
-    }
-    // l'insegna
-    let size = 1.42;
-    let word = letters("PURGERS");
+    // l'insegna, sopra il portale del battistero
+    let size = 0.50;
     let wide = (6.0 * 1.22 + 0.8) * size;
-    let from = vec3(-wide * 0.5, 3.75, back + 0.42);
-    p.push(slab(vec3(0.0, 4.82, back + 0.12), vec3(wide * 0.5 + 0.5, 1.36, 0.05), mat::DARK));
-    let shine: Vec<Pole> = word
+    let from = vec3(-wide * 0.5, 4.92, FONT.0.z - FONT.1 + 0.16);
+    let shine: Vec<Pole> = letters("PURGERS")
         .iter()
         .map(|(a, b)| {
-            let along = (*b - *a).normalize() * 0.045;
+            let along = (*b - *a).normalize() * 0.02;
             let q = |v: Vec2| from + (v * size).extend(0.0);
-            (q(*a - along), q(*b + along), Vec2::splat(0.062), mat::HALO)
+            (q(*a - along), q(*b + along), Vec2::splat(0.030), mat::HALO)
         })
         .collect();
-    // cavi che tengono tutto appeso al buio
-    for sx in [-1.0, 1.0] {
-        for sz in [-1.0, 1.0] {
-            let c = vec3(sx * HALF.x, 0.0, sz * HALF.z);
-            p.push(tube(c - Vec3::Y * 0.6, c + Vec3::Y * 1.3, 0.13, mat::DARK));
-            p.push(tube(c + Vec3::Y, c + vec3(-sx * 1.5, 60.0, -sz * 1.0), 0.045, mat::STEEL));
-        }
-    }
-    let skin = MeshMaterial3d(mats.0.clone());
-    cmd.spawn((Scene, Mesh3d(meshes.add(mesh::poles(&p))), skin.clone(), Transform::default()));
     // senza tratto nero: su righe così sottili coprirebbe la luce
     let neon = Mesh3d(meshes.add(mesh::poles(&shine)));
     cmd.spawn((Scene, style::Bare, neon, skin.clone(), NotShadowCaster, Transform::default()));
-    for x in [-3.2, 3.2] {
-        let glow = PointLight { color: Color::srgb(1.0, 0.66, 0.34), intensity: 420_000.0, range: 13.0, ..default() };
-        cmd.spawn((Scene, glow, Transform::from_xyz(x, 4.6, back + 2.2)));
+    // le luci che riempiono: candele in basso, il giorno dalle finestre e dalle volte
+    let (candle, day, blue) = (vec3(1.0, 0.72, 0.42), vec3(1.0, 0.90, 0.74), vec3(0.70, 0.82, 1.0));
+    let mut glow = |at: Vec3, c: Vec3, power: f32, range: f32| {
+        let light = PointLight { color: Color::linear_rgb(c.x, c.y, c.z), intensity: power, range, ..default() };
+        cmd.spawn((Scene, light, Transform::from_translation(at)));
+    };
+    for x in [-1.0, 1.0] {
+        glow(FONT.0 + vec3(x * 3.4, 2.6, 0.6), candle, 380_000.0, 9.0);
     }
+    glow(FONT.0 + Vec3::Y * 8.4, day, 620_000.0, 14.0);
+    for z in BAYS {
+        glow(vec3(0.0, 7.4, z), day, 560_000.0, 13.0);
+        for x in [-1.0, 1.0] {
+            glow(vec3(x * 6.6, 3.9, z), candle, 560_000.0, 6.5);
+        }
+    }
+    for k in 0..4 {
+        let t = (k as f32 + 0.5) * FRAC_PI_2;
+        glow(DOME.0 + vec3(t.sin() * 8.0, 7.0, t.cos() * 8.0), day, 1_100_000.0, 20.0);
+    }
+    glow(DOME.0 + Vec3::Y * 17.0, blue, 5_000_000.0, 34.0);
     cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
     if let Some(m) = mesh::build(&furnish::overall(), false) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
-    }
-    for at in furnish::bulkheads() {
-        let glow = PointLight { color: Color::srgb(1.0, 0.74, 0.46), intensity: 190_000.0, range: 6.5, ..default() };
-        cmd.spawn((Scene, glow, Transform::from_translation(at + vec3(0.0, -0.10, 0.75))));
     }
     // le armi sulla rastrelliera
     let rack = depot::stop(Stop::Rack);
@@ -359,32 +272,74 @@ fn platform(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mats) {
             cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), at));
         }
     }
-    // gli anelli della caduta: metà ferro, metà lampade
+    // l'armatura di adesso, vuota, sul primo piedistallo
+    use super::angel::Limb;
+    let stand = duomo::PLINTHS[0] + Vec3::Y * (0.78 - suit::WAIST + 0.12);
+    let root = cmd.spawn((Scene, Transform::from_translation(stand).with_rotation(Quat::from_rotation_y(FRAC_PI_2)), Visibility::default())).id();
+    let body = Vec3::Y * suit::WAIST;
+    for (l, at) in super::angel::LIMBS {
+        let at = match l {
+            Limb::Body | Limb::Waist | Limb::Hips => at,
+            Limb::Head | Limb::PadL | Limb::PadR | Limb::Halo | Limb::Rim => at + body,
+            Limb::TassetL | Limb::TassetR | Limb::ApronL | Limb::ApronR => at + Vec3::Y * (suit::WAIST - suit::PELVIS),
+            _ => continue,
+        };
+        if let Some(m) = suit::made(l) {
+            cmd.spawn((Mesh3d(meshes.add(m)), skin.clone(), Transform::from_translation(at), ChildOf(root)));
+        }
+    }
+    // il raggio sacro: un fascio largo e uno stretto dentro
+    for (r, k) in [(0.95, 0.10), (0.34, 0.22)] {
+        let tube = meshes.add(Cylinder::new(r, 1.0).mesh().resolution(32).without_caps());
+        let high = 13.0;
+        cmd.spawn((
+            Scene,
+            Mesh3d(tube),
+            MeshMaterial3d(beams.add(Beam { color: vec4(1.0, 0.86, 0.55, 0.0) * k })),
+            NotShadowCaster,
+            Transform::from_translation(FONT.0 + Vec3::Y * high * 0.5).with_scale(vec3(1.0, high, 1.0)),
+        ));
+    }
+    // il giorno che entra di sbieco dalle finestre di levante, e dall'occhio della cupola
+    let mut shaft = |from: Vec3, to: Vec3, r: f32, k: f32| {
+        let tube = meshes.add(Cylinder::new(r, 1.0).mesh().resolution(24).without_caps());
+        let t = Transform::from_translation((from + to) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, (from - to).normalize()));
+        let glow = beams.add(Beam { color: vec4(1.0, 0.84, 0.56, 0.0) * k });
+        cmd.spawn((Scene, Mesh3d(tube), MeshMaterial3d(glow), NotShadowCaster, t.with_scale(vec3(1.0, from.distance(to), 1.0))));
+    };
+    for z in BAYS {
+        shaft(vec3(depot::DEEP, 4.3, z), vec3(1.0, 0.0, z - 1.6), 0.66, 0.11);
+    }
+    for k in 1..4 {
+        let t = k as f32 * TAU / 8.0;
+        let out = vec3(t.sin(), 0.0, t.cos());
+        shaft(DOME.0 + out * 13.4 + Vec3::Y * 9.0, DOME.0 + out * 3.0 - Vec3::X * 2.0, 0.85, 0.10);
+    }
+    shaft(DOME.0 + Vec3::Y * 29.0, DOME.0 - Vec3::Y, 1.8, 0.07);
+    // gli anelli della caduta: metà bronzo, metà luce
     let round = |r: f32, half: Vec2, n: usize, m: &dyn Fn(usize) -> u8| -> Vec<Pole> {
         let at = |k: usize| Quat::from_rotation_y(k as f32 / n as f32 * TAU) * vec3(r, 0.0, 0.0);
         (0..n).map(|k| (at(k), at(k + 1), half, m(k))).collect()
     };
-    let mut iron = round(3.6, vec2(0.16, 0.22), 24, &|k| if k % 2 == 0 { mat::STRIPE } else { mat::DARK });
-    for k in 0..4 {
-        let q = Quat::from_rotation_y(k as f32 * FRAC_PI_2) * vec3(3.75, 0.0, 0.0);
-        iron.push(tube(q, q - Vec3::Y * STEP, 0.09, mat::IRON));
-    }
+    let gold = round(3.6, vec2(0.16, 0.22), 24, &|k| if k % 2 == 0 { mat::GILT } else { mat::MARBLE });
     let light = round(3.4, vec2(0.05, 0.07), 24, &|_| mat::HALO);
-    let kinds = [iron.clone(), iron.into_iter().chain(light).collect()].map(|l| meshes.add(mesh::poles(&l)));
+    let kinds = [gold.clone(), gold.into_iter().chain(light).collect()].map(|l| meshes.add(mesh::poles(&l)));
     for k in 0..HOOPS {
         let look = (Mesh3d(kinds[(k % 2) as usize].clone()), skin.clone(), NotShadowCaster);
-        cmd.spawn((Scene, Hoop(k), look, Transform::from_translation(HATCH - Vec3::Y * (4.0 + STEP * k as f32))));
+        cmd.spawn((Scene, Hoop(k), look, Transform::from_translation(DOME.0 - Vec3::Y * (DEEP + STEP * k as f32))));
     }
 }
+/// Quanto sotto la mappa comincia la caduta.
+pub const DEEP: f32 = 16.0;
 
 /// Gli anelli scorrono all'infinito finché dura la caduta.
 pub fn hoops(view: Res<View>, flow: Res<Flow>, mut hoops: Query<(&Hoop, &mut Transform)>) {
     let y = if flow.stage == Stage::Drop { view.sim.players[0].pos.y } else { 0.0 };
     // quanti se n'è già lasciati sopra la testa
-    let past = ((-y - 20.0) / STEP).floor().max(0.0) as i32;
+    let past = ((-y - DEEP - 16.0) / STEP).floor().max(0.0) as i32;
     for (h, mut t) in &mut hoops {
         let n = past + (h.0 - past).rem_euclid(HOOPS);
-        t.translation.y = -4.0 - STEP * n as f32;
+        t.translation.y = -DEEP - STEP * n as f32;
     }
 }
 
@@ -488,10 +443,10 @@ pub fn ride(
     }
 }
 
-/// Da dove si guarda il deposito nel menu: la telecamera respira appena.
+/// Da dove si guarda la cattedrale nel menu: l'altare col raggio, e dietro il portale la navata. La telecamera respira appena.
 pub fn vista(t: f32) -> Transform {
-    let sway = vec3((t * 0.21).sin() * 0.35, (t * 0.17).sin() * 0.12, 0.0);
-    Transform::from_translation(vec3(-0.7, 1.9, 8.9) + sway).looking_at(vec3(-2.0, 2.75, -8.0), Vec3::Y)
+    let sway = vec3((t * 0.21).sin() * 0.25, (t * 0.17).sin() * 0.10, 0.0);
+    Transform::from_translation(vec3(1.1, 1.7, 22.3) + sway).looking_at(vec3(-1.1, 3.0, 11.0), Vec3::Y)
 }
 
 impl Look {

@@ -1,7 +1,7 @@
 //! Arredi del deposito com'è bene vederli: stesse misure dei cubetti di `sim::depot`, che restano solo per gli
 //! urti, ma con lamiere, cardini e bulloni esatti.
 use super::smith::{Press, Smith, cut};
-use crate::sim::depot::{CURB, HATCH, HATCH_R, Stop, TABLE, crates, stop};
+use crate::sim::depot::{LOCKERS, Stop, crates, stop};
 use crate::sim::model;
 use crate::sim::voxel::{Grid, hash3, mat};
 use bevy::prelude::*;
@@ -18,21 +18,15 @@ fn area(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
 /// Tutto in una superficie sola, già al suo posto.
 pub fn all() -> Mesh {
     let mut s = Smith::default();
-    s.within(put(HATCH, 0.0), curb);
-    s.within(put(stop(Stop::Map), 0.0), table);
     s.within(put(stop(Stop::Rack), FRAC_PI_2), rack);
     s.within(put(stop(Stop::Altar), 0.0), altar);
     s.within(put(stop(Stop::Range), 0.0), gate);
-    s.within(put(LEFT, 0.0), |s| lockers(s, 6, 1));
-    s.within(put(RIGHT, 0.0), |s| lockers(s, 4, 7));
+    s.within(put(LOCKERS.0, LOCKERS.1), |s| lockers(s, LOCKERS.2, 1));
     for (at, yaw, size) in crates() {
         s.within(put(at, yaw), |s| crate_(s, size));
     }
-    s.within(put(vec3(-9.7, 0.0, 2.6), FRAC_PI_2 + 0.1), container);
     s.done()
 }
-const LEFT: Vec3 = Vec3::new(-8.6, 0.0, -7.7);
-const RIGHT: Vec3 = Vec3::new(4.4, 0.0, -7.7);
 
 // ---------------------------------------------------------------- armadietti
 
@@ -43,11 +37,7 @@ const AJAR: usize = 9;
 
 /// Dove sta appesa la tuta nell'armadietto senza anta.
 pub fn hanger() -> Transform {
-    Transform::from_translation(LEFT + vec3((BARE as f32 - 0.5) * BAY, 1.60, 0.30))
-}
-/// Le lampade sopra le due file.
-pub fn bulkheads() -> [Vec3; 2] {
-    [LEFT + vec3(BAY * 3.0, 2.52, 0.34), RIGHT + vec3(BAY * 2.0, 2.52, 0.34)]
+    put(LOCKERS.0, LOCKERS.1) * Transform::from_xyz((BARE as f32 - 0.5) * BAY, 1.60, 0.30)
 }
 
 fn lockers(s: &mut Smith, n: usize, first: usize) {
@@ -347,59 +337,6 @@ fn hoop(r0: f32, r1: f32, y0: f32, y1: f32, e: f32) -> [Vec2; 9] {
     std::array::from_fn(|k| p[k % 8])
 }
 
-fn table(s: &mut Smith) {
-    let (high, r) = TABLE;
-    let full = (0.0, TAU);
-    let top = [vec2(0.0, high - 0.055), vec2(r - 0.03, high - 0.055), vec2(r - 0.03, high), vec2(0.0, high)];
-    s.turn(Vec3::ZERO, &top, full, 64, true, 0.0, mat::IRON);
-    // orlo in otto settori, ognuno con le sue viti, e un filo d'acciaio sopra
-    for k in 0..8 {
-        let a = k as f32 / 8.0 * TAU;
-        let gap = 0.006;
-        let arc = (a + gap, a + TAU / 8.0 - gap);
-        s.turn(Vec3::ZERO, &hoop(r - 0.030, r + 0.030, high - 0.085, high + 0.075, 0.006), arc, 10, true, 0.0, mat::STRIPE);
-        for d in [0.07, TAU / 8.0 - 0.07] {
-            let dir = vec3((a + d).cos(), 0.0, (a + d).sin());
-            let at = dir * (r + 0.028) + Vec3::Y * (high - 0.005);
-            s.rod(at, at + dir * 0.012, 0.014, 6, mat::DARK);
-        }
-    }
-    s.turn(Vec3::ZERO, &hoop(r - 0.038, r + 0.038, high + 0.075, high + 0.095, 0.005), full, 72, true, 0.0, mat::STEEL);
-    // colonna: fusto svasato, collari imbullonati, sei mensole, dodici coste
-    let stem = [vec2(0.52, 0.09), vec2(0.40, 0.20), vec2(0.34, 0.34), vec2(0.34, high - 0.20)];
-    s.turn(Vec3::ZERO, &stem, full, 40, true, 0.0, mat::STEEL);
-    s.turn(Vec3::ZERO, &hoop(0.10, 0.75, 0.0, 0.045, 0.010), full, 48, true, 0.0, mat::IRON);
-    s.turn(Vec3::ZERO, &hoop(0.10, 0.54, 0.045, 0.095, 0.010), full, 48, true, 0.0, mat::DARK);
-    s.turn(Vec3::ZERO, &hoop(0.10, 0.42, high - 0.21, high - 0.12, 0.010), full, 40, true, 0.0, mat::DARK);
-    for k in 0..12 {
-        s.within(put(Vec3::ZERO, k as f32 / 12.0 * TAU), |s| {
-            if k % 2 == 0 {
-                let arm = [vec2(0.33, high - 0.36), vec2(0.40, high - 0.36), vec2(r - 0.10, high - 0.11), vec2(r - 0.10, high - 0.055), vec2(0.33, high - 0.055)];
-                s.pull(Vec3::ZERO, (Vec3::X, Vec3::Y), &arm, (-0.014, 0.014), Vec2::ZERO, mat::STEEL);
-            } else {
-                s.bx(vec3(0.345, 0.50, 0.0), vec3(0.014, 0.17, 0.016), 0.005, mat::DARK);
-            }
-            s.rod(vec3(0.655, 0.043, 0.0), vec3(0.655, 0.070, 0.0), 0.026, 6, mat::DARK);
-        });
-    }
-    // pulsantiera inclinata verso chi arriva
-    let desk = Transform::from_xyz(0.0, high - 0.005, r + 0.095).with_rotation(Quat::from_rotation_x(0.45));
-    s.bx(vec3(0.0, high - 0.09, r + 0.06), vec3(0.20, 0.035, 0.05), 0.006, mat::STEEL);
-    s.within(desk, |s| {
-        s.bx(Vec3::ZERO, vec3(0.36, 0.045, 0.085), 0.010, mat::DARK);
-        s.bx(Vec3::Y * 0.044, vec3(0.335, 0.004, 0.066), 0.002, mat::STEEL);
-        for (k, m) in [mat::VISOR, mat::VISOR, mat::STRIPE, mat::STRIPE].into_iter().enumerate() {
-            let c = vec3((k as f32 - 1.5) * 0.115, 0.046, 0.012);
-            s.rod(c, c + Vec3::Y * 0.010, 0.032, 20, mat::DARK);
-            s.rod(c + Vec3::Y * 0.008, c + Vec3::Y * 0.024, 0.023, 20, m);
-            s.bx(c + vec3(0.0, 0.002, -0.046), vec3(0.030, 0.002, 0.007), 0.0, mat::ARMOR);
-        }
-        // la leva
-        s.rod(vec3(0.275, 0.046, 0.0), vec3(0.275, 0.058, 0.0), 0.034, 16, mat::DARK);
-        s.rod(vec3(0.275, 0.05, 0.0), vec3(0.290, 0.150, -0.02), 0.009, 10, mat::STEEL);
-        s.rod(vec3(0.287, 0.135, -0.017), vec3(0.293, 0.172, -0.024), 0.019, 14, mat::PAINT);
-    });
-}
 
 // ---------------------------------------------------------------- banco dei miracoli
 
@@ -586,38 +523,6 @@ fn gate(s: &mut Smith) {
     s.pull(vec3(0.0, 2.53, 0.0), (Vec3::Y, Vec3::X), &shade.map(|p| p.yx()), (-0.52, 0.52), Vec2::ZERO, mat::DARK);
     s.bx(vec3(0.0, 2.452, 0.0), vec3(0.072, 0.010, 0.48), 0.003, mat::HALO);
 }
-// ---------------------------------------------------------------- botola
-
-fn curb(s: &mut Smith) {
-    let (r0, r1) = (HATCH_R + 0.05, HATCH_R + 0.31);
-    let n = 36;
-    let lean = 0.55;
-    for k in 0..n {
-        let a = k as f32 / n as f32 * TAU;
-        let m = if k % 2 == 0 { mat::STRIPE } else { mat::DARK };
-        let wall = [vec2(r1, 0.05), vec2(r1, CURB - 0.085), vec2(r0, CURB - 0.085), vec2(r0, 0.05), vec2(r1, 0.05)];
-        s.turn(Vec3::ZERO, &wall, (a, a + TAU / n as f32), 3, true, lean, m);
-    }
-    // un colletto sotto il piano nasconde il taglio delle lastre
-    s.turn(Vec3::ZERO, &hoop(r0 + 0.01, r1, -0.16, 0.0, 0.002), (0.0, TAU), 108, true, 0.0, mat::DARK);
-    s.turn(Vec3::ZERO, &hoop(r0, r1 + 0.04, 0.0, 0.055, 0.008), (0.0, TAU), 108, true, 0.0, mat::STEEL);
-    for k in 0..12 {
-        let a = k as f32 / 12.0 * TAU;
-        let arc = (a + 0.004, a + TAU / 12.0 - 0.004);
-        s.turn(Vec3::ZERO, &hoop(r0 - 0.02, r1 + 0.02, CURB - 0.085, CURB, 0.010), arc, 9, true, 0.0, mat::STEEL);
-        s.within(put(Vec3::ZERO, a), |s| {
-            s.bx(vec3(r1 + 0.012, 0.29, 0.0), vec3(0.018, 0.240, 0.030), 0.005, mat::STEEL);
-            for y in [0.12, 0.29, 0.46] {
-                s.rod(vec3(r1 + 0.028, y, 0.0), vec3(r1 + 0.042, y, 0.0), 0.016, 6, mat::DARK);
-            }
-        });
-        for d in [0.06, TAU / 12.0 - 0.06] {
-            let c = vec3((a + d).cos(), 0.0, (a + d).sin()) * (HATCH_R + 0.18) + Vec3::Y * (CURB - 0.002);
-            s.rod(c, c + Vec3::Y * 0.014, 0.024, 6, mat::DARK);
-        }
-    }
-}
-
 // ---------------------------------------------------------------- casse
 
 fn crate_(s: &mut Smith, size: f32) {
@@ -678,71 +583,3 @@ fn crate_(s: &mut Smith, size: f32) {
     }
 }
 
-// ---------------------------------------------------------------- container
-
-fn container(s: &mut Smith) {
-    let d = vec3(2.08, 1.52, 1.28);
-    let paint = mat::IRON;
-    // telaio e blocchi d'angolo
-    let e = 0.045;
-    for (y, z) in [(e, e), (d.y - e, e), (e, d.z - e), (d.y - e, d.z - e)] {
-        s.bx(vec3(d.x * 0.5, y, z), vec3(d.x * 0.5 - 0.02, e - 0.004, e - 0.004), 0.006, paint);
-    }
-    for x in [e, d.x - e] {
-        for z in [e, d.z - e] {
-            s.bx(vec3(x, d.y * 0.5, z), vec3(e - 0.004, d.y * 0.5 - 0.02, e - 0.004), 0.006, paint);
-            for y in [0.055, d.y - 0.055] {
-                let c = vec3(x + (d.x * 0.5 - x).signum() * 0.030, y, z + (d.z * 0.5 - z).signum() * 0.02);
-                s.bx(c, vec3(0.078, 0.057, 0.068), 0.008, mat::DARK);
-            }
-        }
-        for y in [e, d.y - e] {
-            s.bx(vec3(x, y, d.z * 0.5), vec3(e - 0.004, e - 0.004, d.z * 0.5 - 0.02), 0.006, paint);
-        }
-    }
-    // lamiera grecata: tratti piani e pieghe oblique
-    let wave = |s: &mut Smith, o: Vec3, u: Vec3, v: Vec3, long: f32, tall: f32| {
-        let n = u.cross(v);
-        let pitch = long / (long / 0.24).round();
-        let turns = (long / pitch).round() as i32;
-        for k in 0..turns {
-            let x = k as f32 * pitch;
-            let bend = [(0.0, 0.0), (0.34, 0.0), (0.50, -0.034), (0.84, -0.034), (1.0, 0.0)];
-            for w in bend.windows(2) {
-                let at = |q: (f32, f32), y: f32| o + u * (x + q.0 * pitch) + v * y + n * q.1;
-                let slope = vec2(w[1].0 - w[0].0, (w[1].1 - w[0].1) / pitch);
-                let nor = n * slope.x - u * slope.y;
-                s.flat(&[at(w[0], 0.0), at(w[1], 0.0), at(w[1], tall), at(w[0], tall)], nor, paint);
-            }
-        }
-    };
-    let (l, t, b) = (d.x - 4.0 * e, d.y - 4.0 * e, 2.0 * e);
-    wave(s, vec3(b, b, d.z - 0.016), Vec3::X, Vec3::Y, l, t);
-    wave(s, vec3(d.x - b, b, 0.016), Vec3::NEG_X, Vec3::Y, l, t);
-    wave(s, vec3(b, d.y - 0.012, d.z - b), Vec3::X, Vec3::NEG_Z, l, d.z - 2.0 * b);
-    wave(s, vec3(0.016, b, b), Vec3::Z, Vec3::Y, d.z - 2.0 * b, t);
-    // le due ante, con le aste, le camme e le maniglie
-    let half = (d.z - 2.0 * b) * 0.5;
-    s.bx(vec3(d.x - 0.07, d.y * 0.5, d.z * 0.5), vec3(0.01, t * 0.5, half), 0.0, mat::DARK);
-    for k in [-1.0, 1.0] {
-        s.within(put(vec3(d.x - 0.040, 0.0, d.z * 0.5 + k * half * 0.5), FRAC_PI_2), |s| {
-            let (w, y0, y1) = (half * 0.5 - 0.005, b + 0.006, d.y - b - 0.006);
-            s.bx(vec3(0.0, (y0 + y1) * 0.5, -0.008), vec3(w, (y1 - y0) * 0.5, 0.007), 0.001, paint);
-            let whole = area(-w, y0, w, y1);
-            let mut press = vec![Press(whole, 0.008, 0.008)];
-            for j in 0..3 {
-                let y = y0 + 0.06 + 0.42 * j as f32;
-                press.push(Press(area(-w + 0.05, y, w - 0.05, y + 0.36), -0.012, 0.016));
-            }
-            s.sheet(whole, 0.0, &press, paint);
-            for x in [-0.11, 0.11] {
-                s.rod(vec3(x, y0 - 0.03, 0.030), vec3(x, y1 + 0.03, 0.030), 0.013, 10, mat::STEEL);
-                for y in [y0 + 0.03, 0.5, 1.0, y1 - 0.03] {
-                    s.bx(vec3(x, y, 0.020), vec3(0.030, 0.020, 0.018), 0.004, mat::DARK);
-                }
-                let y = 0.72 + 0.05 * x.signum();
-                s.bx(vec3(x + 0.06 * x.signum() * -1.0, y, 0.048), vec3(0.085, 0.013, 0.006), 0.003, mat::STEEL);
-            }
-        });
-    }
-}
