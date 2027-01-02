@@ -23,3 +23,9 @@
 - Fatto dopo, non misurato: `view/fluid.rs` (effetti e corvi riscrivono i vertici nel posto che hanno), piedi, orda lontana, erba e nidi rifatti solo se serve. `--conti` scrive le mesh toccate a ogni fotogramma: in quiete zero.
 - Da provare se non basta: luci ripartite dal processore (`GlobalClusterSettings::gpu_clustering = None`), `sync` (0,85 ms).
 - Quinta misura pronta in `/mnt/project-files/misura-120f` (zip a pezzi, gli stessi due exe, ramo unito alla base e667c14). Tre giri: `Purgers-misura.exe`, lo stesso con `--luci-processore`, `Purgers-sistemi.exe`. Cartelle dei risultati diverse. Solo col via di Marco.
+
+## 02/01, dopo la quinta misura
+- Marco: i 120 devono reggere con Chrome, Discord e Wallpaper Engine aperti. Ora limita la scheda (era già al 30% per gli altri). Obiettivo mio: circa 6 ms di scheda a fotogramma.
+- Corvi solo se inquadrati; luci ripartite dal processore di serie (`--luci-scheda` = come prima), immagine uguale.
+- `--quota 0.85` (`tier::share`, `larger.wesl`): mondo con l'85% delle righe riportato a misura con Catmull-Rom. Aspetta il sì di Marco (foto in `project-files/quota-righe`), spento di serie.
+- Sesta misura pronta sul PC in `purgers-misura\Misura120g\Purgers-misura.exe`, argomenti `--prova folla --bioma campagna --righe 1440 --tappa 5 --alterna`: intero e 85% a turno nello stesso combattimento. Solo col via di Marco. Nei conti scartare il primo secondo di ogni tappa.
