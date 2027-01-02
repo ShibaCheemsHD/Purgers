@@ -6,7 +6,7 @@ use super::flow::{Flow, Stage};
 use super::scene::{Petal, Scene};
 use super::skin::{Beam, Plain, veil};
 use super::smith::Smith;
-use super::{Look, Mats, View, duomo, hud, motion::span};
+use super::{Look, Mats, View, duomo, motion::span};
 use crate::sim::depot::DOME;
 use crate::sim::miracle::{FLIGHT, Leap, swoop};
 use crate::sim::shift::Zone;
@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Quanto è larga la pianta della zona stesa sul vetro.
-const WIDE: f32 = 13.2;
+pub const WIDE: f32 = 13.2;
 /// Quando la mano prende la Colombina, e quando la cupola è aperta.
 const CATCH: f32 = 0.95;
 /// Più vicino di così all'orlo di un nido non si atterra: lì sotto è scavato.
@@ -25,8 +25,6 @@ const CLEAR: f32 = 10.0;
 
 #[derive(Component)]
 pub enum Part {
-    /// La pianta sul vetro.
-    Chart,
     /// Il cerchio e la colonna sotto i piedi di chi sceglie.
     Ring,
     Column,
@@ -55,7 +53,7 @@ pub fn barred(z: &Zone, p: Vec2) -> Option<&'static str> {
 }
 
 /// La Colombina: un razzo d'oro a forma di colomba, il becco verso -z.
-fn bird() -> Mesh {
+pub fn bird() -> Mesh {
     let mut s = Smith::default();
     let nose = Quat::from_rotation_x(-FRAC_PI_2);
     s.within(Transform::from_rotation(nose), |s| {
@@ -121,8 +119,6 @@ fn glory() -> Vec<u8> {
 pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, images: &mut Assets<Image>, mats: &Mats) {
     let skin = MeshMaterial3d(mats.0.clone());
     let lie = Quat::from_rotation_x(-FRAC_PI_2);
-    let map = plain.add(veil(StandardMaterial { unlit: true, ..default() }));
-    cmd.spawn((Scene, Part::Chart, Mesh3d(meshes.add(Circle::new(WIDE).mesh().resolution(96))), MeshMaterial3d(map), NotShadowCaster, Visibility::Hidden, Transform::from_translation(DOME.0 + Vec3::Y * 0.015).with_rotation(lie)));
     cmd.spawn((Scene, Part::Ring, Mesh3d(meshes.add(ring(0.55, 0.035))), skin.clone(), NotShadowCaster, Visibility::Hidden, Transform::default()));
     let tube = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(24).without_caps());
     let glow = beams.add(Beam { color: vec4(1.0, 0.62, 0.20, 0.0) * 0.30 });
@@ -133,21 +129,20 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     cmd.spawn((Scene, Part::Crown, Mesh3d(meshes.add(duomo::crown())), skin, Transform::default()));
 }
 
-/// La pianta che si stende sul vetro quando la missione è scelta, e il segno sotto i piedi.
+/// Il segno sotto i piedi di chi sceglie, sul vetro e giù sulla miniatura (`relief.rs`).
 #[allow(clippy::type_complexity)]
 pub fn scope(
     time: Res<Time>,
     flow: Res<Flow>,
-    chart: Res<hud::Chart>,
+    relief: Res<super::relief::Relief>,
     mut board: ResMut<super::board::Board>,
     view: Res<View>,
-    mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
-    mut parts: Query<(&Part, &mut Transform, &mut Visibility, Option<&MeshMaterial3d<Plain>>, Option<&MeshMaterial3d<Beam>>)>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility, Option<&MeshMaterial3d<Beam>>)>,
     mut open: Local<f32>,
 ) {
     let dt = time.delta_secs();
-    let on = flow.scope && flow.stage == Stage::Depot && chart.ready(&flow.zone);
+    let on = flow.scope && flow.stage == Stage::Depot && relief.ready(&flow.zone);
     *open = (*open + if on { dt / 0.55 } else { -dt / 0.25 }).clamp(0.0, 1.0);
     if board.covered != (*open > 0.35) {
         board.covered = *open > 0.35;
@@ -156,30 +151,16 @@ pub fn scope(
     let p = &view.sim.players[0];
     let here = ashore(p.pos);
     let no = barred(&flow.zone, here).is_some();
-    for (part, mut at, mut seen, map, glow) in &mut parts {
+    for (part, mut at, mut seen, glow) in &mut parts {
         let shown = match part {
-            Part::Chart => {
-                if *open > 0.0
-                    && let Some(h) = map
-                    && plain.get(&h.0).is_some_and(|m| m.base.base_color_texture.as_ref() != Some(&chart.image))
-                    && let Some(mut m) = plain.get_mut(&h.0)
-                {
-                    m.base.base_color_texture = Some(chart.image.clone());
-                    m.base.base_color = Color::linear_rgb(1.6, 1.6, 1.6);
-                }
-                // si srotola dal centro
-                let k = 1.0 - (1.0 - *open).powi(3);
-                at.scale = Vec3::splat(k.max(0.001));
-                *open > 0.0
-            }
             Part::Ring => {
-                *at = Transform::from_translation(inked(here).with_y(0.03)).with_rotation(Quat::from_rotation_y(time.elapsed_secs() * 0.9)).with_scale(Vec3::splat(1.0 + 0.06 * (time.elapsed_secs() * 5.0).sin()));
+                *at = Transform::from_translation(relief.on(here) + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_y(time.elapsed_secs() * 0.9)).with_scale(Vec3::splat(1.0 + 0.06 * (time.elapsed_secs() * 5.0).sin()));
                 *open > 0.5
             }
             Part::Column => {
-                *at = Transform::from_translation(inked(here).with_y(1.1)).with_scale(vec3(0.50, 2.2, 0.50));
+                *at = Transform::from_translation(relief.on(here).with_y(0.35)).with_scale(vec3(0.34, 3.2, 0.34));
                 if let Some(mut b) = glow.and_then(|g| beams.get_mut(&g.0)) {
-                    b.color = if no { vec4(1.0, 0.08, 0.02, 0.0) * 0.40 } else { vec4(1.0, 0.62, 0.20, 0.0) * 0.26 };
+                    b.color = if no { vec4(1.0, 0.08, 0.02, 0.0) * 0.90 } else { vec4(1.0, 0.62, 0.20, 0.0) * 0.60 };
                 }
                 *open > 0.5
             }

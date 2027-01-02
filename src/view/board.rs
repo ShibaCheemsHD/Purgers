@@ -1140,7 +1140,7 @@ pub fn run(
     for (l, mut to, mut v, spot, point) in &mut lumes {
         v.set_if_neq(if view.sim.fence.is_some() { Visibility::Visible } else { Visibility::Hidden });
         if let Some(mut s) = spot {
-            s.intensity = l.power * left * if l.sun { 1.0 - 0.72 * dusk } else { 1.0 - 0.35 * dusk };
+            s.intensity = l.power * left * if board.covered { 0.42 } else { 1.0 } * if l.sun { 1.0 - 0.72 * dusk } else { 1.0 - 0.35 * dusk };
             if l.sun {
                 // scendendo il sole gira, si arrossa e allunga le ombre
                 let c = l.hue.lerp(vec3(1.0, 0.36, 0.14), dusk);
@@ -1154,7 +1154,7 @@ pub fn run(
         }
         if let Some(mut p) = point {
             // il rosso del Cuore cresce quando la luce cala
-            p.intensity = l.power * (1.0 + 5.0 * open) * (0.7 + 0.5 * (t * 6.6).sin().max(0.0)) * (1.6 - 0.6 * left.min(1.0)) * (1.0 + 1.5 * dusk);
+            p.intensity = l.power * (1.0 + 5.0 * open) * (0.7 + 0.5 * (t * 6.6).sin().max(0.0)) * (1.6 - 0.6 * left.min(1.0)) * (1.0 + 1.5 * dusk) * if board.covered { 0.0 } else { 1.0 };
             p.range = (16.0 + 12.0 * open) * SCALE;
         }
     }

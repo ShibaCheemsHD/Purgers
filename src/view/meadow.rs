@@ -3,7 +3,7 @@
 use super::mesh::Buf;
 use super::real::LEAFY;
 use super::skin::Skin;
-use super::{Look, Mats, View, style};
+use super::{Look, Mats, View, afar, style};
 use crate::sim::World as Sim;
 use crate::sim::meadow::{BURNT, CUT, Crop, FLAT, TILE, TILES};
 use crate::sim::soil::{GRAIN, HALF, PATCHES, lump};
@@ -39,6 +39,7 @@ pub fn grow(
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut sown: Local<Sown>,
+    mut lawn: ResMut<Lawn>,
     old: Query<Entity, With<Tuft>>,
 ) {
     if sown.epoch != Some(view.epoch) {
@@ -52,6 +53,7 @@ pub fn grow(
     }
     let sim = &view.sim;
     if sim.meadow.cells.is_empty() {
+        lawn.0 = None;
         return;
     }
     let reach = FULL.map(|r| r * super::tier::tier(&opts).grass);
@@ -59,7 +61,7 @@ pub fn grow(
     let away = |k: usize| away(k, eye);
     let sown = &mut *sown;
     sown.tiles.retain(|k, t| {
-        let keep = away(*k) < reach[2] + 2.0 * SLACK;
+        let keep = away(*k) < reach[2] + 2.0 * SLACK || rim(*k, eye) < RIM + 2.0 * SLACK;
         if let Some(e) = t.2.filter(|_| !keep) {
             cmd.entity(e).despawn();
         }
@@ -68,11 +70,12 @@ pub fn grow(
     // chi manca, chi è cambiato, chi va visto meglio o peggio: prima i più vicini
     let at = |v: f32| (((v + HALF) / SIDE).floor().max(0.0) as usize).min(TILES - 1);
     let mut todo: Vec<(f32, usize, usize)> = vec![];
-    for z in at(eye.y - reach[2])..=at(eye.y + reach[2]) {
-        for x in at(eye.x - reach[2])..=at(eye.x + reach[2]) {
+    let wide = reach[2].max(RIM + afar::SIDE);
+    for z in at(eye.y - wide)..=at(eye.y + wide) {
+        for x in at(eye.x - wide)..=at(eye.x + wide) {
             let k = x + z * TILES;
             let d = away(k);
-            if d > reach[2] {
+            if d > reach[2] && rim(k, eye) > RIM {
                 continue;
             }
             let want = reach.iter().filter(|r| d > **r).count();
@@ -133,6 +136,76 @@ pub fn grow(
         };
         sown.tiles.insert(k, (level, rev, e));
     }
+    // dove manca ancora un riquadro, il campo finto lontano resta al suo posto
+    let mut ready = vec![true; afar::ROW * afar::ROW];
+    for k in 0..TILES * TILES {
+        if !sown.tiles.contains_key(&k) {
+            ready[over(k)] = false;
+        }
+    }
+    lawn.0 = Some(ready);
+}
+/// Su quali riquadri lontani (vedi `afar`) ogni campo vero è già al suo posto; `None` dove non ci sono campi.
+/// Senza aspettarlo, chi scende in volo vede per un attimo la terra verde al posto del grano.
+#[derive(Resource, Default)]
+pub struct Lawn(Option<Vec<bool>>);
+impl Lawn {
+    pub fn ready(&self, k: usize) -> bool {
+        self.0.as_ref().is_none_or(|r| r[k])
+    }
+    pub fn wipe(&mut self) {
+        self.0 = Some(vec![false; afar::ROW * afar::ROW]);
+    }
+}
+/// Fin qui, misurati sul riquadro lontano che li contiene, i campi alti hanno almeno la loro coperta (dettaglio 3).
+const RIM: f32 = afar::NEAR.0 + 20.0;
+/// Il riquadro lontano che contiene un riquadro di prato.
+fn over(k: usize) -> usize {
+    let p = (vec2((k % TILES) as f32, (k / TILES) as f32) + 0.5) * SIDE / afar::SIDE;
+    (p.x as usize).min(afar::ROW - 1) + (p.y as usize).min(afar::ROW - 1) * afar::ROW
+}
+fn rim(k: usize, eye: Vec2) -> f32 {
+    afar::gap(over(k), eye)
+}
+/// Oltre l'ultimo dettaglio: solo il tetto dei campi alti, a caselle di un metro, coi fianchi dove finiscono.
+fn cover(sim: &Sim, k: usize) -> Option<Mesh> {
+    let mut b = Buf::default();
+    let (x0, z0) = (k % TILES * TILE, k / TILES * TILE);
+    let what = |x: i32, z: i32| {
+        let c = |i: i32| vec2((x + i % 2) as f32 + 0.5, (z + i / 2) as f32 + 0.5) * GRAIN - HALF;
+        (0..4).find_map(|i| afar::crop(sim, c(i)))
+    };
+    for z in (z0..z0 + TILE).step_by(2) {
+        for x in (x0..x0 + TILE).step_by(2) {
+            let (x, z) = (x as i32, z as i32);
+            let Some((m, h)) = what(x, z) else { continue };
+            let leaves = if m == mat::PETAL { 0.48 } else { 0.0 };
+            let ring = [(0, 0), (0, 2), (2, 2), (2, 0)].map(|(i, j)| {
+                let at = vec2((x + i) as f32, (z + j) as f32) * GRAIN - HALF;
+                sim.soil.on(vec3(at.x, 0.0, at.y))
+            });
+            let n = (ring[1] - ring[3]).cross(ring[2] - ring[0]).normalize_or(Vec3::Y);
+            let n = n * n.y.signum();
+            let mut quad = |v: [Vec3; 4]| {
+                let first = b.pos.len() as u32;
+                for p in v {
+                    b.vertex(p, n, [m, if leaves > 0.0 { mat::STALK } else { m }, 0], [leaves, 0.0], 0.62, 0.0);
+                    // niente vento quaggiù (vedi `land` in afar.rs)
+                    b.torn.last_mut().unwrap()[1] = 0.0;
+                }
+                b.idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            };
+            let up = Vec3::Y * h;
+            quad(ring.map(|p| p + up));
+            for (i, (dx, dz)) in [(-2, 0), (0, 2), (2, 0), (0, -2)].into_iter().enumerate() {
+                if what(x + dx, z + dz).is_none_or(|o| o.0 != m) {
+                    let (a, c) = (ring[i], ring[(i + 1) % 4]);
+                    quad([a + up, a, c, c + up]);
+                }
+            }
+        }
+    }
+    b.mesh()
 }
 
 fn sod(mats: &Mats, m: Handle<Mesh>) -> impl Bundle {
@@ -147,11 +220,14 @@ pub fn around(sim: &Sim, eye: Vec2, grass: f32) -> Vec<(usize, usize)> {
         return vec![];
     }
     let reach = FULL.map(|r| r * grass);
-    let all = (0..TILES * TILES).map(|k| (k, away(k, eye))).filter(|(_, d)| *d <= reach[2]);
+    let all = (0..TILES * TILES).map(|k| (k, away(k, eye))).filter(|(k, d)| *d <= reach[2] || rim(*k, eye) <= RIM);
     all.map(|(k, d)| (k, reach.iter().filter(|r| d > **r).count())).collect()
 }
 /// Un riquadro intero.
 pub fn tile(sim: &Sim, k: usize, level: usize) -> Option<Mesh> {
+    if level == FULL.len() {
+        return cover(sim, k);
+    }
     let mut b = Buf::default();
     let (x0, z0) = (k % TILES * TILE, k / TILES * TILE);
     let cell = |x: usize, z: usize| {

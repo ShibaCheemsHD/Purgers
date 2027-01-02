@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 
 /// Lato di un riquadro, in metri: due zone di terreno.
 pub const SIDE: f32 = 48.0;
-const ROW: usize = (HALF * 2.0 / SIDE) as usize;
+pub const ROW: usize = (HALF * 2.0 / SIDE) as usize;
 /// Un riquadro è vero quando il suo punto più vicino sta entro questi metri; torna finto solo un po' più in là.
-const NEAR: (f32, f32) = (84.0, 96.0);
+pub const NEAR: (f32, f32) = (84.0, 96.0);
 /// Oltre questi metri basta una forma ancora più semplice.
 const PLAIN: f32 = 220.0;
 /// Le due forme: quanto è grande una casella rispetto al pezzo, e ogni quanti metri c'è un punto di terreno.
@@ -185,6 +185,16 @@ impl Raw {
         }
         b.idx.extend(self.idx.iter().map(|i| i + k));
     }
+}
+/// La stessa casa da sola, per la miniatura della zona.
+pub fn cot(d: &Design) -> Option<Mesh> {
+    let r = home(d, 1);
+    let mut b = Buf::default();
+    for ((p, n), c) in r.pos.iter().zip(&r.nor).zip(&r.col) {
+        b.like(*p, *n, *c);
+    }
+    b.idx = r.idx;
+    b.mesh().map(mesh::pressed)
 }
 /// Una casa: i suoi corpi, coi muri dritti, il tetto che ha e i buchi dove li ha quella vera (`sim/home.rs`).
 fn home(d: &Design, form: usize) -> Raw {
@@ -426,6 +436,10 @@ fn tile(p: Vec3) -> usize {
     let at = |v: f32| (((v + HALF) / SIDE).max(0.0) as usize).min(ROW - 1);
     at(p.x) + at(p.z) * ROW
 }
+/// Quanto dista in piano il bordo di un riquadro; zero per chi ci sta sopra.
+pub fn gap(k: usize, eye: Vec2) -> f32 {
+    ((corner(k) + SIDE * 0.5 - eye).abs() - SIDE * 0.5).max(Vec2::ZERO).length()
+}
 fn corner(k: usize) -> Vec2 {
     vec2((k % ROW) as f32, (k / ROW) as f32) * SIDE - HALF
 }
@@ -542,7 +556,7 @@ fn fuse(sim: &Sim, casts: &HashMap<usize, Arc<[Raw; 2]>>, bodies: &[&Body], k: u
     b.mesh().map(mesh::pressed)
 }
 /// Il campo alto che copre il terreno attorno a un punto: di che materia è, e quanto è alto.
-fn crop(sim: &Sim, at: Vec2) -> Option<(u8, f32)> {
+pub fn crop(sim: &Sim, at: Vec2) -> Option<(u8, f32)> {
     let p = ((at + HALF) / GRAIN).as_ivec2();
     if p.min_element() < 0 || p.max_element() >= PATCHES as i32 || sim.meadow.cells.is_empty() {
         return None;
@@ -756,11 +770,15 @@ pub fn update(
     old: Query<Entity, With<Far>>,
     mut seen: Query<&mut Visibility, With<Far>>,
     mut shown: Local<Shown>,
+    mut lawn: ResMut<super::meadow::Lawn>,
 ) {
     if shown.epoch != Some(view.epoch) {
         old.iter().for_each(|e| cmd.entity(e).despawn());
         let tiles = std::mem::take(&mut view.afar.tiles);
-        split.near = vec![true; tiles.len()];
+        split.near = vec![false; tiles.len()];
+        if !view.sim.meadow.cells.is_empty() {
+            lawn.wipe();
+        }
         *shown = Shown { epoch: Some(view.epoch), age: view.sim.props.age, ..default() };
         for t in tiles {
             let t = t.map(|m| m.map_or(default(), |m| meshes.add(m)));
@@ -775,8 +793,9 @@ pub fn update(
     }
     let eye = look.eye().xz();
     for k in 0..shown.tiles.len() {
-        let d = ((corner(k) + SIDE * 0.5 - eye).abs() - SIDE * 0.5).max(Vec2::ZERO).length();
-        let near = d < if split.near[k] { NEAR.1 } else { NEAR.0 };
+        let d = gap(k, eye);
+        // quello vero prende il posto del finto solo quando i suoi campi sono cresciuti
+        let near = if split.near[k] { d < NEAR.1 } else { d < NEAR.0 && (d <= 0.0 && look.eye().y < view.sim.soil.at(look.eye()) + 12.0 || lawn.ready(k)) };
         if split.near[k] != near {
             split.near[k] = near;
         }

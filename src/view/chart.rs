@@ -297,7 +297,11 @@ fn land_on(land: &Plan, metre: f32, each: &mut dyn FnMut(Vec2, f32, &mut Dab)) {
 
 /// La pianta come immagine: terreno, curve delle colline, cantieri, nidi stanza per stanza.
 pub fn draw(z: &Zone) -> Vec<u8> {
-    let n = SIDE as i32;
+    draw_at(z, SIDE)
+}
+/// La stessa, con tanti pixel per lato.
+pub fn draw_at(z: &Zone, side: u32) -> Vec<u8> {
+    let n = side as i32;
     let metre = 2.0 * ARENA / n as f32;
     let mut px = vec![Vec3::ZERO; (n * n) as usize];
     let land = z.plan();

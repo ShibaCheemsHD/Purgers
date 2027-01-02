@@ -63,6 +63,7 @@ mod ranges;
 mod real;
 mod plat;
 mod realm;
+mod relief;
 mod rig;
 mod fine;
 mod house;
@@ -499,6 +500,8 @@ impl Plugin for ViewPlugin {
         .init_resource::<flock::Flock>()
         .init_resource::<tier::Trial>()
         .init_resource::<afar::Split>()
+        .init_resource::<relief::Relief>()
+        .init_resource::<meadow::Lawn>()
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
         .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
@@ -510,7 +513,7 @@ impl Plugin for ViewPlugin {
             Update,
             (
                 ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
-                ((birth::run, launch::leave, launch::petals, launch::scope).chain(), pace::mark::<1>).chain(),
+                ((birth::run, launch::leave, launch::petals, relief::build, relief::run, launch::scope).chain(), pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
                 ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse, launch::show).chain(), pace::mark::<3>).chain(),
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
@@ -875,8 +878,8 @@ fn camera(
     } else if flow.scope && flow.stage == Stage::Depot {
         // dove schiantarsi si sceglie dall'alto: si vedono sé stessi, il cerchio e la zona attorno
         let to = eye - Vec3::Y * 1.3;
-        let from = to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 7.6, 5.2);
-        look.dove = (Transform::from_translation(from).looking_at(to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -1.2), Vec3::Y), (look.dove.1 + dt / 0.55).min(1.0));
+        let from = to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 6.0, 6.2);
+        look.dove = (Transform::from_translation(from).looking_at(to + Quat::from_rotation_y(look.yaw) * vec3(0.0, -0.3, -1.9), Vec3::Y), (look.dove.1 + dt / 0.55).min(1.0));
     } else if look.dove.1 > 0.0 {
         look.dove.1 = (look.dove.1 - dt / 1.15).max(0.0);
         look.dove.0.translation.y = look.dove.0.translation.y.max(view.sim.soil.at(look.dove.0.translation) + 0.6);

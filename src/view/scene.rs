@@ -73,7 +73,7 @@ pub fn dress(
             ..default()
         });
         let size = depot::BASIN * 2.0;
-        cmd.spawn((Scene, Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))), MeshMaterial3d(pane), NotShadowCaster, Transform::from_translation(DOME.0 - Vec3::Y * 0.01)));
+        cmd.spawn((Scene, super::relief::Glass, Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))), MeshMaterial3d(pane), NotShadowCaster, Transform::from_translation(DOME.0 - Vec3::Y * 0.01)));
         // il raggio che fa gli angeli: la luce più forte di tutte cade sull'altare
         let high = duomo::FONT_WALL + 11.5;
         lamps.push(lamp(FONT.0 + Vec3::Y * high, FONT.0, WARM, 105.0e6, true));

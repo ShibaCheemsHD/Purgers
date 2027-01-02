@@ -521,7 +521,7 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             let aimed = name == "WOMB" && z.goal() == crate::sim::quest::Goal::Purge;
             let (tone, name) = if aimed { (LAMP, "OBJECTIVE") } else { (tone, name) };
             let node = Node { position_type: PositionType::Absolute, left: px(-90), top: px(-62), width: px(180), align_items: AlignItems::Center, ..column(0.0) };
-            p.spawn((fly(Moves::Spot(super::launch::inked(at))), Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() })).with_children(|p| {
+            p.spawn((fly(Moves::Spot(super::launch::inked(at) - Vec3::Y * 0.55)), Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() })).with_children(|p| {
                 p.spawn(node).with_children(|p| {
                     p.spawn(l.kit.icon(icon, if tone == LAMP { 52.0 } else { 38.0 }, tone));
                     let tag = Node { padding: UiRect::new(px(8), px(8), px(0), px(2)), border_radius: BorderRadius::all(px(4)), ..default() };

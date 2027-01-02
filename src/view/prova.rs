@@ -63,7 +63,8 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Edges, Parts, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 38] = [
+const GAME: [&str; 39] = [
+    "nascita",
     "ballo",
     "calata",
     "quadretti",
@@ -627,6 +628,8 @@ pub fn from_args() -> Option<Script> {
         "guerra" => vec![60, 90, 120, 200, 240, 280, 345, 450, 490, 520, 600, 640, 690, 740, 760, 772, 784, 800],
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
+        // dal menu alla nascita sull'altare; poi la tenda della sala da ballo
+        "nascita" => vec![58, 66, 74, 80, 84, 90, 100, 110, 120, 130, 140, 165, 180, 190, 200],
         // gli arredi del deposito, uno per volta, da vicino
         "ballo" => vec![60, 70, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135],
         "calata" => vec![80, 110, 140, 168, 180, 190, 200, 212, 224, 240, 256, 272, 290, 308, 330, 360, 400, 450, 500, 560, 600, 630, 650, 662, 680, 720],
@@ -1839,6 +1842,24 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             158 => flow.open(Sheet::Pause),
             _ => {}
         }
+        return;
+    }
+    if name == "nascita" {
+        // i tempi sono per `--svelto`
+        use crate::sim::depot::DOOR;
+        if f == 60 {
+            flow.sheet = Sheet::None;
+            flow.glide = true;
+            flow.go(Stage::Depot);
+            (l.yaw, l.pitch) = (0.0, -0.05);
+        }
+        if f == 150 {
+            let p = DOOR + Vec3::X * 7.5;
+            let w = &mut v.sim.players[0];
+            (w.pos, w.prev) = (p, p);
+            (l.yaw, l.pitch) = (std::f32::consts::FRAC_PI_2, 0.06);
+        }
+        l.cmd.mv.y = if f > 158 { 0.7 } else { 0.0 };
         return;
     }
     if name == "schermate" {
