@@ -1246,7 +1246,7 @@ impl World {
         }
         p.cd = Arm::Jack.feed().unwrap().pause;
         p.kit.rack.blows += 1;
-        let blows = p.kit.rack.blows;
+        let (blows, deep) = (p.kit.rack.blows, p.kit.rack.drill);
         let d = inp.ray_d.normalize_or(Vec3::NEG_Z);
         // chi sta quasi davanti viene preso: la punta è una sola ma larga un palmo
         let near = (self.foes().into_iter())
@@ -1257,13 +1257,18 @@ impl World {
             })
             .min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye)));
         let d = near.filter(|f| f.r < 1.0).map_or(d, |f| (f.at - eye).normalize_or(d));
-        let (t, target, n, m) = self.raycast(eye, d, PICK + 0.4);
+        // piantata, la punta affonda nel buco che si è fatta: se no dopo due secondi batterebbe nel vuoto
+        let sunk = PICK + 0.4 + (deep - 0.5).clamp(0.0, 0.8);
+        let (t, target, n, m) = self.raycast(eye, d, sunk);
         let at = eye + d * t;
         if target == Target::Nothing {
             return;
         }
         out.ev.push(Ev::Rack(Sign::Drill { at, dir: d, m }));
-        self.land(target, at, d, n, m, &CHISEL, out);
+        // nella carne si fa strada piano: il tempo che ci vuole è il rischio che si corre
+        let soft = Shot { radius: 0.17, wide: 0.24, power: 2.4, ..CHISEL };
+        let shot = if matches!(target, Target::Hoarder(..) | Target::Flayed(..)) { soft } else { CHISEL };
+        self.land(target, at, d, n, m, &shot, out);
         match target {
             Target::Flayed(k, _) if k < self.pack.len() && self.pack[k].alive => {
                 // tenuto giù: le zampe cedono sotto i colpi
@@ -1285,10 +1290,6 @@ impl World {
                 };
                 if let (Some(s), 0) = (near, blows % 3) {
                     self.hoard[k].wrench(s, -d * 3.0 + Vec3::Y * 2.0, &mut self.rng, out);
-                }
-                // aperta la corazza, la punta lavora nella carne: una cinquantina di colpi e cade
-                if near.is_none() {
-                    self.hoard[k].smite(0.022, d, 1.0, &mut self.rng, out);
                 }
             }
             _ => {}

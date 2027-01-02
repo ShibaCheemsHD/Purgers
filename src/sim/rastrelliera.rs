@@ -284,7 +284,10 @@ fn martello_tiene_giu_e_apre_la_corazza() {
     }
     println!("MARTELLO: il grosso cade dopo {:.1} s", t as f32 / 60.0);
     assert!((150..600).contains(&t));
-    // sullo scorticato
+}
+
+#[test]
+fn martello_sullo_scorticato() {
     let (mut w, inp) = field(Arm::Jack);
     w.spawn_flayed(vec3(0.0, 0.0, -2.2), PI, Mode::Dummy);
     go(&mut w, inp, 5);
