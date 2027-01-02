@@ -45,7 +45,7 @@ struct Mood {
     // il tempo: x forza del vento (1 è una brezza che si vede), y quanto è bagnato, zw verso dove tira
     air: vec4<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 79>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 80>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;

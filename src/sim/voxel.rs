@@ -86,6 +86,7 @@ pub mod mat {
     pub const TUMOR: u8 = 76; // pelle tesa e malata sopra le masse
     pub const BILE: u8 = 77; // acido
     pub const PHLEGM: u8 = 78; // muco che appiccica
+    pub const PALE: u8 = 79; // la luce di un buco bianco
 }
 
 /// Deformazione, in metri, oltre la quale il metallo si strappa.

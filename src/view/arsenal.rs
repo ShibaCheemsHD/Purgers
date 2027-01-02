@@ -403,7 +403,7 @@ fn dark(s: &mut Smith) {
 /// Lo stesso posto quando è girata: la luce di tutto ciò che ha mangiato.
 fn bright(s: &mut Smith) {
     let ball: Vec<(f32, f32)> = (0..=14).map(|k| k as f32 / 14.0 * PI).map(|a| (a.sin() * 0.044, -a.cos() * 0.044)).collect();
-    lathe(s, Transform::IDENTITY, &ball, 28, mat::FIRE);
+    lathe(s, Transform::IDENTITY, &ball, 28, mat::PALE);
     ring(s, ahead(Vec3::ZERO), 0.0565, 0.0, 0.0040, 40, mat::TAR);
 }
 

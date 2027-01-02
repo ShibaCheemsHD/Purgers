@@ -304,7 +304,7 @@ pub fn voids(mut cmd: Commands, view: Res<View>, look: Res<Look>, time: Res<Time
     if holes.is_empty() && all.is_empty() {
         return;
     }
-    let ball = ball.get_or_insert_with(|| [mat::TAR, mat::FIRE].map(|m| meshes.add(crate::view::arsenal::pupil(m)))).clone();
+    let ball = ball.get_or_insert_with(|| [mat::TAR, mat::PALE].map(|m| meshes.add(crate::view::arsenal::pupil(m)))).clone();
     let back = look.cam.rotation * Vec3::Z;
     for (e, mut t, mut m) in &mut all {
         let Some(h) = left.next() else {

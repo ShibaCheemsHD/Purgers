@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 pub const GROUND: u8 = 20;
 /// Sasso naturale, senza mattoni.
 pub const ROCK: u8 = 21;
-pub const ROWS: usize = 79;
+pub const ROWS: usize = 80;
 
 pub type Skin = ExtendedMaterial<StandardMaterial, Surface>;
 
@@ -252,6 +252,7 @@ fn row(m: u8, style: usize) -> Row {
         mat::TUMOR => (0x9a5a4e, 0x3c1418, 0.16, 0.0, 0.0, FLESH, 2.8, 1.2, 0.0),
         mat::BILE => (0x7cb41a, 0x2a4a08, 0.06, 0.0, 0.7, FLESH, 2.4, 0.5, 0.0),
         mat::PHLEGM => (0xb4a6cc, 0x5a4a74, 0.06, 0.0, 0.12, FLESH, 2.0, 0.5, 0.0),
+        mat::PALE => (0xeef4ff, 0xd4e2ff, 0.6, 0.0, 5.0, FLESH, 1.2, 0.0, 0.0),
         mat::MAW => (0x2a0a0c, 0x080203, 0.25, 0.0, 0.0, FLESH, 4.0, 1.2, 0.0),
         mat::HEART => (0xffb800, 0x8a1c06, 0.12, 0.0, 0.45, FLESH, 4.0, 0.5, 0.0),
         mat::GLUE => (0x6b4a1c, 0x1c1006, 0.10, 0.0, 0.0, FLESH, 1.6, 0.6, 0.0),
@@ -394,6 +395,7 @@ fn ramp(m: u8) -> (u32, u32) {
         mat::TUMOR => (0x4a1648, 0xffb48c),
         mat::BILE => (0x123c1c, 0xe8ff70),
         mat::PHLEGM => (0x3a2a66, 0xfff0ff),
+        mat::PALE => (0xc8d8ff, 0xffffff),
         mat::MAW | mat::GRIME | mat::TAR => (0x120428, 0x8c3a5c),
         mat::SINEW => (0x561848, 0xffd09a),
         mat::PLATE | mat::BONE | mat::SALT => (0x4c2c5c, 0xfff2c4),

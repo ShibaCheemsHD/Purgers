@@ -52,6 +52,7 @@ struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) away: f32,
     @location(1) mist: f32,
+    @location(2) @interpolate(flat) own: u32,
 }
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -141,7 +142,7 @@ fn vertex(packed: Vertex) -> Out {
     if (nib.pen.z == 0.0) { wide = max(wide, 5.0 * clamp(12.0 / away, 0.5, 1.0)); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
     // e sull'orlo di un buco la veste è un foglio aperto: il rovescio sarebbe una scheggia nera (`dress.rs`)
-    if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away, away); }
+    if (abs(v.color.b * 255.0 - 200.0) < 0.5 || v.uv_b.x < -0.5) { return Out(vec4<f32>(at.xy, -abs(at.w), at.w), away, away, 0u); }
     let unit = 2.0 / 900.0;
     at.x += out.x * wide * unit * at.w * view.viewport.w / view.viewport.z;
     at.y += out.y * wide * unit * at.w;
@@ -152,11 +153,14 @@ fn vertex(packed: Vertex) -> Out {
     at.z *= ahead / (ahead + select(0.035, 0.22, foe && nib.pen.z > 0.0) + 0.004 * away);
     // la creatura enorme esce dalla nebbia, e il tratto con lei: gli stessi numeri di skin.wesl
     let huge = mesh_functions::get_tag(packed.instance_index) == 2u;
-    return Out(before(at, mesh_functions::get_tag(packed.instance_index)), away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge));
+    return Out(before(at, mesh_functions::get_tag(packed.instance_index)), away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge), mesh_functions::get_tag(packed.instance_index) & 32u);
 }
 
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
+    // chi finisce addosso agli occhi ci avvolge nel suo guscio, e da dentro è tutto nero: a un passo non ha più contorno.
+    // Le proprie armi sì, perché stanno sempre lì
+    if (in.own == 0u && in.position.w > 1.0 / 1.35) { discard; }
     // nella nebbia l'inchiostro sbiadisce con ciò che contorna
     let x = veiled(in.mist) * fog.be.x;
     let c = mix(fog.base_color.rgb, nib.ink.rgb, exp(-x * x));
