@@ -1,8 +1,8 @@
-//! Cosa si vede delle classi dell'aureola. L'Onda si legge prima dalla terra che si alza (`heave` in skin.wesl, che da qui
-//! riceve dove e quanto), poi dai corpi che volano, e solo per ultimo dalla lama d'oro. Il Cappio è una corda vera, distesa
-//! sul terreno, che scava un solco mentre si stringe.
+//! Cosa si vede delle classi dell'aureola. L'Onda è un mare di luce (`tide.rs`): da qui vengono l'aureola che si accende, lo
+//! scoppio e chi viene preso. Il Cappio è l'aureola stessa, lanciata come un disco: si apre
+//! sopra di loro, cade a terra e scava un solco mentre si stringe.
 use super::*;
-use crate::sim::aureole::{Crest, KNEE, Knot, LOAD, Omen, SLICES, Wave};
+use crate::sim::aureole::{Knot, LOAD, Omen, SLICES};
 use crate::view::dent::{Heave, WAVES};
 use crate::view::flock::{Flock, Model};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -17,32 +17,17 @@ fn earth(view: &View, p: Vec3) -> Vec4 {
         _ => powder(view.sim.soil.crumb(p)),
     }
 }
-/// Quanto è alta la cresta adesso: nasce in un passo, e muore piano in fondo.
-fn swollen(w: &Wave) -> f32 {
-    let u = (w.r / w.crest.swell().far).min(1.0);
-    // parte bassa: addosso a chi la lancia coprirebbe tutta la vista
-    (w.r / 4.5).min(1.0).powf(1.3) * (1.0 - u.powi(3))
-}
-
 /// Dove la terra è alzata in questo fotogramma: lo legge `dent.rs`.
 pub fn heaves(view: &View) -> Vec<Heave> {
     let yard = &view.sim.yard;
-    let mut all: Vec<Heave> = yard.waves.iter().map(|w| {
-        let s = w.crest.swell();
-        let stop = std::array::from_fn(|k| {
-            let d = Vec2::from_angle(k as f32 / SLICES as f32 * TAU);
-            w.slice(w.at + vec3(d.x, 0.0, d.y)).map_or(0.0, |n| w.stop[n])
-        });
-        Heave { at: w.at, r: w.r + s.thick * 0.12, high: s.high * swollen(w), thick: s.thick, way: 1.0, stop }
-    }).collect();
-    all.extend(yard.nooses.iter().filter(|n| n.knot == Knot::Draw).map(|n| Heave {
+    let mut all: Vec<Heave> = yard.nooses.iter().filter(|n| n.knot == Knot::Draw).map(|n| Heave {
         at: n.at,
         r: n.wide,
         high: 0.34 * (n.t / 0.15).min(1.0) * ((n.wide - 0.6) / 1.5).clamp(0.0, 1.0),
         thick: 1.5,
         way: -1.0,
         stop: [f32::INFINITY; SLICES],
-    }));
+    }).collect();
     all.truncate(WAVES);
     all
 }
@@ -51,33 +36,27 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, o: &Omen) {
     let soil = &view.sim.soil;
     let up = Vec3::Y;
     match *o {
-        Omen::Load { .. } => look.kick(-0.010, 0.06),
-        Omen::Burst { at, dir, crest } => {
+        Omen::Load { .. } => {}
+        Omen::Burst { at } => {
             let foot = soil.on(at);
-            let (tone, n) = (earth(view, foot), soil.normal(foot));
-            look.kick(-0.055, 0.5);
-            look.lunge(0.06);
-            look.shake_at(at, 0.9);
-            spray.light(at + up * 0.7, Color::srgb(1.0, 0.74, 0.34), 900_000.0, 0.22);
-            spray.c.shock(at + up * 0.5, 7.0, 0.30, 0.9);
-            spray.c.stamp(Kind::Crack, foot, n, 2.6, 24.0, vec4(0.05, 0.035, 0.025, 1.0));
-            if crest == Crest::Front {
-                for k in 0..3 {
-                    spray.c.haze(foot + dir * (1.6 + 1.4 * k as f32), 1.0, tone);
-                }
-            } else {
-                spray.c.surge(foot, 6.0, 0.55, 0.9, tone.with_w(0.55));
-            }
+            let heart = look.crown;
+            look.kick(-0.02, 0.9);
+            look.shake_at(at, 1.0);
+            // l'aureola scoppia: una stella con i raggi, un anello che si apre, e la luce cade a terra e diventa mare
+            spray.light(at + up * 2.4, Color::srgb(1.0, 0.80, 0.42), 2_600_000.0, 0.85);
+            spray.c.flare(heart, 1.7, 0.20, gold() * 1.3);
+            spray.c.ring(heart, up, 7.0, 0.32, gold());
+            spray.c.ring(foot + up * 0.3, soil.normal(foot), 11.0, 0.42, gold() * 0.8);
+            spray.c.shock(heart, 9.0, 0.34, 0.9);
+            spray.c.sparks(heart, up * 0.3, 70, 9.0, 16.0, gold());
+            spray.c.embers(foot + up, 5.0, 60, 3.0, gold());
         }
         Omen::Reap { at, dir } => {
             let red = rgb(GORE, 1.0);
-            spray.c.blood(at - up * 0.25, (dir + up * 0.5).normalize(), 12, 5.5, red);
-            spray.c.sparks(at - up * 0.3, dir, 7, 9.0, 3.0, gold());
-            for _ in 0..2 {
-                let (v, size) = (dir * 5.0 + spray.s() * 2.5 + up * 3.0, 0.05 + 0.05 * spray.r());
-                spray.bit(soil.on(at) + up * 0.2, mat::PLOW, v, size, 1.2);
-            }
-            look.shake_at(at, 0.10);
+            spray.c.blood(at - up * 0.25, (dir + up * 0.5).normalize(), 10, 6.0, red);
+            spray.c.sparks(at, (dir + up * 0.4).normalize(), 12, 12.0, 4.0, gold());
+            spray.c.glow(at, 0.9, 0.12, gold() * 0.5);
+            look.shake_at(at, 0.06);
         }
         Omen::Break { at, dir } => {
             let v = (up - dir * 0.5) * 3.0;
@@ -87,17 +66,27 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, o: &Omen) {
             look.shake_at(at, 0.10);
         }
         Omen::Toss { from, .. } => {
-            spray.c.sparks(from, up, 8, 3.0, 3.0, gold());
+            spray.c.sparks(from, up, 14, 4.0, 5.0, gold());
+            spray.c.flare(from, 0.5, 0.10, gold() * 0.5);
             look.kick(0.022, 0.15);
         }
-        Omen::Land { at } => {
-            spray.skirt(at, 14, 4.0, 0.5, earth(view, at));
-            spray.c.sparks(at, up, 22, 4.0, 6.0, gold());
-            spray.light(at + up, Color::srgb(1.0, 0.74, 0.34), 350_000.0, 0.18);
+        Omen::Hang { at } => {
+            spray.c.ring(at, up, 4.0, 0.30, gold() * 0.8);
+            spray.c.sparks(at, up, 30, 7.0, 8.0, gold());
+            spray.light(at, Color::srgb(1.0, 0.78, 0.38), 900_000.0, 0.55);
         }
-        Omen::Draw { at, .. } => {
-            look.kick(-0.030, 0.25);
-            spray.c.glow(at + up * 0.6, 0.8, 0.12, gold() * 0.5);
+        Omen::Land { at, wide } => {
+            // tutto il giro batte a terra insieme
+            for k in 0..44 {
+                let d = Quat::from_rotation_y(k as f32 / 44.0 * TAU) * Vec3::X;
+                let p = soil.on(at + d * wide + up);
+                let (v, size) = ((d * if k % 2 == 0 { 2.6 } else { -1.6 }) + up * (1.2 + 1.4 * spray.r()), 0.55 + 0.35 * spray.r());
+                spray.c.smoke(p + up * 0.2, v, size, 0.9, earth(view, p));
+                spray.c.sparks(p + up * 0.2, up, 2, 3.0, 6.0, gold());
+            }
+            spray.c.ring(at + up * 0.3, soil.normal(at), wide * 1.15, 0.24, gold() * 0.5);
+            spray.light(at + up * 2.0, Color::srgb(1.0, 0.74, 0.34), 1_200_000.0, 0.22);
+            look.shake_at(at, 0.55);
         }
         Omen::Shut { at, n } => {
             let big = 0.6 + 0.05 * n.min(20) as f32;
@@ -127,7 +116,7 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, o: &Omen) {
     }
 }
 
-/// Il lembo di terra fitto che l'onda alza: uno per onda, finché dura. Il numero dice di quale.
+/// Il lembo di terra fitto che il Cappio solca: uno per laccio, finché stringe. Il numero dice di quale.
 #[derive(Component)]
 pub struct Carpet(u32);
 pub fn carpets(mut cmd: Commands, view: Res<View>, mats: Res<Mats>, mut meshes: ResMut<Assets<Mesh>>, all: Query<(Entity, &Carpet)>) {
@@ -143,16 +132,6 @@ pub fn carpets(mut cmd: Commands, view: Res<View>, mats: Res<Mats>, mut meshes: 
         let look = (MeshMaterial3d(mats.4.clone()), crate::view::style::Bare, NotShadowCaster, NoFrustumCulling);
         cmd.spawn((Carpet(id), Mesh3d(meshes.add(m)), look, Transform::default()));
     };
-    for w in &yard.waves {
-        let s = w.crest.swell();
-        let (at, far, dir) = (w.at, s.far + 0.8, w.dir);
-        lay(key(at, w.crest as u32), &|| {
-            mesh::carpet(&view.sim.soil, at, far, |p| {
-                let l = p.length();
-                l < far && (s.open >= 3.0 || l < 2.0 || (p / l).dot(dir.xz()) > (s.open + 0.12).cos())
-            })
-        });
-    }
     for n in yard.nooses.iter().filter(|n| n.knot == Knot::Draw) {
         let (at, far) = (n.at, n.full + 1.8);
         lay(key(at, 3), &|| mesh::carpet(&view.sim.soil, at, far, |p| p.length() < far));
@@ -196,110 +175,81 @@ pub fn show(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMut
         *until = 0.0;
     }
 
-    // ---- l'onda
-    for w in &sim.yard.waves {
-        let s = w.crest.swell();
-        let high = swollen(w);
-        let open = s.open.min(std::f32::consts::PI);
-        let long = w.r * 2.0 * open / SLICES as f32 * 1.06;
-        let thick = match w.crest { Crest::Blade => 1.15, Crest::Carpet => 0.72, Crest::Front => 1.0 } * high.sqrt();
-        let pace = s.pace.1 + (s.pace.0 - s.pace.1) * w.force();
-        for k in 0..SLICES {
-            if w.stop[k] < w.r {
-                continue;
-            }
-            let d = w.way(k);
-            // la lama corre appena davanti alla cresta: la terra le si alza dietro
-            let p = foot(w.at + d * (w.r + s.thick * 0.16)) + up * (KNEE + s.high * swollen(w) * 0.45);
-            flock.list.push((Model::Scythe, piece(p, d, long, thick)));
+    // ---- l'onda: l'aureola si accende sulla testa. Cresce, poi per un istante si richiude in un punto, e scoppia
+    let eye = look.cam.rotation;
+    for p in &sim.players {
+        let Some(t) = p.kit.ring.load.filter(|_| p.kit.ring.blaze().is_some()) else { continue };
+        let u = (t / LOAD).min(1.0);
+        let on = u * u * (3.0 - 2.0 * u);
+        let shut = ((u - 0.86) / 0.14).clamp(0.0, 1.0);
+        let heart = look.crown;
+        let (x, y) = (eye * Vec3::X, eye * Vec3::Y);
+        let flick = 1.0 + 0.10 * (now * 61.0).sin();
+        let big = (0.35 + 1.25 * on) * (1.0 - 0.75 * shut) * flick;
+        let card = |kind, at, x, y, color, heat, seed| crate::view::burst::Card { kind, at, x, y, color, age: 0.25, heat, seed };
+        cloud.cards.push(card(Kind::Glow, heart, x * big, y * big, gold() * (0.25 + 0.75 * on), 0.0, 0.3));
+        // raggi che girano, sempre più lunghi
+        for k in 0..9 {
+            let a = k as f32 / 9.0 * TAU + now * (0.5 + 1.2 * on);
+            let d = x * a.cos() + y * a.sin();
+            let long = (0.4 + (1.3 + 0.7 * (k as f32 * 2.4).sin()) * on) * (1.0 - shut) * flick;
+            let w = eye * Vec3::Z;
+            let thin = 0.035 + 0.05 * on;
+            cloud.cards.push(card(Kind::Beam, heart + d * (0.28 + long * 0.5), d * long * 0.5, d.cross(w) * thin, gold() * 0.6 * on, long / thin * 0.5, k as f32 * 0.1));
         }
         if !beat {
             continue;
         }
-        let round = w.r * 2.0 * open;
-        let some = |c: &mut Cloud, per: f32| (round * per + c.r()) as usize;
-        let pick = |c: &mut Cloud| {
-            let k = (c.r() * SLICES as f32) as usize % SLICES;
-            let d = Quat::from_rotation_y((c.r() - 0.5) * 2.0 * open / SLICES as f32) * w.way(k);
-            (w.stop[k] >= w.r).then_some(d)
-        };
-        // zolle e sassi, strappati dalla cresta: la Lama ne alza poche
-        let rich = if w.crest == Crest::Blade { 0.07 } else { 0.28 };
-        for _ in 0..some(&mut cloud, rich * high).min(22) {
-            let Some(d) = pick(&mut cloud) else { continue };
-            let p = foot(w.at + d * (w.r - s.thick * 0.2 * cloud.r()));
-            let grassy = matches!(soil.skin(p), 0 | mat::GRASS);
-            let kind = (cloud.r() * 2.99) as u8;
-            let model = Model::Clod(kind, grassy);
-            let size = (0.10 + 0.30 * cloud.r().powi(2)) * (0.55 + 0.45 * s.high);
-            let vel = d * pace * (0.25 + 0.35 * cloud.r()) + up * (2.5 + 4.5 * cloud.r()) * (0.5 + 0.5 * s.high) + cloud.s() * 0.8;
-            let (spin, turn) = (cloud.s() * 9.0, Quat::from_rotation_y(cloud.r() * TAU));
-            let life = 2.2 + 2.0 * cloud.r();
-            if clods.len() < 260 {
-                clods.push(Clod { at: p + up * s.high * high * 0.7, vel, turn, spin, size, age: 0.0, life, model });
-            }
-        }
-        // la polvere resta dietro, bassa; davanti l'aria deve restare pulita, o non si vede cosa prende
-        for _ in 0..some(&mut cloud, if w.crest == Crest::Blade { 0.14 } else { 0.24 }).min(18) {
-            let Some(d) = pick(&mut cloud) else { continue };
-            let p = foot(w.at + d * (w.r - s.thick * (0.3 + 0.6 * cloud.r())));
-            let v = d * pace * 0.35 + up * (0.8 + 1.6 * cloud.r()) + cloud.s() * 0.5;
-            let (size, life) = (0.35 + 0.55 * cloud.r(), 0.7 + 0.9 * cloud.r());
-            let tone = earth(&view, p);
-            cloud.smoke(p + up * 0.2, v, size, life, tone.with_w(0.6));
-        }
-        for _ in 0..some(&mut cloud, 0.10).min(6) {
-            let Some(d) = pick(&mut cloud) else { continue };
-            let p = foot(w.at + d * (w.r + 0.3)) + up * KNEE;
-            cloud.sparks(p, d, 1, pace * 0.7, 2.0, gold());
-        }
-    }
-
-    // ---- la carica: polvere e fili d'erba corrono verso la vita di chi la tiene
-    for p in &sim.players {
-        let Some(t) = p.kit.ring.load.filter(|_| beat) else { continue };
-        let me = p.prev.lerp(p.pos, view.alpha);
-        let on = (t / LOAD).min(1.0);
-        for n in 0..3 + (5.0 * on) as usize {
-            let a = cloud.r() * TAU;
-            let d = vec3(a.cos(), 0.0, a.sin());
-            let far = 1.6 + 2.6 * cloud.r();
-            let from = foot(me + d * far) + up * 0.12;
-            let to = me + up * 0.95;
-            let life = 0.20 + 0.14 * cloud.r();
-            let v = (to - from) / life * 0.85 + d.cross(up) * 3.0;
-            if n % 3 == 0 {
-                let m = Cloud::plain(Kind::Spark, from, v, (0.011, 0.005), life, gold() * (0.3 + 0.7 * on));
-                cloud.add(Mote { lay: Lay::Along(0.045), ..m });
-            } else {
-                let tone = earth(&view, from);
-                let m = Cloud::plain(Kind::Smoke, from, v, (0.34, 0.10), life, tone.with_w(0.5));
-                cloud.add(m);
-            }
+        // tutta la luce attorno le corre incontro
+        for _ in 0..1 + (6.0 * on) as usize {
+            let d = (cloud.any() + up * 0.25).normalize_or(up);
+            let far = 2.0 + 3.0 * cloud.r();
+            let life = 0.22 + 0.16 * cloud.r();
+            let m = Cloud::plain(Kind::Spark, heart + d * far, -d * far / life * 0.92, (0.014, 0.006), life, gold() * (0.3 + 0.7 * on));
+            cloud.add(Mote { lay: Lay::Along(0.05), ..m });
         }
     }
 
     // ---- il cappio
     for n in &sim.yard.nooses {
-        // in volo è un cerchio piccolo che gira; a terra segue il terreno; stretto, fascia il mucchio più in alto
-        let flying = n.knot == Knot::Fly;
+        // in aria è un disco che gira; a terra segue il terreno; stretto, fascia il mucchio più in alto
+        let air = matches!(n.knot, Knot::Fly | Knot::Open | Knot::Fall);
         let tied = match n.knot { Knot::Tie => 1.0, Knot::Draw => (n.t / crate::sim::aureole::DRAW).powi(2), _ => 0.0 };
         let lift = 0.35 + 0.55 * tied + 0.10 * (now * 9.0).sin() * (1.0 - tied);
-        let thick = if flying { 0.5 } else { 0.75 + 0.5 * tied };
-        const COILS: usize = 48;
-        let long = n.wide * TAU / COILS as f32 * 1.10;
-        // stretto, sono tre giri di corda
-        for loops in 0..if tied > 0.55 { 3 } else { 1 } {
-            let off = (loops as f32 - 1.0) * 0.30 * if tied > 0.55 { 1.0 } else { 0.0 };
-            for k in 0..COILS {
-                let a = k as f32 / COILS as f32 * TAU + now * if flying { 14.0 } else { 1.2 * (1.0 - tied) };
+        // più è larga più è grossa: da sotto si deve leggere come un tetto
+        let thick = if air { (0.34 + 0.20 * n.wide).min(1.25) } else { 1.25 - 0.40 * tied };
+        let coils = ((n.wide * 9.0) as usize).clamp(14, 48);
+        let long = n.wide * TAU / coils as f32 * 1.03;
+        // stretta, si avvolge in tre giri
+        let loops = if tied > 0.55 { 3 } else { 1 };
+        for l in 0..loops {
+            let off = if loops > 1 { (l as f32 - 1.0) * 0.34 } else { 0.0 };
+            for k in 0..coils {
+                let a = k as f32 / coils as f32 * TAU + now * if air { 11.0 } else { 2.0 * (1.0 - tied) };
                 let d = vec3(a.cos(), 0.0, a.sin());
-                let r = n.wide * (1.0 + 0.05 * off);
-                let p = n.at + d * r;
-                let y = if flying { n.at.y } else { foot(p + up * 0.5).y * (1.0 - tied) + n.at.y * tied + lift + off };
-                flock.list.push((Model::Cord, piece(p.with_y(y), d, long, thick)));
+                let p = n.at + d * n.wide * (1.0 + 0.05 * off);
+                let y = if air { n.at.y } else { foot(p + up * 0.5).y * (1.0 - tied) + n.at.y * tied + lift + off };
+                let mut t = piece(p.with_y(y), d, long, thick);
+                if !air && tied < 0.5 {
+                    // ogni spicchio segue la pendenza: se no fra uno e l'altro si vede lo scalino
+                    let e = d.cross(up) * long * 0.5;
+                    let rise = foot(p + e + up * 0.5).y - foot(p - e + up * 0.5).y;
+                    t.rotation = Quat::from_axis_angle(d, -(rise / long).atan()) * t.rotation;
+                }
+                flock.list.push((Model::Hoop, t));
             }
         }
+        if beat && air {
+            // la scia del disco, poi la luce che cola dal bordo: dice a terra dove cadrà
+            let (many, slow) = if n.knot == Knot::Fly { (5, 0.6) } else { (9, 3.0) };
+            for _ in 0..many {
+                let d = Quat::from_rotation_y(cloud.r() * TAU) * Vec3::X;
+                let v = d.cross(up) * 2.5 - up * slow * (0.5 + cloud.r());
+                let m = Cloud::plain(Kind::Spark, n.at + d * n.wide, v, (0.030, 0.008), 0.35 + 0.35 * cloud.r(), gold() * 0.8);
+                cloud.add(Mote { lay: Lay::Along(0.06), ..m });
+            }
+        }
+        let flying = air;
         if !beat || flying {
             continue;
         }
@@ -328,22 +278,6 @@ pub fn show(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMut
             cloud.blood(n.at + up * (lift + 0.3) + d * n.wide, d, 2, 2.5, rgb(GORE, 1.0));
         }
     }
-    // il capo della corda: dalle mani al cerchio, finché non lo si strappa
-    for p in sim.players.iter().take(1).filter(|p| p.kit.ring.away) {
-        let Some(n) = sim.yard.nooses.iter().find(|n| n.who == 0) else { continue };
-        let from = if look.first { look.palms[0].0 } else { p.pos + up * 1.1 };
-        let d = (from - n.at).with_y(0.0).normalize_or(Vec3::X);
-        let to = n.at + d * n.wide + up * 0.6;
-        // lenta quando è aperto, tesa quando si tira
-        let sag = if matches!(n.knot, Knot::Draw | Knot::Tie) { 0.02 } else { 0.10 } * from.distance(to);
-        let all: Vec<Vec3> = (0..=12).map(|k| k as f32 / 12.0).map(|u| from.lerp(to, u) - up * sag * 4.0 * u * (1.0 - u)).collect();
-        for w in all.windows(2) {
-            let x = w[1] - w[0];
-            let t = Transform::from_translation((w[0] + w[1]) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Z, x.normalize_or(Vec3::Z)));
-            flock.list.push((Model::Cord, t.with_scale(vec3(0.20, 0.20, x.length() * 1.04))));
-        }
-    }
-
     // ---- le zolle in aria
     clods.retain_mut(|c| {
         c.age += dt;

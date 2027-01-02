@@ -1,5 +1,5 @@
 //! Le prove delle classi dell'aureola (`aureole.rs`) e dei tasti che le portano.
-use super::aureole::{Crest, DRAW, Knot, LOAD, REST, TIE};
+use super::aureole::{DRAW, Knot, LOAD, REST, TIE};
 use super::tests::empty;
 use super::*;
 use std::f32::consts::TAU;
@@ -36,59 +36,59 @@ fn all(w: &World) -> Vec<(u32, Vec3)> {
     w.pack.iter().map(|f| (f.id, f.pos)).chain(w.fleas.iter().map(|f| (f.id, f.pos))).collect()
 }
 
-/// Le tre Onde buttano via tutti, prima i vicini e poi i lontani, e poi si ricaricano da sole.
+/// L'Onda parte da sola appena scelta, prende tutti, prima i vicini e poi i lontani, e li butta lontano. Poi si ricarica.
 #[test]
-fn onda_li_fa_volare_uno_dopo_l_altro() {
-    for crest in [Crest::Blade, Crest::Carpet] {
-        let (mut w, inp) = field(Arm::Surge);
-        w.players[0].kit.ring.crest = crest;
-        round(&mut w);
-        go(&mut w, inp, 5);
-        let from: std::collections::BTreeMap<u32, Vec3> = all(&w).into_iter().collect();
-        go(&mut w, Input { fire: true, ..inp }, (LOAD / DT) as usize);
-        assert!(w.yard.waves.is_empty(), "{crest:?}: parte solo quando si lascia");
-        let mut hit: Vec<(f32, usize)> = vec![];
-        let mut gone = std::collections::BTreeSet::new();
-        for n in 0..90 {
-            go(&mut w, inp, 1);
-            let now: std::collections::BTreeMap<u32, Vec3> = all(&w).into_iter().collect();
-            for (id, p) in &from {
-                if !gone.contains(id) && now.get(id).is_none_or(|q| q.distance(*p) > 0.5) {
-                    gone.insert(*id);
-                    hit.push((p.length(), n));
-                }
+fn onda_li_scaglia_lontano() {
+    let (mut w, inp) = field(Arm::Boiler);
+    round(&mut w);
+    go(&mut w, inp, 5);
+    let from: std::collections::BTreeMap<u32, Vec3> = all(&w).into_iter().collect();
+    let inp = Input { arm: Arm::Surge, ..inp };
+    go(&mut w, inp, (LOAD / DT) as usize - 2);
+    assert!(w.players[0].kit.ring.load.is_some() && w.yard.waves.is_empty(), "prima si accende");
+    let mut hit: Vec<(f32, usize)> = vec![];
+    let mut gone = std::collections::BTreeMap::new();
+    for n in 0..150 {
+        go(&mut w, inp, 1);
+        let now: std::collections::BTreeMap<u32, Vec3> = all(&w).into_iter().collect();
+        for (id, p) in &from {
+            let Some(q) = now.get(id) else { continue };
+            let d = q.distance(*p);
+            if d > 0.5 && !gone.contains_key(id) {
+                hit.push((p.length(), n));
+            }
+            if d > 0.5 {
+                let far = gone.entry(*id).or_insert(0.0f32);
+                *far = far.max(d);
             }
         }
-        println!("ONDA {crest:?}: presi {} su 12, in ordine {:?}", hit.len(), hit);
-        assert!(hit.len() == 12, "{crest:?}");
-        hit.sort_by(|a, b| a.0.total_cmp(&b.0));
-        assert!(hit[10].1 > hit[1].1 + 8, "{crest:?}: i lontani partono dopo");
-        assert!(w.players[0].kit.ring.wait > REST.0 - 2.5);
-        // subito dopo non parte niente, poi torna da sola
-        go(&mut w, Input { fire: true, ..inp }, 40);
-        go(&mut w, inp, 3);
-        assert!(w.yard.waves.is_empty());
-        go(&mut w, inp, (REST.0 / DT) as usize);
-        assert!(w.players[0].kit.ring.ready());
     }
+    let mut far: Vec<f32> = gone.values().copied().collect();
+    far.sort_by(f32::total_cmp);
+    println!("ONDA: presi {} su 12, volano da {:.0} a {:.0} m, metà oltre {:.0}", hit.len(), far[0], far[far.len() - 1], far[far.len() / 2]);
+    // chi muore sul colpo non lascia una posizione da misurare
+    assert!(hit.len() >= 10 && far[far.len() / 2] > 14.0, "molto lontano");
+    hit.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(hit[hit.len() - 2].1 > hit[1].1 + 8, "i lontani partono dopo");
+    // tenuta in mano non riparte da sola; rimessa via e richiamata sì
+    go(&mut w, inp, (REST.0 / DT) as usize);
+    assert!(w.players[0].kit.ring.ready() && w.yard.waves.is_empty() && w.players[0].kit.ring.load.is_none());
+    go(&mut w, Input { arm: Arm::Boiler, ..inp }, 5);
+    go(&mut w, inp, 30);
+    assert!(w.players[0].kit.ring.load.is_some());
 }
 
-/// Il Fronte va da una parte sola, e più lontano.
+/// I grandi si feriscono ma restano dove sono.
 #[test]
-fn onda_il_fronte_colpisce_solo_davanti() {
-    let (mut w, inp) = field(Arm::Surge);
-    w.players[0].kit.ring.crest = Crest::Front;
-    for z in [-6.0, -12.0, -18.0, 6.0] {
-        w.spawn_flayed(vec3(0.0, 0.0, z), 0.0, Mode::Dummy);
-    }
-    go(&mut w, inp, 5);
-    go(&mut w, Input { fire: true, ..inp }, 30);
-    go(&mut w, inp, 100);
-    let back = w.pack.iter().find(|f| f.pos.z > 0.0).expect("chi sta dietro resta");
-    assert!((back.pos.z - 6.0).abs() < 0.5, "{}", back.pos);
-    let near = w.pack.iter().filter(|f| f.pos.z < 0.0 && f.pos.z > -19.0).count();
-    println!("FRONTE: davanti ne restano {near} su 3 dov'erano");
-    assert!(near == 0);
+fn onda_non_sposta_i_grandi() {
+    let (mut w, inp) = field(Arm::Boiler);
+    w.spawn_hoarder(vec3(0.0, 0.0, -8.0), 0.0, Mode::Dummy);
+    go(&mut w, inp, 30);
+    let (at, pool) = (w.hoard[0].center(), w.hoard[0].pool);
+    go(&mut w, Input { arm: Arm::Surge, ..inp }, 150);
+    let (now, left) = (w.hoard[0].center(), w.hoard[0].pool);
+    println!("ONDA: il grande si sposta di {:.2} m, la vita da {pool:.2} a {left:.2}", now.distance(at));
+    assert!(now.distance(at) < 1.0 && left < pool - 0.05);
 }
 
 /// Un muro la ferma, e ripara chi gli sta dietro.
@@ -99,9 +99,9 @@ fn onda_si_schianta_sui_muri() {
     w.spawn_flayed(vec3(0.0, 0.0, -7.0), 0.0, Mode::Dummy);
     w.spawn_flayed(vec3(0.0, 0.0, 7.0), 0.0, Mode::Dummy);
     go(&mut w, inp, 5);
-    go(&mut w, Input { fire: true, ..inp }, 30);
+    go(&mut w, inp, (LOAD / DT) as usize - 10);
     let mut stopped = 0;
-    for _ in 0..90 {
+    for _ in 0..100 {
         go(&mut w, inp, 1);
         stopped = stopped.max(w.yard.waves.iter().map(|w| w.stop.iter().filter(|r| r.is_finite()).count()).max().unwrap_or(0));
     }
@@ -126,9 +126,16 @@ fn cappio_li_raduna_e_li_stritola() {
         let life: f32 = w.pack.iter().map(|f| f.pool.max(0.0)).sum::<f32>() / many as f32;
         let d = (mid - inp.ray_o).normalize();
         let inp = Input { ray_d: d, ..inp };
-        go(&mut w, Input { fire: true, ..inp }, 90);
-        assert!(w.yard.nooses[0].knot == Knot::Open && w.players[0].kit.ring.away);
-        let wide = w.yard.nooses[0].wide;
+        go(&mut w, Input { fire: true, ..inp }, 2);
+        let mut wide = 0.0f32;
+        for _ in 0..180 {
+            go(&mut w, inp, 1);
+            if w.yard.nooses.first().is_some_and(|n| n.knot == Knot::Draw) {
+                break;
+            }
+            wide = wide.max(w.yard.nooses.first().map_or(0.0, |n| n.wide));
+        }
+        assert!(wide > 9.0 && w.yard.nooses[0].knot == Knot::Draw && w.players[0].kit.ring.away, "si apre, cade e comincia a stringere");
         go(&mut w, inp, ((DRAW + 0.9) / DT) as usize);
         let n = &w.yard.nooses[0];
         let far = w.pack.iter().map(|f| (f.pos - n.at).with_y(0.0).length()).fold(0.0f32, f32::max);
@@ -146,8 +153,8 @@ fn cappio_li_raduna_e_li_stritola() {
 /// Chi cambia arma a metà della carica la perde, e la mischia risponde subito qualunque cosa si abbia in mano.
 #[test]
 fn mischia_sempre_pronta() {
-    let (mut w, inp) = field(Arm::Surge);
-    go(&mut w, Input { fire: true, ..inp }, 10);
+    let (mut w, inp) = field(Arm::Boiler);
+    go(&mut w, Input { arm: Arm::Surge, ..inp }, 20);
     assert!(w.players[0].kit.ring.load.is_some());
     let cut = Input { arm: Arm::Scraper, fire: true, ..inp };
     let mut wait = 0;

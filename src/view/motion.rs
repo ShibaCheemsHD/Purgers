@@ -1236,6 +1236,7 @@ impl Gait {
         let one = match shown {
             Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse => 1.0 - moves.left.1,
             Arm::Grasp => 1.0 - brandish::helped(shown, k),
+            Arm::Snare => k.ring.wind().map_or(k.ring.away as i32 as f32, |u| span(u, 0.35, 0.60)),
             _ => 0.0,
         };
         self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);
@@ -1487,6 +1488,11 @@ impl Gait {
         let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
         let clap = clap + c.soar.clap();
         let (flare, clap) = self.dive.wings().map_or((flare, clap), |w| (w.spread, w.clap));
+        // l'Onda: si raccolgono mentre l'aureola si accende, e si spalancano con lo scoppio
+        let flare = match c.p.kit.ring.load.filter(|_| c.p.kit.ring.blaze().is_some()) {
+            Some(t) => flare * (1.0 - span(t, 0.0, 0.3)),
+            None => flare.max(1.05 * (1.0 - span(c.p.kit.ring.since, 0.6, 1.2)) * c.p.kit.ring.blaze().is_some() as i32 as f32),
+        };
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;

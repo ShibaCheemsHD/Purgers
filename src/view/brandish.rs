@@ -225,30 +225,38 @@ fn done(arm: Arm, k: &Kit) -> f32 {
     if k.reload > 0.0 && all > 0.0 { 1.0 - (k.reload / all).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// Il lancio del Cappio: quanto il braccio è raccolto, e quanto si è aperto dopo averla lasciata.
+fn toss(k: &Kit) -> (f32, f32) {
+    let r = &k.ring;
+    match r.wind() {
+        // l'ultimo istante è già la frustata
+        Some(u) => (span(u, 0.0, 0.62), span(u, 0.78, 1.0) * 0.55),
+        None if r.away => (1.0, 0.55 + 0.45 * span(r.since, 0.0, 0.07)),
+        None => (0.0, 0.0),
+    }
+}
+
 /// Le pose che prende davanti agli occhi, e quanto conta ognuna adesso: ricariche, e ciò che si fa tenendo premuto.
 pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
     let u = done(arm, k);
     match arm {
-        // la carica: dal petto scende alla vita, e trema; poi la si batte giù di colpo
+        // giunte al petto mentre l'aureola si accende, che tremano; allo scoppio si spalancano
         Arm::Surge => {
             let Some(t) = k.ring.load else {
-                return vec![([vec3(HOOP, -0.50, -0.70), vec3(0.0, 0.05, 0.0)], hill(k.ring.since, 0.0, 0.03, 0.16, 0.5))];
+                let on = span(k.ring.since, 0.0, 0.08) * (1.0 - span(k.ring.since, 0.55, 1.0));
+                return vec![([vec3(0.71, -0.22, -0.30), vec3(0.0, 0.35, 0.0)], on)];
             };
-            let on = span(t, 0.0, LOAD * 0.7);
-            let buzz = vec3((now * 79.0).sin(), (now * 93.0).cos(), (now * 87.0).sin()) * 0.005 * span(t, LOAD * 0.4, LOAD);
-            vec![([vec3(HOOP, -0.19, -0.56) + buzz, vec3(0.0, 0.62, 0.0) + buzz], hill(t, 0.0, 0.12, 0.16, 0.34)), ([vec3(HOOP, -0.37, -0.60) + buzz, vec3(0.0, 0.18, 0.0) + buzz], on * span(t, 0.16, 0.34))]
+            let buzz = vec3((now * 79.0).sin(), (now * 93.0).cos(), (now * 87.0).sin()) * 0.006 * span(t, LOAD * 0.3, LOAD);
+            vec![([vec3(0.06, -0.26, -0.42) + buzz, vec3(0.0, 0.90, 0.0)], span(t, 0.0, 0.22))]
         }
-        // lanciato di lato come un lazo; finché è aperto le mani tengono il cerchio a distanza, poi tirano a sé
-        Arm::Snare if k.ring.away => vec![
-            ([vec3(HOOP + 0.10, -0.10, -0.82), vec3(-0.25, 0.70, -0.30)], hill(k.ring.since, 0.0, 0.07, 0.14, 0.34)),
-            ([vec3(HOOP, -0.24 + 0.006 * (now * 5.0).sin(), -0.78), vec3(0.0, 0.50, 0.0)], span(k.ring.since, 0.14, 0.34)),
-            // uno strattone verso il petto, poi si regge il peso del fascio che si dibatte
-            ([vec3(HOOP + 0.03, -0.20, -0.46), vec3(0.10, 0.78, 0.10)], hill(k.ring.tug, 0.0, 0.10, 0.20, 0.60)),
-            (
-                [vec3(HOOP + 0.02, -0.27, -0.58) + vec3((now * 31.0).sin(), (now * 43.0).cos(), (now * 37.0).sin()) * 0.006, vec3(0.05, 0.62, 0.05)],
-                span(k.ring.tug, 0.25, 0.60),
-            ),
-        ],
+        // un rovescio da disco: raccolto a sinistra, poi il braccio si apre
+        Arm::Snare => {
+            let (cock, fling) = toss(k);
+            vec![
+                ([vec3(-0.08, -0.20, -0.46), vec3(1.10, 0.10, 0.10)], cock * (1.0 - fling)),
+                ([vec3(0.62, -0.12, -0.78), vec3(-0.90, 0.10, 0.0)], fling * (1.0 - span(k.ring.since, 0.45, 0.90))),
+            ]
+        }
         // la si tiene sul ginocchio e si pompa: una canna a ogni colpo di mantice
         Arm::Mixer if u > 0.0 => vec![
             // la tramoggia verso chi guarda
@@ -330,14 +338,34 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     match arm {
         Arm::Surge | Arm::Snare => {
             // il cerchio sta nella mano destra, il centro gli sta di lato: gira su di sé. Quando è via, in mano non resta niente
-            let out = k.ring.away || k.ring.wait > 0.0;
+            // l'Onda la fa l'aureola che si ha in testa: le mani restano vuote
+            let out = arm == Arm::Surge || k.ring.away || k.ring.wait > 0.0;
             let c = vec3(-HOOP, 0.0, 0.0);
             let fast = k.ring.load.map_or(0.0, |t| t * t * 40.0);
             parts[1] = Transform::from_translation(c).with_rotation(Quat::from_rotation_y(now * 0.6 + fast));
             if out {
                 parts[1] = gone(parts[1]);
             }
-            Moves { left: (grip, 1.0), heave: vec3(0.16 * k.ring.load.map_or(0.0, |t| span(t, 0.0, LOAD)), 0.0, 0.0), parts, ..still }
+            if arm == Arm::Surge {
+                // le mani si muovono ognuna per conto suo: giunte mentre l'aureola si accende, spalancate allo scoppio
+                let wide = match k.ring.load {
+                    Some(t) => 0.46 - 0.34 * span(t, 0.0, 0.25),
+                    None => 0.12 + 1.30 * span(k.ring.since, 0.0, 0.09) - 0.96 * span(k.ring.since, 0.55, 1.0),
+                };
+                let mut grip = grip;
+                grip.translation.x = -wide;
+                return Moves { left: (grip, 1.0), parts, ..still };
+            }
+            let (cock, fling) = toss(k);
+            let back = 1.0 - span(k.ring.since, 0.45, 0.90) * k.ring.away as i32 as f32;
+            let pose = |p: Vec3, yaw: f32, lift: f32, roll: f32| Transform::from_translation(p).with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, lift, roll));
+            // raccolta contro il fianco sinistro, poi tutto il braccio in fuori e davanti
+            let at = super::motion::blend(pose(vec3(-0.20, 0.16, -0.50), 1.25, 0.0, 0.16), pose(vec3(0.78, 0.46, -0.66), -1.10, 0.10, -0.10), fling);
+            // vista da fuori dev'essere grande quanto quella che poi vola
+            parts[1].scale *= 1.0 + 0.7 * cock;
+            parts[1].translation *= 1.0 + 0.7 * cock;
+            let heave = vec3(0.16 * cock - 0.06 * fling, 0.85 * cock * (1.0 - fling) - 0.60 * fling, 0.10 * cock - 0.16 * fling) * back;
+            Moves { left: (grip, 1.0), rest: (at, cock * back), heave, parts, ..still }
         }
         Arm::Mixer => {
             parts[1].rotation *= Quat::from_rotation_y(now * 1.3 + 7.0 * since.min(0.1) + TAU * 3.0 * span(u, 0.50, 0.98));

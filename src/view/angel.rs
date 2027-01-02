@@ -348,6 +348,16 @@ type Bits<'w, 's> = ParamSet<
     ),
 >;
 
+/// L'Onda solleva da terra chi la fa, e allo scoppio lo lascia andare.
+fn rise(p: &crate::sim::Player) -> f32 {
+    let r = &p.kit.ring;
+    match r.load {
+        Some(t) if r.blaze().is_some() => 0.42 * super::motion::span(t, 0.10, crate::sim::aureole::LOAD),
+        None if r.blaze().is_some() => 0.42 * (1.0 - super::motion::span(r.since, 0.25, 0.60)),
+        _ => 0.0,
+    }
+}
+
 pub fn animate(
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
@@ -368,7 +378,7 @@ pub fn animate(
     let (yaw, lie) = (look.yaw + turn, look.soar.lie());
     for (a, mut t, mut v) in &mut bits.p5() {
         let Some(p) = sim.players.get(a.0) else { continue };
-        t.translation = p.prev.lerp(p.pos, view.alpha);
+        t.translation = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * rise(p);
         t.rotation = Quat::from_rotation_y(yaw);
         // in volo il corpo si stende tutto insieme
         *t = *t * lie;
@@ -382,7 +392,7 @@ pub fn animate(
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };
     let now = time.elapsed_secs();
-    let at = p.prev.lerp(p.pos, view.alpha);
+    let at = p.prev.lerp(p.pos, view.alpha) + Vec3::Y * rise(p);
     let soil = |q: Vec3| sim.soil.at(q);
     let cue = Cue { dt: time.delta_secs(), now, yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil, soar: look.soar, pet: super::fauna::scalp(sim, view.alpha) };
     let pose = gait.pose(&cue);
@@ -453,9 +463,13 @@ pub fn animate(
             Limb::Halo => {
                 t.translation += float;
                 // staccata dalla testa la disegna `miracle.rs`, attorno al mirino
-                let hand = look.arm.ring() || p.kit.ring.away || p.kit.ring.load.is_some() || !p.kit.ring.ready();
-                t.scale = if hand || first { Vec3::ZERO } else { Vec3::ONE };
-                ring
+                let r = &p.kit.ring;
+                look.crown = root.transform_point(pose.chest.transform_point(t.translation));
+                // il Cappio la porta in mano; l'Onda la accende dov'è, e finché non torna la testa resta senza
+                let gone = !r.ready() || p.kit.load[3] == Arm::Snare && look.arm.ring();
+                let hot = r.load.filter(|_| r.blaze().is_some()).map_or(0.0, |t| (t / crate::sim::aureole::LOAD).min(1.0));
+                t.scale = if gone || first { Vec3::ZERO } else { Vec3::splat(1.0 + 0.35 * hot * hot) };
+                ring * Quat::from_rotation_y(hot * hot * 26.0)
             }
             Limb::LegL | Limb::LegR | Limb::ShinL | Limb::ShinR | Limb::FootL | Limb::FootR => {
                 let a = &pose.legs[matches!(l, Limb::LegL | Limb::ShinL | Limb::FootL) as usize];

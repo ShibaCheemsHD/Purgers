@@ -1,73 +1,49 @@
 //! Le classi dell'aureola: il terzo posto della dotazione (Marco, 02/01/2027). Ogni classe ha un'utilità sola e si ricarica da
 //! sé: niente munizioni, niente Grazia, niente cure.
 //!
-//! Onda (`Arm::Surge`): fa spazio. Una carica breve, poi un fronte che corre raso terra, solleva il suolo e scaraventa chi
-//! trova; i muri lo fermano, le cose leggere no. Cappio (`Arm::Snare`): raduna. L'anello vola dove si guarda, si allarga
-//! finché si tiene premuto, e quando si lascia si stringe e trascina tutti in un fascio; più ne ha presi, più li stritola.
+//! Onda (`Arm::Surge`): fa spazio. L'aureola si accende sulla testa di chi gioca e dopo un istante scoppia in un mare di luce
+//! che corre raso terra: ferisce tutti, e chi non è grande lo scaglia lontano. I muri la fermano, le cose leggere no.
+//! Cappio (`Arm::Snare`): raduna. L'aureola si prende in mano e si lancia come un disco verso un gruppo; sopra di loro si
+//! allarga parecchio, cade a livello del terreno e si stringe, trascinando in un fascio chi ci sta in mezzo; più ne ha
+//! presi, più li stritola.
 use super::flayed::flat;
 use super::miracle::{Foe, Who};
 use super::rack::Hold;
 use super::{Arm, DT, Ev, Input, Out, Shot, Snd, Way, World, voxel};
 use bevy::math::{Quat, Vec3, vec3};
 use std::collections::BTreeMap;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// Secondi per riavere l'aureola, dopo un'Onda e dopo un Cappio.
 pub const REST: (f32, f32) = (9.0, 12.0);
-/// Quanto dura la carica dell'Onda: l'aureola scende alla vita e si stringe.
-pub const LOAD: f32 = 0.46;
+/// Quanto brilla l'aureola prima di scoppiare.
+pub const LOAD: f32 = 0.85;
 /// In quanti spicchi si divide il fronte: ognuno si ferma per conto suo contro ciò che trova.
 pub const SLICES: usize = 48;
-/// A che altezza corre la lama: le ginocchia di uno scorticato.
-pub const KNEE: f32 = 0.5;
+/// A che altezza la luce cerca i muri.
+const KNEE: f32 = 0.5;
 /// Quanti insieme diventano proiettili: gli altri volano e basta.
 const FLYING: usize = 30;
 
-/// Le tre rese dell'Onda fra cui Marco sceglie.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Crest {
-    /// La lama: sottile e velocissima, falcia le gambe.
-    Blade,
-    /// Il tappeto: la terra intera si alza e li butta in aria.
-    #[default]
-    Carpet,
-    /// Il fronte: tutta la forza da una parte sola, più lontano.
-    Front,
-}
-/// Come corre un'onda.
-pub struct Swell {
-    /// Velocità alla partenza e all'arrivo, e fin dove va.
-    pub pace: (f32, f32),
-    pub far: f32,
-    /// Quanto si alza la terra, e quanto è larga la cresta.
-    pub high: f32,
-    pub thick: f32,
-    /// Con che slancio parte chi viene preso: di lato e in su.
-    side: f32,
-    up: f32,
-    hurt: f32,
-    /// Metà dell'apertura, in radianti.
-    pub open: f32,
-}
-impl Crest {
-    pub const ALL: [Crest; 3] = [Crest::Blade, Crest::Carpet, Crest::Front];
-    pub fn swell(self) -> &'static Swell {
-        match self {
-            Crest::Blade => &Swell { pace: (27.0, 17.0), far: 13.0, high: 0.38, thick: 1.5, side: 12.0, up: 4.5, hurt: 0.45, open: PI },
-            Crest::Carpet => &Swell { pace: (17.0, 10.0), far: 14.0, high: 1.0, thick: 3.0, side: 10.0, up: 8.0, hurt: 0.35, open: PI },
-            Crest::Front => &Swell { pace: (23.0, 15.0), far: 24.0, high: 1.45, thick: 3.4, side: 15.0, up: 6.5, hurt: 0.5, open: 0.62 },
-        }
-    }
-}
+/// Come corre il mare di luce: velocità alla partenza e all'arrivo, e fin dove va.
+pub const PACE: (f32, f32) = (25.0, 15.0);
+pub const FAR: f32 = 18.0;
+/// Con che slancio parte chi viene preso, di lato e in su, e quanta vita perde.
+const HURL: (f32, f32) = (19.0, 11.0);
+const HURT: f32 = 0.45;
 
-/// Il Cappio: portata, raggio appena arrivato e del tutto aperto, secondi per aprirsi, quanto si può tenere aperto.
+/// Il Cappio: portata; raggio appena arrivato e del tutto aperto; a che altezza si apre.
 pub const REACH: f32 = 34.0;
-pub const WIDE: (f32, f32) = (2.4, 8.5);
-const SPREAD: f32 = 0.85;
-const PATIENCE: f32 = 3.0;
-/// A che velocità vola, e con quale insegue lo sguardo mentre è aperto.
-const CAST: f32 = 62.0;
-const CHASE: f32 = 11.0;
+pub const WIDE: (f32, f32) = (1.6, 10.0);
+pub const HOVER: f32 = 4.6;
+/// Secondi: il braccio che carica il lancio, l'aureola che si allarga, che cade a terra.
+pub const WIND: f32 = 0.46;
+pub const SPREAD: f32 = 0.62;
+pub const FALL: f32 = 0.24;
+/// A che velocità vola.
+const CAST: f32 = 46.0;
+/// Chi mira vicino a un gruppo prende il gruppo: quanto lontano lo cerca, e di quanto può correggere.
+const FLOCK: (f32, f32) = (8.0, 5.0);
 /// Quanto ci mette a stringersi, e quanto li tiene prima dell'ultimo strappo.
 pub const DRAW: f32 = 0.80;
 pub const TIE: f32 = 2.2;
@@ -94,23 +70,37 @@ pub struct Ring {
     pub away: bool,
     /// Da quanto è partita.
     pub since: f32,
-    /// Da quanto si tira la corda del Cappio, che si stringe o tiene il fascio.
-    pub tug: f32,
-    pub crest: Crest,
+    /// L'Onda è già stata chiamata da quando la si è scelta: per la prossima va scelta di nuovo.
+    lit: bool,
     down: bool,
 }
 impl Default for Ring {
     fn default() -> Ring {
-        Ring { wait: 0.0, load: None, away: false, since: 9.0, tug: 0.0, crest: Crest::default(), down: true }
+        Ring { wait: 0.0, load: None, away: false, since: 9.0, lit: false, down: true }
     }
 }
 impl Ring {
     pub fn ready(&self) -> bool {
         self.wait <= 0.0 && !self.away
     }
+    /// L'Onda sta nascendo (0..1) o è appena scoppiata (1).
+    pub fn blaze(&self) -> Option<f32> {
+        if !self.lit {
+            return None;
+        }
+        self.load.map(|t| t / LOAD).or((self.wait > 0.0 && self.since < 1.15).then_some(1.0))
+    }
+    /// A che punto è il braccio che lancia il Cappio, 0..1.
+    pub fn wind(&self) -> Option<f32> {
+        self.load.filter(|_| !self.lit).map(|t| t / WIND)
+    }
+    /// Per questo momento chi gioca si guarda da fuori: l'aureola sta sulla propria testa, e da dentro non si vedrebbe.
+    pub fn outside(&self) -> bool {
+        self.load.is_some() || self.blaze().is_some() || self.away && self.since < 0.95
+    }
     /// Si cambia arma: la carica si perde, il tasto già giù non conta.
     pub(super) fn stow(&mut self) {
-        (self.load, self.down) = (None, true);
+        (self.load, self.lit, self.down) = (None, false, true);
     }
 }
 
@@ -119,7 +109,6 @@ pub struct Wave {
     pub at: Vec3,
     /// Verso dove guarda, in piano.
     pub dir: Vec3,
-    pub crest: Crest,
     pub r: f32,
     pub t: f32,
     /// Fin dove è arrivato ogni spicchio che si è fermato; infinito se corre ancora.
@@ -129,23 +118,17 @@ pub struct Wave {
 impl Wave {
     /// Il verso di uno spicchio.
     pub fn way(&self, k: usize) -> Vec3 {
-        let s = self.crest.swell();
-        let a = if s.open >= PI { k as f32 / SLICES as f32 * TAU } else { ((k as f32 + 0.5) / SLICES as f32 * 2.0 - 1.0) * s.open };
-        Quat::from_rotation_y(a) * self.dir
+        Quat::from_rotation_y(k as f32 / SLICES as f32 * TAU) * self.dir
     }
-    /// Lo spicchio in cui cade `p`, se ce n'è uno.
-    pub fn slice(&self, p: Vec3) -> Option<usize> {
-        let s = self.crest.swell();
+    /// Lo spicchio in cui cade `p`.
+    pub fn slice(&self, p: Vec3) -> usize {
         let d = flat(p - self.at).normalize_or(self.dir);
         let a = self.dir.cross(d).y.atan2(self.dir.dot(d));
-        if s.open >= PI {
-            return Some((a.rem_euclid(TAU) / TAU * SLICES as f32).round() as usize % SLICES);
-        }
-        (a.abs() < s.open).then(|| (((a / s.open + 1.0) * 0.5 * SLICES as f32) as usize).min(SLICES - 1))
+        (a.rem_euclid(TAU) / TAU * SLICES as f32).round() as usize % SLICES
     }
     /// Quanto è ancora forte, 1..0.
     pub fn force(&self) -> f32 {
-        1.0 - (self.r / self.crest.swell().far).min(1.0)
+        1.0 - (self.r / FAR).min(1.0)
     }
 }
 
@@ -153,7 +136,10 @@ impl Wave {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Knot {
     Fly,
+    /// Si allarga, sospesa sopra di loro.
     Open,
+    /// Cade a terra.
+    Fall,
     Draw,
     Tie,
 }
@@ -187,17 +173,17 @@ impl Noose {
 }
 
 pub enum Omen {
-    /// Comincia la carica; l'onda parte.
+    /// L'aureola si accende; scoppia.
     Load { player: usize },
-    Burst { at: Vec3, dir: Vec3, crest: Crest },
-    /// La lama prende qualcuno.
+    Burst { at: Vec3 },
+    /// La luce prende qualcuno.
     Reap { at: Vec3, dir: Vec3 },
     /// Uno spicchio si schianta contro un muro.
     Break { at: Vec3, dir: Vec3 },
-    /// Il Cappio parte, arriva, comincia a stringere, si chiude, strappa.
+    /// Il Cappio parte, arriva sopra di loro, cade a terra, si chiude, strappa.
     Toss { from: Vec3, to: Vec3 },
-    Land { at: Vec3 },
-    Draw { at: Vec3, wide: f32 },
+    Hang { at: Vec3 },
+    Land { at: Vec3, wide: f32 },
     Shut { at: Vec3, n: usize },
     Wring { at: Vec3, wide: f32, n: usize },
 }
@@ -213,16 +199,25 @@ impl World {
         if let Some(t) = &mut r.load {
             *t += DT;
             p.since_shot = 0.0;
-            if *t >= LOAD && !inp.fire {
+            if inp.arm == Arm::Snare {
+                if *t >= WIND {
+                    (r.load, r.away, r.since) = (None, true, 0.0);
+                    self.toss(i, inp, out);
+                }
+                return true;
+            }
+            if *t >= LOAD {
                 r.load = None;
                 (r.wait, r.since) = (REST.0, 0.0);
                 let dir = flat(inp.ray_d).normalize_or(Quat::from_rotation_y(p.yaw) * Vec3::NEG_Z);
-                let (at, crest) = (p.pos, r.crest);
-                self.surge(at, dir, crest, out);
+                let at = p.pos;
+                self.surge(at, dir, out);
             }
             return true;
         }
-        if !press {
+        // l'Onda non si impugna: sceglierla è già lanciarla
+        let call = if inp.arm == Arm::Surge { !std::mem::replace(&mut r.lit, true) } else { press };
+        if !call {
             return true;
         }
         if !r.ready() {
@@ -237,31 +232,37 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Whoosh, mid, 0.8));
             return true;
         }
-        (r.away, r.since) = (true, 0.0);
-        let to = self.lasso(i, inp);
-        let from = World::muzzle(&self.players[i]);
-        out.ev.push(Ev::Aureole(Omen::Toss { from, to }));
-        out.ev.push(Ev::Sound(Snd::Whoosh, mid, 1.3));
-        self.yard.nooses.push(Noose { who: i, at: from, wide: 0.5, knot: Knot::Fly, t: 0.0, from, goal: to, full: WIDE.0, caught: vec![] });
+        r.load = Some(0.0);
         true
+    }
+    /// L'aureola lascia la mano.
+    fn toss(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        let goal = self.lasso(i, inp);
+        let from = self.players[i].pos + Vec3::Y * 1.5;
+        out.ev.push(Ev::Aureole(Omen::Toss { from, to: goal }));
+        out.ev.push(Ev::Sound(Snd::Whoosh, from, 1.4));
+        self.yard.nooses.push(Noose { who: i, at: from, wide: 0.5, knot: Knot::Fly, t: 0.0, from, goal, full: WIDE.1, caught: vec![] });
     }
     /// Dove si poserebbe il Cappio adesso: a terra, sotto ciò che si guarda.
     fn lasso(&self, i: usize, inp: &Input) -> Vec3 {
         let me = self.players[i].pos;
         let d = inp.ray_d.normalize_or(Vec3::NEG_Z);
         let to = self.sight(i, inp.ray_o, d).map_or(me + flat(d).normalize_or(Vec3::NEG_Z) * REACH, |s| s.0);
+        let near: Vec<Vec3> = self.foes().iter().map(|f| f.at).filter(|p| p.distance(to) < FLOCK.0).collect();
+        let pull = if near.is_empty() { Vec3::ZERO } else { flat(near.iter().sum::<Vec3>() / near.len() as f32 - to).clamp_length_max(FLOCK.1) };
+        let to = to + pull;
         self.soil.on(me + flat(to - me).clamp_length_max(REACH) + Vec3::Y * (to.y - me.y))
     }
 
     /// Fa partire un'onda da qui.
-    pub(super) fn surge(&mut self, at: Vec3, dir: Vec3, crest: Crest, out: &mut Out) {
-        out.ev.push(Ev::Aureole(Omen::Burst { at, dir, crest }));
+    pub(super) fn surge(&mut self, at: Vec3, dir: Vec3, out: &mut Out) {
+        out.ev.push(Ev::Aureole(Omen::Burst { at }));
         out.ev.push(Ev::Sound(Snd::Boom, at, 1.0));
         out.ev.push(Ev::Thud(at, 9.0));
-        self.yard.waves.push(Wave { at, dir, crest, r: 0.6, t: 0.0, stop: [f32::INFINITY; SLICES], seen: BTreeMap::new() });
+        self.yard.waves.push(Wave { at, dir, r: 0.6, t: 0.0, stop: [f32::INFINITY; SLICES], seen: BTreeMap::new() });
     }
 
-    pub(super) fn run_aureole(&mut self, inputs: &[Input], out: &mut Out) {
+    pub(super) fn run_aureole(&mut self, out: &mut Out) {
         for p in &mut self.players {
             let r = &mut p.kit.ring;
             r.since += DT;
@@ -275,8 +276,7 @@ impl World {
             }
         }
         for mut n in std::mem::take(&mut self.yard.nooses) {
-            let input = inputs.get(n.who);
-            if self.run_noose(&mut n, input, out) {
+            if self.run_noose(&mut n, out) {
                 self.yard.nooses.push(n);
             } else if let Some(p) = self.players.get_mut(n.who) {
                 (p.kit.ring.away, p.kit.ring.wait) = (false, REST.1);
@@ -287,12 +287,10 @@ impl World {
     // -------------------------------------------------------------------------- l'onda
 
     fn run_wave(&mut self, w: &mut Wave, out: &mut Out) -> bool {
-        let s = w.crest.swell();
         w.t += DT;
         let was = w.r;
-        let force = w.force();
-        w.r += (s.pace.1 + (s.pace.0 - s.pace.1) * force) * DT;
-        if w.r >= s.far {
+        w.r += (PACE.1 + (PACE.0 - PACE.1) * w.force()) * DT;
+        if w.r >= FAR {
             return false;
         }
         let ram = Shot { way: Way::Pierce, radius: 0.45, wide: 0.6, power: 6.0, force: 9.0, pierce: 2.6, crack: 1.0, heat: 0.0 };
@@ -327,28 +325,30 @@ impl World {
             }
             w.seen.insert(f.id, self.tick);
             let high = f.at.y - self.foot(f.at).y;
-            let Some(k) = w.slice(f.at).filter(|k| w.stop[*k] > l - 0.6) else { continue };
-            // chi vola alto non la sente
-            if high > s.high + 1.0 + f.r {
+            if w.stop[w.slice(f.at)] <= l - 0.6 {
                 continue;
             }
-            let dir = d.normalize_or(w.way(k));
+            // chi vola alto non la sente
+            if high > 2.5 + f.r {
+                continue;
+            }
+            let dir = d.normalize_or(w.dir);
             self.mown(f, dir, w, out);
         }
-        // l'erba e lo sporco saltano dove passa la cresta
+        // la luce lava via lo sporco dove passa
         if self.tick % 3 == 0 {
-            let back = w.r - s.pace.0 * DT * 3.0 - 0.3;
+            let back = w.r - PACE.0 * DT * 3.0 - 0.3;
             let got = {
                 let here = |p: Vec3| {
                     let l = flat(p - w.at).length();
-                    let on = l > back && l <= w.r && w.slice(p).is_some_and(|k| w.stop[k] > l);
+                    let on = l > back && l <= w.r && w.stop[w.slice(p)] > l;
                     if on { 0.9 } else { 0.0 }
                 };
-                self.scour(w.at, w.r + 0.5, Vec3::Y, 3.0 + 3.0 * s.high, here, out)
+                self.scour(w.at, w.r + 0.5, Vec3::Y, 4.5, here, out)
             };
             self.reward(got.shut);
         }
-        self.gust(w.at, w.r + 1.0, w.r + 1.0 + s.far * 0.2, (s.side * 3.0, s.up * 0.5));
+        self.gust(w.at, w.r + 1.0, w.r + 4.5, (HURL.0 * 1.8, HURL.1 * 0.3));
         true
     }
     /// La terra sotto un punto, senza salire sui tetti.
@@ -363,85 +363,68 @@ impl World {
         });
         hit.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, t)| (i, o + d * t))
     }
-    /// Qualcuno è stato preso dalla cresta.
+    /// Qualcuno è stato preso dalla luce.
     fn mown(&mut self, f: Foe, dir: Vec3, w: &Wave, out: &mut Out) {
-        let s = w.crest.swell();
-        let k = 0.6 + 0.4 * w.force();
+        let k = 0.7 + 0.3 * w.force();
         self.touch(f.id);
         out.ev.push(Ev::Aureole(Omen::Reap { at: f.at, dir }));
         out.ev.push(Ev::Sound(Snd::Flesh, f.at, 0.7));
         let side = Vec3::Y.cross(dir);
-        let v = (dir + side * self.rng.s() * 0.16) * s.side * k + Vec3::Y * s.up * k * (0.8 + 0.4 * self.rng.f());
-        // la lama passa alle ginocchia: le gambe restano lì
-        if let (Who::Flayed(n), Crest::Blade) = (f.who, w.crest) {
-            let low = self.foot(f.at).y + KNEE * 0.8;
-            let o = (f.at - dir * 1.5).with_y(low);
-            let cut = Shot { way: Way::Cut, radius: 0.22, wide: 0.3, power: 6.0, force: 3.0, pierce: 3.0, crack: 0.6, heat: 0.0 };
-            for off in [-0.3, 0.0, 0.3] {
-                let o = o + side * off;
-                if let Some((t, bit, ..)) = self.pack[n].raycast(o, dir, 3.0) {
-                    self.pack[n].damage(bit, o + dir * t, dir, &cut, &mut self.rng, out);
-                }
-            }
-        }
+        let v = (dir + side * self.rng.s() * 0.16) * HURL.0 * k + Vec3::Y * HURL.1 * k * (0.8 + 0.4 * self.rng.f());
         let who = f.id;
         // le pulci muoiono solo schiantandosi: una folla intera che evapora non mostrerebbe niente
-        if !matches!(f.who, Who::Flea(_) | Who::Wheel(_)) {
-            self.harm(f, s.hurt, dir, 1.5, out);
+        if !matches!(f.who, Who::Flea(_)) {
+            self.harm(f, HURT, dir, 1.5, out);
         }
-        let Some(f) = self.foe(who) else { return };
-        let small = match f.who {
+        // i grandi si feriscono e restano dove sono
+        let Some(f) = self.foe(who).filter(|f| matches!(f.who, Who::Flayed(_) | Who::Flea(_))) else { return };
+        let loose = match f.who {
             Who::Flayed(n) => self.pack[n].still <= 0.0,
             Who::Flea(n) => !self.fleas[n].held() && self.fleas[n].still <= 0.0,
             _ => false,
         };
-        if small && self.yard.thrown.len() < FLYING {
-            let at = f.at;
-            self.fling(f, v, out);
+        let at = f.at;
+        self.fling(f, v, out);
+        if loose && self.yard.thrown.len() < FLYING {
             self.yard.thrown.push(Hold::new(who, at, v));
-        } else {
-            self.fling(f, v, out);
         }
     }
 
     // ------------------------------------------------------------------------ il cappio
 
     /// Falso quando ha finito, e l'aureola torna.
-    fn run_noose(&mut self, n: &mut Noose, inp: Option<&Input>, out: &mut Out) -> bool {
+    fn run_noose(&mut self, n: &mut Noose, out: &mut Out) -> bool {
         n.t += DT;
-        let alive = self.players.get(n.who).is_some_and(|p| p.hp > 0.0 && p.limp.is_none());
-        let held = alive && inp.is_some_and(|i| i.fire && i.arm == Arm::Snare);
-        if let Some(p) = self.players.get_mut(n.who) {
-            p.kit.ring.tug = match n.knot {
-                Knot::Fly | Knot::Open => 0.0,
-                Knot::Draw => n.t,
-                Knot::Tie => DRAW + n.t,
-            };
-        }
         match n.knot {
             Knot::Fly => {
-                let all = (n.from.distance(n.goal) / CAST).max(0.10);
+                // dritta e tesa come un disco, e sale sopra di loro nell'ultimo tratto
+                let over = n.goal + Vec3::Y * HOVER;
+                let all = (n.from.distance(over) / CAST).max(0.16);
                 let u = (n.t / all).min(1.0);
-                n.at = n.from.lerp(n.goal, u) + Vec3::Y * (u * (1.0 - u) * 4.0 * 1.2);
-                n.wide = 0.35 + (WIDE.0 - 0.35) * u * u;
+                n.at = n.from.lerp(over, u) - Vec3::Y * (u * (1.0 - u) * 4.0 * 0.5);
+                n.wide = 0.5 + (WIDE.0 - 0.5) * u;
                 if u >= 1.0 {
-                    (n.at, n.knot, n.t) = (n.goal, Knot::Open, 0.0);
-                    out.ev.push(Ev::Aureole(Omen::Land { at: n.at }));
-                    out.ev.push(Ev::Sound(Snd::Metal, n.at, 1.0));
+                    (n.at, n.knot, n.t) = (over, Knot::Open, 0.0);
+                    out.ev.push(Ev::Aureole(Omen::Hang { at: over }));
+                    out.ev.push(Ev::Sound(Snd::Metal, n.at, 0.8));
                 }
             }
             Knot::Open => {
                 let u = (n.t / SPREAD).min(1.0);
-                n.wide = WIDE.0 + (WIDE.1 - WIDE.0) * (1.0 - (1.0 - u) * (1.0 - u));
-                if let Some(i) = inp.filter(|_| held) {
-                    let d = flat(self.lasso(n.who, i) - n.at).clamp_length_max(CHASE * DT);
-                    n.at = self.foot(n.at + d + Vec3::Y * 0.5);
+                n.wide = WIDE.0 + (WIDE.1 - WIDE.0) * (1.0 - (1.0 - u).powi(3));
+                if u >= 1.0 {
+                    (n.knot, n.t) = (Knot::Fall, 0.0);
+                    out.ev.push(Ev::Sound(Snd::Whoosh, n.at, 0.7));
                 }
-                // un istante per chiudersi c'è sempre: un clic secco prende chi sta al centro
-                if !held && n.t > 0.10 || n.t > PATIENCE {
-                    (n.full, n.knot, n.t) = (n.wide, Knot::Draw, 0.0);
-                    out.ev.push(Ev::Aureole(Omen::Draw { at: n.at, wide: n.wide }));
-                    out.ev.push(Ev::Sound(Snd::Whoosh, n.at, 1.5));
+            }
+            Knot::Fall => {
+                let u = (n.t / FALL).min(1.0);
+                n.at = n.goal + Vec3::Y * HOVER * (1.0 - u * u);
+                if u >= 1.0 {
+                    (n.at, n.full, n.knot, n.t) = (n.goal, n.wide, Knot::Draw, 0.0);
+                    out.ev.push(Ev::Aureole(Omen::Land { at: n.at, wide: n.wide }));
+                    out.ev.push(Ev::Sound(Snd::Boom, n.at, 0.7));
+                    out.ev.push(Ev::Thud(n.at, 6.0));
                 }
             }
             Knot::Draw => {

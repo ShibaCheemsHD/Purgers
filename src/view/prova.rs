@@ -2,7 +2,6 @@
 //! Un copione muove lo sguardo e spara; a tempi fissati salva lo schermo.
 use super::flow::{Ask, Flow, Sheet, Stage, Tally};
 use super::{Look, View};
-use crate::sim::aureole::Crest;
 use crate::sim::boon::State;
 use crate::sim::places::Place;
 use crate::sim::Mode;
@@ -70,7 +69,7 @@ const ARMED: u32 = 330;
 /// Le riprese della scena `aureola`: 0-2 le tre Onde, 3 il Cappio. `GIRI=1,3` ne fa solo alcune.
 fn turns() -> Vec<usize> {
     let some: Vec<usize> = std::env::var("GIRI").unwrap_or_default().split(',').filter_map(|k| k.trim().parse().ok()).collect();
-    if some.is_empty() { vec![0, 1, 2, 3] } else { some }
+    if some.is_empty() { vec![0, 3] } else { some }
 }
 fn armed() -> Vec<Arm> {
     let some = std::env::var("ARMI").unwrap_or_default();
@@ -2946,9 +2945,6 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 v.sim.yard = default();
                 (l.yaw, l.pitch) = (home, -0.10);
             }
-            if take < 3 {
-                v.sim.players[0].kit.ring.crest = Crest::ALL[take];
-            }
             let me = v.sim.players[0].pos;
             if t == 2 {
                 for n in 0..34 {
@@ -2962,17 +2958,20 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                         v.sim.spawn_flea(q, home + a + std::f32::consts::PI, Mode::Fight);
                     }
                 }
+                if take < 3 {
+                    let q = v.sim.soil.on(me + Quat::from_rotation_y(-0.42) * d * 13.0);
+                    v.sim.spawn_hoarder(q, home - 0.42 + std::f32::consts::PI, Mode::Fight);
+                }
                 v.sim.rouse();
             }
             // usata, in mano torna l'arma: nel gioco lo fa da sola
             let r = &v.sim.players[0].kit.ring;
-            l.arm = if r.wait > 0.0 && r.since > 0.35 { Arm::Boiler } else { class };
+            let done = !r.ready() && r.load.is_none() && r.since > if take == 3 { 0.95 } else { 1.15 };
+            l.arm = if done || take < 3 && t < 50 { Arm::Boiler } else { class };
             let (hold, yaw, pitch) = if take == 3 {
-                // lanciato in mezzo, tenuto finché si apre, poi stretto
-                (t > 50 && t < 112, home + 0.10 * (t as f32 * 0.02).sin(), if t < 112 { -0.16 } else { -0.12 })
+                (t > 50 && t < 56, home + 0.10 * (t as f32 * 0.02).sin(), if t < 84 { -0.13 } else { -0.10 })
             } else {
-                // dopo il colpo lo sguardo segue chi vola
-                (t > 62 && t < 70, home + if t > 120 { 0.25 * ((t - 120) as f32 * 0.02).sin() } else { 0.0 }, if (92..130).contains(&t) { -0.20 } else { -0.10 })
+                (false, home + 0.10 * (t as f32 * 0.013).sin(), -0.10)
             };
             l.yaw += (yaw - l.yaw) * 0.10;
             l.pitch += (pitch - l.pitch) * 0.10;

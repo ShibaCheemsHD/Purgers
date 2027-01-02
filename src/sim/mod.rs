@@ -1319,7 +1319,7 @@ impl World {
         self.run_hands(&mut out);
         self.run_stars(&mut out);
         self.run_yard(&mut out);
-        self.run_aureole(inputs, &mut out);
+        self.run_aureole(&mut out);
         self.run_organs(&mut out);
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);

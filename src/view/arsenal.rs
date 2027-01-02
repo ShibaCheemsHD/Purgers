@@ -530,23 +530,13 @@ fn flask(s: &mut Smith) {
 }
 
 /// L'aureola staccata dalla testa, distesa attorno all'asse y: il cerchio d'oro acceso fra due orli di ferro, quattro borchie
-/// d'ottone. Quella dell'Onda ha i raggi in fuori; quella del Cappio è una corda d'oro ritorta col suo nodo.
-pub fn halo(s: &mut Smith, r: f32, rope: bool) {
+/// d'ottone. I raggi in fuori.
+pub fn halo(s: &mut Smith, r: f32) {
     let y = |a: f32, r: f32, h: f32| vec3(a.cos() * r, h, a.sin() * r);
     let k = r / 0.215;
-    if rope {
-        for strand in 0..3 {
-            let path: Vec<Vec3> = (0..=120).map(|n| {
-                let (a, b) = (n as f32 / 120.0 * TAU, n as f32 / 120.0 * TAU * 13.0 + strand as f32 * TAU / 3.0);
-                y(a, r + 0.0085 * k * b.cos(), 0.0085 * k * b.sin())
-            }).collect();
-            s.wire(&path, 0.0095 * k, 6, if strand == 2 { mat::BRASS } else { mat::HALO });
-        }
-    } else {
-        ring(s, Transform::IDENTITY, r, 0.0, 0.0125 * k, 56, mat::HALO);
-        for h in [-1.0, 1.0] {
-            ring(s, Transform::IDENTITY, r + 0.004 * k, 0.0135 * k * h, 0.0050 * k, 56, mat::STEEL);
-        }
+    ring(s, Transform::IDENTITY, r, 0.0, 0.0125 * k, 56, mat::HALO);
+    for h in [-1.0, 1.0] {
+        ring(s, Transform::IDENTITY, r + 0.004 * k, 0.0135 * k * h, 0.0050 * k, 56, mat::STEEL);
     }
     for n in 0..4 {
         let a = (n as f32 + 0.5) * TAU / 4.0;
@@ -556,35 +546,20 @@ pub fn halo(s: &mut Smith, r: f32, rope: bool) {
             s.bx(vec3(0.020 * k, 0.0, 0.0), vec3(0.008, 0.010, 0.014) * k, 0.003 * k, mat::DARK);
         });
     }
-    if !rope {
-        for n in 0..20 {
-            let a = (n as f32 + 0.25) * TAU / 20.0;
-            let long = if n % 2 == 0 { 0.050 } else { 0.030 } * k;
-            s.blade(&[(y(a, r + 0.010 * k, 0.0), 0.0075 * k), (y(a, r + 0.010 * k + long, 0.0), 0.0012 * k)], Vec3::Y, 0.0055 * k, mat::BRASS);
-        }
+    for n in 0..20 {
+        let a = (n as f32 + 0.25) * TAU / 20.0;
+        let long = if n % 2 == 0 { 0.050 } else { 0.030 } * k;
+        s.blade(&[(y(a, r + 0.010 * k, 0.0), 0.0075 * k), (y(a, r + 0.010 * k + long, 0.0), 0.0012 * k)], Vec3::Y, 0.0055 * k, mat::BRASS);
     }
 }
-/// Uno spicchio della lama dell'Onda, lungo uno lungo z e col filo verso +x: spesso al dorso, come una falce.
-pub fn scythe() -> Mesh {
+/// Uno spicchio dell'aureola lanciata, lungo uno e disteso lungo z, `x` in fuori: fascia d'ottone, filo acceso, un raggio.
+pub fn arc() -> Mesh {
     let mut s = Smith::default();
-    let shape = [vec2(-0.42, -0.10), vec2(-0.10, -0.15), vec2(0.34, 0.0), vec2(-0.10, 0.15), vec2(-0.42, 0.10)];
-    s.pull(Vec3::ZERO, (Vec3::X, Vec3::Y), &shape, (-0.52, 0.52), Vec2::ZERO, mat::BRASS);
-    // accesi solo il filo e una riga lungo il dorso, che è la parte che si vede da dietro
-    s.pull(vec3(0.30, 0.0, 0.0), (Vec3::X, Vec3::Y), &[vec2(-0.13, -0.10), vec2(0.12, 0.0), vec2(-0.13, 0.10)], (-0.52, 0.52), Vec2::ZERO, mat::HALO);
-    s.bx(vec3(-0.42, 0.0, 0.0), vec3(0.03, 0.045, 0.52), 0.01, mat::HALO);
-    s.done()
-}
-/// Un pezzo di corda d'oro lungo uno, disteso lungo z: tre capi ritorti.
-pub fn cord() -> Mesh {
-    let mut s = Smith::default();
-    for strand in 0..3 {
-        let path: Vec<Vec3> = (0..=8).map(|n| {
-            let u = n as f32 / 8.0;
-            let a = (u + strand as f32 / 3.0) * TAU;
-            vec3(0.055 * a.cos(), 0.055 * a.sin(), u - 0.5)
-        }).collect();
-        s.wire(&path, 0.065, 6, if strand == 0 { mat::BRASS } else { mat::HALO });
+    s.bx(Vec3::ZERO, vec3(0.16, 0.035, 0.52), 0.015, mat::BRASS);
+    for (x, r) in [(-0.17, 0.045), (0.17, 0.060)] {
+        s.wire(&[vec3(x, 0.0, -0.52), vec3(x, 0.0, 0.0), vec3(x, 0.0, 0.52)], r, 6, mat::HALO);
     }
+    s.blade(&[(vec3(0.20, 0.0, 0.0), 0.10), (vec3(0.78, 0.0, 0.0), 0.012)], Vec3::Y, 0.05, mat::HALO);
     s.done()
 }
 /// Una zolla, grande circa uno: erba sopra, terra sotto.
@@ -644,8 +619,7 @@ pub fn made(arm: Made, part: usize) -> Option<Mesh> {
         (Made::Founder, 1) => founder(&mut s, -1.0),
         // il primo pezzo sta fermo, e qui non c'è niente di fermo: un perno che la mano nasconde
         (Made::Halo | Made::Lasso, 0) => s.bx(Vec3::ZERO, Vec3::splat(0.004), 0.001, mat::DARK),
-        (Made::Halo, 1) => halo(&mut s, HOOP, false),
-        (Made::Lasso, 1) => halo(&mut s, HOOP, true),
+        (Made::Halo | Made::Lasso, 1) => halo(&mut s, HOOP),
         _ => return None,
     }
     Some(s.done())

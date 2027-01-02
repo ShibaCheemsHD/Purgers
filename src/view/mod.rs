@@ -56,6 +56,7 @@ mod pace;
 mod plow;
 mod plunge;
 mod prayer;
+mod tide;
 pub mod prova;
 mod ranges;
 mod real;
@@ -252,6 +253,8 @@ pub struct Look {
     pub lens: f32,
     /// Nel mondo: i due palmi, destro e sinistro, con quanto sono accesi; i capi del filo del Raschiatoio.
     pub palms: [(Vec3, f32); 2],
+    /// Nel mondo: dove sta l'aureola sulla testa.
+    pub crown: Vec3,
     /// Il miracolo che si ha fra le mani.
     pub charm: Option<charm::Held>,
     pub edge: Option<[Vec3; 2]>,
@@ -367,6 +370,7 @@ impl Plugin for ViewPlugin {
         }
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
+        embedded_asset!(app, "tide.wesl");
         embedded_asset!(app, "plat.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
@@ -377,7 +381,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<skin::Shroud>::default(),
             MaterialPlugin::<skin::Ink>::default(),
             MaterialPlugin::<burst::Sheet>::default(),
-            MaterialPlugin::<omen::Phantom>::default(),
+            (MaterialPlugin::<omen::Phantom>::default(), MaterialPlugin::<tide::Tide>::default()),
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
             last::plugin,
@@ -432,6 +436,7 @@ impl Plugin for ViewPlugin {
             tilt: Vec3::ZERO,
             lens: 1.0,
             palms: default(),
+            crown: default(),
             charm: None,
             edge: None,
             mend: None,
@@ -518,7 +523,7 @@ impl Plugin for ViewPlugin {
                 ((hulk::update, rite::update, nest::floor, nest::caves, foot::update).chain(), pace::mark::<7>, (meadow::grow, wake::update).chain(), pace::mark::<13>).chain(),
                 ((gloom::show, fauna::show, ranges::show).chain(), pace::mark::<16>, (nest::update, supply::update, otre::update, plow::update).chain(), pace::mark::<17>).chain(),
                 ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
-                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show, fx::rack::voids, fx::aureole::show, fx::aureole::carpets).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
+                ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show, fx::rack::voids, fx::aureole::show, fx::aureole::carpets, tide::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
                 (sound::play, pace::mark::<11>).chain(),
                 ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
@@ -685,7 +690,8 @@ fn controls(
     }
     // l'aureola usata torna da sola: in mano resta l'arma di prima
     let kit = &view.sim.players[0].kit;
-    if look.arm == class && !kit.ring.ready() && kit.ring.since > 0.35 && !mouse.pressed(MouseButton::Left) {
+    let over = if class == Arm::Surge { kit.ring.since > 1.15 } else { kit.ring.since > 0.95 };
+    if look.arm == class && !kit.ring.ready() && over {
         look.arm = look.last;
     }
     // la mischia: un tocco è un colpo, tenendo il tasto la lama resta in mano coi suoi due clic; lasciandolo torna l'arma
@@ -855,6 +861,7 @@ fn camera(
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
     cam: Single<(&mut Transform, &mut Projection), With<Cam>>,
+    mut outside: Local<f32>,
 ) {
     let mut cam = cam.into_inner();
     let dt = time.delta_secs();
@@ -867,7 +874,10 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
+    // l'aureola che si accende o che si lancia: per vedere il gesto bisogna uscire
+    let blaze = p.kit.ring.outside() && p.hp > 0.0;
+    *outside = (*outside + (blaze as i32 as f32 - *outside).clamp(-dt / 0.45, dt / 0.32)).clamp(0.0, 1.0);
+    let mine = !blaze && opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -893,6 +903,13 @@ fn camera(
     if soar > 0.001 {
         let far = look.soar.chase(&view.sim, p, eye, yaw, pitch, dt);
         at = fly::clear(&view.sim, eye, at.lerp(far, soar * soar * (3.0 - 2.0 * soar) * (1.0 - t)));
+    }
+    if *outside > 0.0 {
+        // più alta e più indietro del solito: davanti si deve vedere dove vanno a finire
+        // il lancio si guarda da sinistra, dove il braccio si raccoglie e il disco non è coperto dalle spalle
+        let side = if p.kit.load[3] == Arm::Snare { vec3(-2.3, 0.75, 4.1) } else { vec3(0.0, 1.35, 5.0) };
+        let far = eye + Quat::from_rotation_y(yaw) * side;
+        at = fly::clear(&view.sim, eye, at.lerp(far, *outside * *outside * (3.0 - 2.0 * *outside)));
     }
     let drop = flow.stage == Stage::Drop;
     if !drop {

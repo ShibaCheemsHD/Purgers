@@ -37,11 +37,10 @@ pub enum Model {
     /// Un brandello di carne, lungo 1 verso l'alto: teso fra le mandibole e la ferita, o in bocca.
     Shred,
     /// Uno spicchio della lama dell'Onda, un pezzo di corda del Cappio, e le zolle: `true` ha l'erba sopra.
-    Scythe,
-    Cord,
+    Hoop,
     Clod(u8, bool),
 }
-const MODELS: [Model; 31] = [
+const MODELS: [Model; 30] = [
     Model::Coal,
     Model::Stone(0),
     Model::Stone(1),
@@ -65,8 +64,7 @@ const MODELS: [Model; 31] = [
     Model::Wing(false),
     Model::Wing(true),
     Model::Shred,
-    Model::Scythe,
-    Model::Cord,
+    Model::Hoop,
     Model::Clod(0, false),
     Model::Clod(1, false),
     Model::Clod(2, false),
@@ -103,8 +101,7 @@ pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
 pub fn shape(m: Model) -> Mesh {
     let mut s = Smith::default();
     match m {
-        Model::Scythe => return super::arsenal::scythe(),
-        Model::Cord => return super::arsenal::cord(),
+        Model::Hoop => return super::arsenal::arc(),
         Model::Clod(k, grass) => return super::arsenal::clod(k as usize, if grass { mat::GRASS } else { mat::PLOW }),
         Model::Crow => crow(&mut s),
         Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
