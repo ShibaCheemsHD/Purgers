@@ -255,6 +255,42 @@ fn shrinking(data: Vec<u8>, n: u32) -> Image {
     i
 }
 
+/// Un quadro a colori dentro l'eseguibile, con le copie sempre più piccole già mediate. Con `low` la più grande non si tiene.
+pub fn painting(png: &[u8], low: bool) -> Image {
+    let (mut last, n) = open(png);
+    let (mut side, mut all, mut sides) = (n as usize, vec![], vec![]);
+    loop {
+        if !low || !sides.is_empty() || side < n as usize {
+            all.extend(&last);
+            sides.push(side as u32);
+        }
+        if side <= 8 {
+            break;
+        }
+        let half = side / 2;
+        let mut next = vec![255u8; half * half * 4];
+        for (k, c) in next.chunks_exact_mut(4).enumerate() {
+            let at = (k / half * 2 * side + k % half * 2) * 4;
+            for j in 0..3 {
+                let sum = [0, 4, side * 4, side * 4 + 4].iter().map(|o| last[at + o + j] as u32).sum::<u32>();
+                c[j] = ((sum + 2) / 4) as u8;
+            }
+        }
+        (last, side) = (next, half);
+    }
+    let size = Extent3d { width: sides[0], height: sides[0], depth_or_array_layers: 1 };
+    let mut i = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+    i.data = Some(all);
+    i.texture_descriptor.mip_level_count = sides.len() as u32;
+    i.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { anisotropy_clamp: 4, ..ImageSamplerDescriptor::linear() });
+    i
+}
+
+/// Come `painting`, per un foglio non quadrato: una copia sola.
+pub fn painting_wide(png: &[u8]) -> Image {
+    Image::from_buffer(png, ImageType::Extension("png"), default(), true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD).expect("i disegni sono dentro l'eseguibile")
+}
+
 pub fn shade() -> TextShadow {
     TextShadow { offset: Vec2::splat(1.8), color: Color::srgba(0.0, 0.0, 0.0, 0.85) }
 }

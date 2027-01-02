@@ -355,6 +355,7 @@ pub fn animate(
     mut gait: Local<Gait>,
     mut load: Local<f32>,
     mut hands: Local<own::Own>,
+    decks: Res<super::gabber::Decks>,
 ) {
     let view = &mut *view;
     let sim: &Sim = &view.sim;
@@ -383,7 +384,7 @@ pub fn animate(
     let now = time.elapsed_secs();
     let at = p.prev.lerp(p.pos, view.alpha);
     let soil = |q: Vec3| sim.soil.at(q);
-    let cue = Cue { dt: time.delta_secs(), now, yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil, soar: look.soar, pet: super::fauna::scalp(sim, view.alpha) };
+    let cue = Cue { dt: time.delta_secs(), now, yaw, pitch: look.pitch, arm: look.arm, p, alpha: view.alpha, at, soil: &soil, soar: look.soar, pet: super::fauna::scalp(sim, view.alpha), dance: super::gabber::Dance { beat: decks.beat, hard: decks.hard, on: decks.on } };
     let pose = gait.pose(&cue);
     let (kick, spread, clap, beat, face) = (pose.kick, pose.spread, pose.clap, pose.beat, pose.face);
     let moves = &pose.moves;
@@ -412,7 +413,7 @@ pub fn animate(
     *load = moves.load;
 
     for (h, _, mut v, _) in &mut bits.p6() {
-        *v = if h.0 == pose.shown { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if h.0 == pose.shown && decks.on < 0.4 { Visibility::Inherited } else { Visibility::Hidden };
     }
     for mut t in &mut bits.p3() {
         *t = pose.gun;

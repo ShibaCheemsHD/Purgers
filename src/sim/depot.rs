@@ -28,6 +28,21 @@ pub const PEAKS: f32 = -6.1;
 /// Quanto è alto l'altare su cui si nasce.
 pub const DAIS: f32 = 0.90;
 
+/// La sala da ballo, a ponente della cupola: centro e mezzo lato. La porta sta in una tribuna, in fondo a un passaggio.
+pub const CLUB: (Vec3, f32) = (Vec3::new(-32.5, 0.0, -34.0), 8.0);
+pub const DOOR: Vec3 = Vec3::new(-20.2, 0.0, -34.0);
+pub const GATE: f32 = 1.5;
+/// La pista: mezzo lato. Chi ci mette piede balla.
+pub const FLOOR: f32 = 4.2;
+/// La consolle: in fondo alla sala.
+pub const DECKS: Vec3 = Vec3::new(CLUB.0.x - 6.1, 0.0, CLUB.0.z);
+pub fn in_club(p: Vec3) -> bool {
+    p.x < DOOR.x - 1.6
+}
+pub fn on_floor(p: Vec3) -> bool {
+    (p.x - CLUB.0.x).abs() < FLOOR && (p.z - CLUB.0.z).abs() < FLOOR
+}
+
 /// Ciò che si può usare o guardare da vicino.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
@@ -82,6 +97,8 @@ pub fn confine(p: Vec3) -> Vec3 {
         rect(2.6 - AISLE, AISLE - 2.6, NAVE.0 + SKIN, NAVE.1 - SKIN),
         rect(SKIN - PORTAL, PORTAL - SKIN, NAVE.1 - 1.0, NAVE.1 + 1.4),
         rect(SKIN - TRIUMPH, TRIUMPH - SKIN, NAVE.0 - 1.8, NAVE.0 + 1.0),
+        rect(CLUB.0.x + CLUB.1 - 1.0, 0.5 - DOME.1, CLUB.0.z - GATE + SKIN, CLUB.0.z + GATE - SKIN),
+        rect(DECKS.x + 1.5, CLUB.0.x + CLUB.1 - SKIN, CLUB.0.z - CLUB.1 + SKIN, CLUB.0.z + CLUB.1 - SKIN),
     ];
     for z in BAYS {
         let w = ARCH - SKIN * 0.7;
@@ -316,7 +333,7 @@ impl World {
     pub fn depot(players: usize) -> World {
         let mut w = World::new(players);
         w.clear();
-        w.fence = Some(vec3(20.0, 0.0, 56.0));
+        w.fence = Some(vec3(42.0, 0.0, 56.0));
         w.add(FONT.0, 0.0, dais());
         w.add(stop(Stop::Rack), FRAC_PI_2, rack());
         w.add(stop(Stop::Altar), 0.0, altar());

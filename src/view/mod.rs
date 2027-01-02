@@ -19,7 +19,9 @@ mod fly;
 mod foot;
 mod forge;
 mod furnish;
+mod club;
 mod fx;
+mod gabber;
 mod gunsmith;
 mod harness;
 mod hud;
@@ -380,6 +382,7 @@ impl Plugin for ViewPlugin {
         ))
         .init_resource::<ui::Kit>()
         .init_resource::<hud::Tags>()
+        .init_resource::<gabber::Decks>()
         .init_resource::<scene::Rocks>()
         .init_resource::<hud::Chart>()
         .insert_resource(prova::style())
@@ -501,7 +504,7 @@ impl Plugin for ViewPlugin {
                 ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
                 (plunge, pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
-                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride).chain(), pace::mark::<3>).chain(),
+                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse).chain(), pace::mark::<3>).chain(),
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
                 (dent::update, pace::mark::<5>).chain(),
                 (skin::follow, pace::mark::<6>).chain(),
@@ -510,7 +513,7 @@ impl Plugin for ViewPlugin {
                 ((angel::animate, angel::split, angel::fit, tools::trail, tools::shine, fly::wake).chain(), pace::mark::<8>).chain(),
                 ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
-                (sound::play, pace::mark::<11>).chain(),
+                (gabber::spin, sound::play, pace::mark::<11>).chain(),
                 ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
             )
                 .chain(),
@@ -803,6 +806,7 @@ fn camera(
     flow: Res<Flow>,
     opts: Res<Opts>,
     fixed: Res<Time<Fixed>>,
+    decks: Res<gabber::Decks>,
     mut view: ResMut<View>,
     mut look: ResMut<Look>,
     cam: Single<(&mut Transform, &mut Projection), With<Cam>>,
@@ -818,7 +822,7 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !decks.dancing && !matches!(flow.stage, Stage::Menu);
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -837,6 +841,7 @@ fn camera(
         look.fov_kick = look.fov_kick.max(0.30);
     }
     let own = look.own * look.own * (3.0 - 2.0 * look.own);
+    look.rig.free = decks.on > 0.0;
     let mut at = look.rig.run(&view.sim, p, eye, yaw, pitch, own.max(t), opts.shake(), dt);
     // in volo la telecamera è un'altra: da una all'altra si passa scivolando
     look.soar.run(&view.sim, p, yaw, dt);
@@ -844,6 +849,13 @@ fn camera(
     if soar > 0.001 {
         let far = look.soar.chase(&view.sim, p, eye, yaw, pitch, dt);
         at = fly::clear(&view.sim, eye, at.lerp(far, soar * soar * (3.0 - 2.0 * soar) * (1.0 - t)));
+    }
+    // chi balla si vede intero, e gli si gira attorno guardando dove si vuole: il corpo resta com'era
+    if decks.on > 0.0 {
+        let (c, h) = (crate::sim::depot::CLUB.0, crate::sim::depot::CLUB.1 - 0.4);
+        let round = eye - Vec3::Y * 0.55 + rot * vec3(0.0, 0.0, 3.9);
+        let round = round.clamp(c + vec3(-h, 0.35, -h), c + vec3(h, 6.6, h));
+        at = at.lerp(round, decks.on * decks.on * (3.0 - 2.0 * decks.on));
     }
     let drop = flow.stage == Stage::Drop;
     if !drop {

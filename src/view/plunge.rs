@@ -61,7 +61,7 @@ fn hand(p: Vec3, tips: Vec3, palm: Vec3) -> Transform {
 }
 
 /// Il corpo intero girato attorno a un punto.
-fn about(f: &Frame, q: Quat, c: Vec3) -> Frame {
+pub fn about(f: &Frame, q: Quat, c: Vec3) -> Frame {
     let go = |t: Transform| at(c + q * (t.translation - c), q * t.rotation);
     Frame {
         hips: go(f.hips),

@@ -400,7 +400,7 @@ pub fn setup(
     cmd.insert_resource(Nib(inks.add(Ink { dents: super::dent::LIVE, ..default() })));
     cmd.insert_resource(Chalk(inks.add(Ink { dents: super::dent::LIVE, ..default() }), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
-    let hall = ([[0.30, 0.34, 0.44], [0.34, 0.27, 0.19], [0.20, 0.15, 0.10]], 520.0);
+    let hall = ([[0.26, 0.28, 0.40], [0.34, 0.26, 0.20], [0.22, 0.15, 0.10]], 230.0);
     let airs = (0..=NAMES.len()).map(|k| {
         let (c, v) = if k == NAMES.len() { hall } else { set(k).air };
         EnvironmentMapLight::hemispherical_gradient(&mut images, rgb(c[0]), rgb(c[1]), rgb(c[2])).with_intensity(v)

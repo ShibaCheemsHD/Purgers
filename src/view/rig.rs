@@ -48,6 +48,8 @@ const GAP: f32 = 0.25;
 #[derive(Default)]
 pub struct Rig {
     on: bool,
+    /// Il corpo non segue lo sguardo: si balla, e chi guarda gli gira attorno.
+    pub free: bool,
     /// Di quanto il corpo è girato rispetto allo sguardo.
     pub turn: f32,
     /// Gli occhi sono finiti addosso al corpo, con un muro alle spalle: non si disegna.
@@ -118,7 +120,7 @@ impl Rig {
             let way = if back { wrap(way + PI) } else { way };
             let want = way + SLANT * (1.0 - self.ride) * (1.0 - 0.5 * span(sp, WALK, RUN)) * way.cos().max(0.0);
             self.turn = wrap(self.turn + wrap(want - self.turn) * ease(8.0));
-        } else if p.limp.is_none() {
+        } else if p.limp.is_none() && !self.free {
             let far = self.turn - self.turn.clamp(SLACK.0, SLACK.1);
             self.turn -= far * ease(7.0);
         }

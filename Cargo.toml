@@ -15,6 +15,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
 rapier3d = { version = "=0.36.1", features = ["parallel"] }
 # Per le superfici già scolpite in assets/reliquie.bin. È già dentro Bevy: non aggiunge niente da scaricare.
 miniz_oxide = "0.8.9"
+symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
 
 [profile.dev]
 opt-level = 1

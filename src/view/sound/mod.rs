@@ -33,6 +33,15 @@ pub struct Desk {
     line: SyncSender<Order>,
     clips: Arc<OnceLock<Clips>>,
 }
+impl Desk {
+    /// Il brano della sala da ballo: vedi `Order::Tune`.
+    pub fn tune(&self, song: Option<Arc<super::gabber::Song>>, gain: f32, clear: f32) {
+        _ = self.line.try_send(Order::Tune { song, gain, clear });
+    }
+    pub fn seek(&self, to: f32) {
+        _ = self.line.try_send(Order::Seek(to));
+    }
+}
 /// La sorgente accesa per tutta la partita.
 #[derive(Asset, TypePath)]
 pub struct Radio(Mutex<Option<Receiver<Order>>>);

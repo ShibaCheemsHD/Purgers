@@ -62,7 +62,8 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 36] = [
+const GAME: [&str; 37] = [
+    "ballo",
     "quadretti",
     "guerra",
     "tavolo",
@@ -625,6 +626,7 @@ pub fn from_args() -> Option<Script> {
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
+        "ballo" => vec![60, 70, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135],
         "mappa" => vec![90, 120, 150, 180, 210, 240, 270, 300, 330, 400],
         "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
@@ -1890,19 +1892,33 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     if name == "arredi" {
         // il giro della cattedrale, da occhi fermi
         let (eye, to, fov) = match f {
-            ..=90 => (vec3(1.2, 1.8, 22.2), vec3(-0.6, 3.2, 11.0), 1.25),
-            ..=100 => (vec3(0.0, 1.0, 21.5), vec3(0.0, 9.0, 16.6), 1.35),
-            ..=110 => (vec3(0.0, 1.7, 10.2), vec3(0.0, 3.0, -8.0), 1.25),
-            ..=120 => (vec3(2.6, 1.7, 4.2), vec3(-7.0, 1.9, 0.6), 1.15),
-            ..=130 => (vec3(-3.4, 1.7, 4.6), vec3(7.2, 1.8, 0.0), 1.15),
-            ..=140 => (vec3(2.0, 1.7, 9.0), vec3(8.0, 1.5, 6.9), 1.0),
-            ..=150 => (vec3(0.0, 1.9, -6.6), vec3(0.0, 2.6, -24.0), 1.30),
-            ..=160 => (vec3(8.6, 1.9, -12.6), vec3(-3.0, 0.4, -25.0), 1.25),
-            ..=170 => (vec3(0.0, 1.5, -12.5), vec3(0.0, 20.0, -23.5), 1.45),
-            ..=180 => (vec3(0.0, 9.0, -11.0), vec3(0.0, -1.0, -23.0), 1.20),
-            _ => (vec3(0.0, 1.7, -8.0), vec3(0.0, 3.6, 11.0), 1.25),
+            ..=90 => (vec3(1.6, 1.7, 32.0), vec3(-1.0, 6.4, 15.0), 1.30),
+            ..=100 => (vec3(0.0, 1.2, 31.0), vec3(0.0, 15.5, 23.0), 1.40),
+            ..=110 => (vec3(0.0, 1.7, 14.2), vec3(0.0, 6.4, -14.0), 1.35),
+            ..=120 => (vec3(4.6, 1.7, 5.6), vec3(-9.0, 3.4, -0.4), 1.20),
+            ..=130 => (vec3(-4.8, 1.7, 6.6), vec3(9.0, 3.4, 0.0), 1.20),
+            ..=140 => (vec3(2.4, 1.7, 0.6), vec3(6.4, 4.6, 4.8), 1.15),
+            ..=150 => (vec3(0.0, 1.8, -11.0), vec3(0.0, 8.0, -36.0), 1.35),
+            ..=160 => (vec3(13.0, 1.8, -21.5), vec3(-6.0, 5.0, -40.0), 1.35),
+            ..=170 => (vec3(0.0, 1.5, -22.0), vec3(0.0, 36.0, -36.5), 1.60),
+            ..=180 => (vec3(0.0, 15.2, -17.5), vec3(0.0, 0.0, -37.0), 1.25),
+            _ => (vec3(0.0, 1.7, -13.0), vec3(0.0, 7.4, 14.0), 1.35),
         };
         l.fixed = still(eye, to, fov);
+        return;
+    }
+    if name == "ballo" {
+        // la sala da ballo: si entra dalla porta, si arriva in pista, e gli si gira attorno
+        use crate::sim::depot::{CLUB, DOOR};
+        if f == 2 || f == 60 {
+            let p = if f == 2 { DOOR + Vec3::X * 7.5 } else { CLUB.0 + Vec3::X * 6.5 };
+            let w = &mut v.sim.players[0];
+            (w.pos, w.prev) = (p, p);
+        }
+        let t = f.saturating_sub(75) as f32 / 60.0;
+        l.yaw = std::f32::consts::FRAC_PI_2 + 2.75 * super::motion::span(t, 1.5, 5.5) + 0.5 * super::motion::span(t, 8.0, 13.0);
+        l.pitch = if f < 60 { 0.16 } else { -0.10 - 0.08 * super::motion::span(t, 2.0, 5.0) };
+        l.cmd.mv.y = if (62..118).contains(&f) { 1.0 } else { 0.0 };
         return;
     }
     if name == "mappa" {
@@ -1993,14 +2009,14 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             (w.pos, w.prev) = (p, p);
         };
         match f {
-            91 => put(v, vec3(-4.6, 0.0, 1.25)),
+            91 => put(v, vec3(-9.4, 0.0, 1.25)),
             92..=120 => l.yaw = 1.5,
-            121 => put(v, vec3(4.4, 0.0, 1.25)),
+            121 => put(v, vec3(8.6, 0.0, 1.25)),
             122..=150 => l.yaw = -1.5,
-            151 => put(v, vec3(0.0, 0.0, -6.0)),
-            181 => put(v, vec3(2.0, 0.0, -18.0)),
+            151 => put(v, vec3(0.0, 0.0, -10.0)),
+            181 => put(v, vec3(3.0, 0.0, -28.0)),
             182..=210 => (l.yaw, l.pitch) = (0.5, -0.7),
-            211 => put(v, vec3(0.0, 0.0, -12.0)),
+            211 => put(v, vec3(0.0, 0.0, -20.0)),
             212.. => l.pitch = 0.5,
             _ => {}
         }

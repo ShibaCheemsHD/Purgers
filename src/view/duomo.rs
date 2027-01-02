@@ -1,7 +1,7 @@
 //! I muri della cattedrale: marmi bianchi, verdi e rosa, archi a tutto sesto, volte e cupola a spicchi come nella Firenze
 //! di Brunelleschi. Le misure stanno in `sim::depot`, che tiene chi cammina dentro; qui c'è solo ciò che si vede.
 use super::smith::Smith;
-use crate::sim::depot::{AISLE, ARCH, BASIN, BAYS, DAIS, DEEP, DOME, FONT, NAVE, PORTAL, STEPS, TRIUMPH, octagon, tread};
+use crate::sim::depot::{AISLE, ARCH, BASIN, BAYS, DAIS, DEEP, DOME, FONT, NAVE, GATE, PORTAL, STEPS, TRIUMPH, octagon, tread};
 use crate::sim::voxel::{hash3, mat};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -19,14 +19,14 @@ const CHAPEL: f32 = 5.4;
 const WALKWAY: f32 = 10.2;
 pub const VAULT: f32 = 17.6;
 const TRIUMPH_UP: f32 = 9.4;
-const PORTAL_UP: f32 = 5.0;
+const PORTAL_UP: f32 = 4.2;
 /// Quanto è fonda la vasca della mappa.
 pub const DEPTH: f32 = 4.4;
 /// Quanto è slanciata la cupola grande.
 const QUINT: f32 = 1.6;
 
 /// Un muro: si lavora con x lungo il muro, y in su, z verso la stanza. `n` guarda la stanza.
-fn wall(c: Vec3, n: Vec3) -> Transform {
+pub fn wall(c: Vec3, n: Vec3) -> Transform {
     Transform::from_translation(c).with_rotation(Quat::from_mat3(&Mat3::from_cols(Vec3::Y.cross(n), Vec3::Y, n)))
 }
 /// Il lato `k` di una sala ottagonale; lo zero guarda a sud, il quarto a nord.
@@ -35,18 +35,18 @@ fn side(room: (Vec3, f32), k: usize) -> Transform {
     let out = vec3(t.sin(), 0.0, t.cos());
     wall(room.0 + out * room.1, -out)
 }
-fn rect(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, m: u8) {
+pub fn rect(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, m: u8) {
     if x1 - x0 > 1e-3 && y1 - y0 > 1e-3 {
         s.flat(&[vec3(x0, y0, z), vec3(x1, y0, z), vec3(x1, y1, z), vec3(x0, y1, z)], Vec3::Z, m);
     }
 }
 /// Una scatola dai suoi confini, che sporge dal muro fino a `z`.
-fn block(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, e: f32, m: u8) {
+pub fn block(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, e: f32, m: u8) {
     let back = -0.02;
     s.bx(vec3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z + back) * 0.5), vec3((x1 - x0) * 0.5, (y1 - y0) * 0.5, (z - back) * 0.5), e, m);
 }
 /// Specchiatura: una cornice sottile incastonata nel marmo, e volendo un campo di un altro colore.
-fn inlay(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, w: f32, frame: u8, field: Option<u8>) {
+pub fn inlay(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, w: f32, frame: u8, field: Option<u8>) {
     let z = 0.012;
     block(s, x0, x1, y0, y0 + w, z, 0.0, frame);
     block(s, x0, x1, y1 - w, y1, z, 0.0, frame);
@@ -58,7 +58,7 @@ fn inlay(s: &mut Smith, x0: f32, x1: f32, y0: f32, y1: f32, w: f32, frame: u8, f
     }
 }
 /// Archivolto: conci alternati tra due raggi, sporgenti fino a `z`.
-fn voussoirs(s: &mut Smith, c: Vec2, r: (f32, f32), z: (f32, f32), n: usize, m: [u8; 2]) {
+pub fn voussoirs(s: &mut Smith, c: Vec2, r: (f32, f32), z: (f32, f32), n: usize, m: [u8; 2]) {
     for k in 0..n {
         let at = |k: f32, r: f32| c + Vec2::from_angle(k / n as f32 * PI) * r;
         let (a, b) = (k as f32, k as f32 + 1.0);
@@ -67,7 +67,7 @@ fn voussoirs(s: &mut Smith, c: Vec2, r: (f32, f32), z: (f32, f32), n: usize, m: 
     }
 }
 /// Il muro attorno a un arco: dal piede a `high`, tra `-half` e `half`, con l'intradosso fondo `deep`.
-fn arched(s: &mut Smith, half: f32, high: f32, r: f32, up: f32, deep: f32, m: u8) {
+pub fn arched(s: &mut Smith, half: f32, high: f32, r: f32, up: f32, deep: f32, m: u8) {
     const N: usize = 20;
     for x in [-1.0f32, 1.0] {
         let (a, b) = if x < 0.0 { (-half, -r) } else { (r, half) };
@@ -115,7 +115,7 @@ fn window(s: &mut Smith, x: f32, foot: f32, up: f32, r: f32) {
     block(s, x - r - 0.38, x + r + 0.38, foot - 0.16, foot, 0.26, 0.02, mat::MARBLE);
 }
 /// Lesena scanalata col suo capitello dorato.
-fn pilaster(s: &mut Smith, x: f32, half: f32, y0: f32, y1: f32, out: f32, m: u8) {
+pub fn pilaster(s: &mut Smith, x: f32, half: f32, y0: f32, y1: f32, out: f32, m: u8) {
     block(s, x - half - 0.07, x + half + 0.07, y0, y0 + 0.16, out + 0.08, 0.02, mat::MARBLE);
     block(s, x - half - 0.04, x + half + 0.04, y0 + 0.16, y0 + 0.26, out + 0.05, 0.03, mat::MARBLE);
     let cap = half * 1.9;
@@ -233,7 +233,7 @@ fn column(s: &mut Smith, c: Vec3, r: f32, high: f32, m: u8) {
     s.bx(c + Vec3::Y * (high - 0.07), vec3(r * 1.35, 0.07, r * 1.35), 0.01, mat::MARBLE);
 }
 /// Stella dorata a otto punte, piatta: due quadrati.
-fn star(s: &mut Smith, c: Vec3, n: Vec3, r: f32, m: u8) {
+pub fn star(s: &mut Smith, c: Vec3, n: Vec3, r: f32, m: u8) {
     let u = n.any_orthonormal_vector();
     let v = n.cross(u);
     for (k, r, z) in [(0.0, r, 0.0), (0.125, r * 0.72, 0.004)] {
@@ -756,6 +756,21 @@ fn crossing(s: &mut Smith) {
                     }
                 }
                 s.within(Transform::from_xyz(0.0, 0.0, -1.1), |s| {
+                    if k == 6 {
+                        // la porta della sala da ballo, coi due angoli di colonne
+                        arched(s, r, up + r, GATE, 2.6, 4.6, mat::MARBLE);
+                        voussoirs(s, vec2(0.0, 2.6), (GATE, GATE + 0.42), (-0.02, 0.16), 19, [mat::MARBLE, mat::VERDE]);
+                        for x in [-1.0f32, 1.0] {
+                            column(s, vec3(x * 2.15, 0.0, 0.42), 0.24, 4.2, mat::VERDE);
+                            column(s, vec3(x * 4.3, 0.0, 0.42), 0.24, 4.2, mat::VERDE);
+                            let (a, b) = (x * 2.6, x * 3.9);
+                            inlay(s, a.min(b), a.max(b), 0.7, 3.7, 0.10, mat::VERDE, Some(mat::ROSA));
+                            block(s, (x * 1.85).min(x * r), (x * 1.85).max(x * r), 4.15, 4.35, 0.62, 0.02, mat::MARBLE);
+                        }
+                        disc(s, vec3(0.0, 8.7, 0.03), 1.1, mat::PANE);
+                        rose(s, vec3(0.0, 8.7, 0.03), 1.1);
+                        return;
+                    }
                     rect(s, -r, r, 0.0, up + r, 0.0, mat::MARBLE);
                     block(s, -r, r, 0.0, 0.6, 0.2, 0.03, mat::VERDE);
                     if k == 4 {
@@ -978,13 +993,12 @@ pub fn plinth(s: &mut Smith, at: Vec3) {
 pub const PLINTHS: [Vec3; 3] = [Vec3::new(12.5, 0.0, BAYS[0]), Vec3::new(12.5, 0.0, BAYS[0] + 2.2), Vec3::new(12.5, 0.0, BAYS[0] - 2.2)];
 
 /// Un angelo di marmo alto cinque metri, le mani sulla spada piantata: è l'armatura di chi gioca, scolpita in pietra.
-fn colossus() -> Mesh {
+fn figure(hands: [Vec3; 2]) -> Mesh {
     use super::angel::{LIMBS, Limb::*, seat};
     use super::suit;
-    let arm = |x: f32| {
+    let arm = |x: f32, hand: Vec3| {
         // due ossa dalla spalla alle mani giunte sul pomo
         let root = (suit::SHOULDER + Vec3::Y * suit::WAIST) * vec3(x, 1.0, 1.0);
-        let hand = vec3(0.07 * x, 1.17, -0.47);
         let (a, b) = suit::ARM;
         let d = (hand - root).clamp_length_max(a + b - 0.01);
         let along = (d.length_squared() + a * a - b * b) / (2.0 * d.length());
@@ -997,7 +1011,7 @@ fn colossus() -> Mesh {
         };
         [aim(root, elbow), aim(elbow, root + d), Transform::from_translation(root + d).with_rotation(Quat::from_rotation_x(0.5))]
     };
-    let arms = [arm(1.0), arm(-1.0)];
+    let arms = [arm(1.0, hands[0]), arm(-1.0, hands[1])];
     let body = Vec3::Y * suit::WAIST;
     let hips = Vec3::Y * (suit::WAIST - suit::PELVIS);
     let (leg, shin) = suit::LEG;
@@ -1034,6 +1048,54 @@ fn colossus() -> Mesh {
             None => all = Some(m),
         }
     }
+    // la testa: un elmo liscio con la croce in rilievo, come nell'affresco
+    let mut s = Smith::default();
+    let c = vec3(0.0, 1.98, -0.05);
+    let shape = [(0.0, -0.20), (0.07, -0.19), (0.125, -0.10), (0.150, 0.03), (0.140, 0.12), (0.095, 0.20), (0.0, 0.23)];
+    s.turn(c, &shape.map(Vec2::from), (0.0, TAU), 28, false, 0.0, mat::MARBLE);
+    s.bx(c + vec3(0.0, 0.035, -0.128), vec3(0.100, 0.020, 0.030), 0.006, mat::MARBLE);
+    s.bx(c + vec3(0.0, -0.05, -0.128), vec3(0.020, 0.105, 0.032), 0.006, mat::MARBLE);
+    s.rod(c - Vec3::Y * 0.34, c - Vec3::Y * 0.10, 0.085, 18, mat::MARBLE);
+    let mut out = all.unwrap();
+    _ = out.merge(&s.done());
+    out
+}
+/// Tutta la forma di una materia sola, qualunque cosa fosse.
+fn cast(mut out: Mesh, m: u8) -> Mesh {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) = out.attribute_mut(Mesh::ATTRIBUTE_COLOR) {
+        let id = super::mesh::id(m);
+        c.iter_mut().for_each(|c| *c = [id, 0.0, 0.0, c[3]]);
+    }
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(w)) = out.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        w.iter_mut().for_each(|w| *w = [0.0; 2]);
+    }
+    out
+}
+/// Chi mette i dischi nella sala da ballo: un angelo d'oro, le mani sui due piatti, le ali larghe.
+pub fn dj() -> Mesh {
+    let mut all = cast(figure([vec3(0.52, 1.02, -0.52), vec3(-0.52, 1.02, -0.52)]), mat::GILT);
+    let mut s = Smith::default();
+    for x in [-1.0f32, 1.0] {
+        for (row, n, long, w) in [(0, 9, 1.25, 0.10), (1, 7, 0.75, 0.095)] {
+            for k in 0..n {
+                let u = k as f32 / (n - 1) as f32;
+                let root = vec3(x * (0.18 + 0.85 * u), 1.62 + 0.55 * u, 0.30 + 0.04 * row as f32);
+                let d = Quat::from_rotation_z(-x * (1.25 * (1.0 - u) + 0.15)) * Vec3::Y * vec3(1.0, 1.0, 1.0);
+                let d = vec3(d.x.abs() * x, d.y * (2.0 * u - 1.0).max(-0.7), 0.05).normalize();
+                let tip = root + d * long * (0.7 + 0.4 * u);
+                s.blade(&[(root, w * 0.5), (root.lerp(tip, 0.3), w), (root.lerp(tip, 0.8), w), (tip, 0.005)], Vec3::Z, 0.03, mat::MARBLE);
+            }
+        }
+        // le cuffie
+        s.rod(vec3(x * 0.145, 1.99, -0.05), vec3(x * 0.20, 1.99, -0.05), 0.075, 18, mat::DARK);
+    }
+    s.wire(&(0..=10).map(|k| vec3(0.0, 1.99, -0.05) + (Vec2::from_angle(k as f32 / 10.0 * PI) * vec2(0.175, 0.245)).extend(0.0)).collect::<Vec<_>>(), 0.018, 8, mat::DARK);
+    _ = all.merge(&s.done());
+    all
+}
+/// Le mani sulla spada piantata.
+fn colossus() -> Mesh {
+    let mut out = figure([vec3(0.07, 1.17, -0.47), vec3(-0.07, 1.17, -0.47)]);
     let mut s = Smith::default();
     // lo spadone piantato
     let m = mat::MARBLE;
@@ -1053,17 +1115,8 @@ fn colossus() -> Mesh {
             }
         }
     }
-    let mut out = all.unwrap();
     _ = out.merge(&s.done());
-    // tutto di marmo, qualunque cosa fosse
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) = out.attribute_mut(Mesh::ATTRIBUTE_COLOR) {
-        let id = super::mesh::id(m);
-        c.iter_mut().for_each(|c| *c = [id, 0.0, 0.0, c[3]]);
-    }
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(w)) = out.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
-        w.iter_mut().for_each(|w| *w = [0.0; 2]);
-    }
-    out
+    cast(out, m)
 }
 /// Le statue già al loro posto: quattro in navata, e due più grandi che guardano la mappa.
 pub fn statues() -> Mesh {

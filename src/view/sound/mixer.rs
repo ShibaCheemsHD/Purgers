@@ -4,6 +4,9 @@
 //! abbassa per un attimo tutto il resto, la stanza rimanda i colpi forti, e in cima un limitatore tiene tutto sotto
 //! controllo anche quando esplode mezzo cantiere.
 use super::bank::{Clip, RATE};
+use super::super::gabber::Song;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 
 /// Voci insieme; oltre, la più debole lascia il posto.
@@ -19,6 +22,10 @@ pub enum Order {
         pan: f32,
         speed: f32,
     },
+    /// Il brano della sala da ballo: uno nuovo, oppure solo quanto si sente e quanto è limpido (0 = attraverso il muro).
+    Tune { song: Option<Arc<Song>>, gain: f32, clear: f32 },
+    /// Salta a questo secondo del brano.
+    Seek(f32),
     /// Volume generale.
     Master(f32),
     /// Tace tutto: si cambia mondo.
@@ -57,6 +64,15 @@ struct Voice {
     /// Quanto ne resta: scende a zero in pochi millesimi per chi ha ceduto il posto.
     left: f32,
     leaving: bool,
+}
+/// Il brano che gira: va avanti anche quando non si sente, come un disco vero.
+struct Tune {
+    song: Arc<Song>,
+    pos: f64,
+    /// Volume e limpidezza, adesso e dove vanno.
+    now: [f32; 2],
+    want: [f32; 2],
+    low: [[f32; 2]; 2],
 }
 struct Hum {
     key: u8,
@@ -128,6 +144,7 @@ pub struct Mixer {
     /// In attesa del loro momento: fotogrammi che mancano.
     late: Vec<(i64, Play)>,
     hums: Vec<Hum>,
+    tune: Option<Tune>,
     room: Room,
     /// Quanto sono abbassati gli altri adesso.
     duck: f32,
@@ -162,6 +179,7 @@ impl Mixer {
             voices: Vec::with_capacity(MOST),
             late: vec![],
             hums: vec![],
+            tune: None,
             room: Room::new(),
             duck: 0.0,
             dip: 0.0,
@@ -214,6 +232,17 @@ impl Mixer {
                         (h.want, h.speed) = (want, speed);
                     } else if gain > 0.0 {
                         self.hums.push(Hum { key, clip, pos: 0.0, speed, now: [0.0; 2], want });
+                    }
+                }
+                Order::Tune { song: Some(song), gain, clear } => self.tune = Some(Tune { song, pos: 0.0, now: [0.0, clear], want: [gain, clear], low: [[0.0; 2]; 2] }),
+                Order::Tune { song: None, gain, clear } => {
+                    if let Some(t) = &mut self.tune {
+                        t.want = [gain, clear];
+                    }
+                }
+                Order::Seek(s) => {
+                    if let Some(t) = &mut self.tune {
+                        t.pos = (s * t.song.rate) as f64;
                     }
                 }
                 Order::Master(v) => self.master = v,
@@ -271,6 +300,27 @@ impl Mixer {
             for c in 0..2 {
                 h.now[c] += (h.want[c] - h.now[c]) * 0.0004;
                 out[c] += x * h.now[c];
+            }
+        }
+        if let Some(t) = &mut self.tune {
+            for k in 0..2 {
+                t.now[k] += (t.want[k] - t.now[k]) * 0.00025;
+            }
+            let (i, f) = (t.pos as usize, t.pos.fract() as f32);
+            if let (Some(a), Some(b)) = (t.song.pcm.get(i), t.song.pcm.get(i + 1)) {
+                // un passabasso che si apre quando si entra
+                let k = (t.now[1] * t.now[1]).max(0.018);
+                for c in 0..2 {
+                    let x = (a[c] as f32 + (b[c] as f32 - a[c] as f32) * f) / 32768.0;
+                    t.low[c][0] += (x - t.low[c][0]) * k;
+                    t.low[c][1] += (t.low[c][0] - t.low[c][1]) * k;
+                    out[c] += t.low[c][1] * t.now[0] * 0.62;
+                }
+                t.pos += (t.song.rate / RATE) as f64;
+                t.song.at.store(t.pos as u64, Ordering::Relaxed);
+            }
+            if t.now[0] < 1e-4 && t.want[0] <= 0.0 && t.pos as usize >= t.song.pcm.len() {
+                self.tune = None;
             }
         }
         let far = self.room.run(send);

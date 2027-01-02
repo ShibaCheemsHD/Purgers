@@ -1451,25 +1451,75 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
 
         if (ids[k] >= 79u && ids[k] <= 84u) {
-            // la cattedrale: marmo lucido con le vene, e volte a mosaico
-            let q = select(select(p.xy, p.zy, w.x > w.z), p.xz, w.y > max(w.x, w.z));
+            // la cattedrale: pietra di secoli, tenuta bene ma vissuta. Chi sta cento metri sopra è una statua: un blocco solo
+            let carved = p.y > 90.0;
+            let up = select(p.y, p.y - 100.0, carved);
+            let lies = w.y > max(w.x, w.z);
+            let q = select(select(vec2<f32>(p.x, up), vec2<f32>(p.z, up), w.x > w.z), p.xz, lies);
             let away = distance(in.world_position.xyz, view.world_position);
-            t.push *= 0.15;
-            c = r.color.rgb * mix(0.90, 1.08, noise(q * 1.1 + 7.0));
+            let near = 1.0 - smoothstep(14.0, 46.0, away);
+            t.push *= 0.25;
+            let broad = noise(q * 0.42 + 7.0);
+            c = r.color.rgb * mix(0.74, 1.12, broad);
             if (ids[k] <= 81u) {
                 let bent = q * 0.9 + 1.5 * vec2<f32>(noise(q * 0.8 + 11.0), noise(q * 0.8 + 47.0)) + 0.35 * noise(q * 3.7);
                 let big = abs(noise(bent + vec2<f32>(bent.y * 0.7, 0.0)) * 2.0 - 1.0);
-                let thin = abs(noise(bent * 2.9 + 31.0) * 2.0 - 1.0);
                 let edge = 0.03 + away * 0.0035;
-                let vein = (1.0 - smoothstep(0.0, edge * 2.6, big)) * 0.75 + (1.0 - smoothstep(0.0, edge * 2.0, thin)) * 0.30;
-                let ink = select(select(vec3<f32>(0.70, 0.62, 0.56), vec3<f32>(0.34, 0.46, 0.38), ids[k] == 80u), vec3<f32>(0.34, 0.35, 0.38), ids[k] == 79u);
-                c = mix(c, ink, vein * select(0.30, 0.50, ids[k] == 79u) * (1.0 - smoothstep(18.0, 45.0, away)));
-            } else if (p.y > 6.7 && ids[k] != 83u) {
-                // tessere: ognuna girata a modo suo, così l'oro non brilla tutto insieme
-                let cell = q * 15.0;
+                let vein = (1.0 - smoothstep(0.0, edge * 2.6, big)) * 0.75;
+                let ink = select(select(vec3<f32>(0.70, 0.62, 0.56), vec3<f32>(0.34, 0.46, 0.38), ids[k] == 80u), vec3<f32>(0.34, 0.31, 0.28), ids[k] == 79u);
+                c = mix(c, ink, vein * select(0.26, 0.42, ids[k] == 79u) * near);
+                if (ids[k] == 79u && !carved && !lies) {
+                    // conci posati a mano: ognuno di una cava diversa, le fughe scure e mai uguali
+                    let row = floor(q.y / 0.62);
+                    let wide = 1.15 + 0.5 * hash(vec2<f32>(row, 3.0));
+                    let along = q.x / wide + 0.5 * (row - 2.0 * floor(row * 0.5)) + hash(vec2<f32>(row, 9.0));
+                    let one = hash(vec2<f32>(floor(along), row));
+                    let two = hash(vec2<f32>(floor(along) + 31.0, row));
+                    c *= mix(0.80, 1.10, one) * mix(vec3<f32>(1.05, 0.98, 0.88), vec3<f32>(0.95, 1.0, 1.04), two);
+                    let fx = min(fract(along), 1.0 - fract(along)) * wide;
+                    let fy = min(fract(q.y / 0.62), 1.0 - fract(q.y / 0.62)) * 0.62;
+                    let thick = 0.007 + 0.014 * noise(q * 5.0) + away * 0.0011;
+                    let joint = 1.0 - smoothstep(thick * 0.5, thick, min(fx, fy));
+                    c *= mix(1.0, 0.46, joint * mix(0.35, 1.0, near));
+                }
+                // crepe rade, che corrono storte
+                let crack = abs(noise(q * 0.75 + 2.2 * vec2<f32>(noise(q * 1.9), noise(q * 1.9 + 77.0)) + 130.0) * 2.0 - 1.0);
+                let broken = smoothstep(0.60, 0.72, noise(q * 0.23 + 210.0));
+                c *= mix(1.0, 0.40, (1.0 - smoothstep(0.006 + away * 0.0010, 0.016 + away * 0.0022, crack)) * broken * near);
+                // spigoli e facce sbrecciate
+                let chip = smoothstep(0.73, 0.77, noise(q * 3.1 + 55.0)) * smoothstep(0.55, 0.70, noise(q * 0.9 + 15.0));
+                c *= mix(1.0, 0.74, chip * near);
+                ro = mix(ro, 0.85, max(chip, broad * 0.35));
+            } else if (p.y > 13.2 && ids[k] != 83u) {
+                // tessere: ognuna girata a modo suo, così l'oro non brilla tutto insieme, e qualcuna è caduta
+                let cell = q * 9.0;
                 let gap = min(fract(cell.x), fract(cell.y));
-                let near = 1.0 - smoothstep(7.0, 22.0, away);
-                c *= mix(1.0, (0.62 + 0.75 * hash(floor(cell))) * mix(0.55, 1.0, smoothstep(0.04, 0.12, gap)), near);
+                let close = 1.0 - smoothstep(9.0, 30.0, away);
+                c *= mix(1.0, (0.58 + 0.80 * hash(floor(cell))) * mix(0.50, 1.0, smoothstep(0.05, 0.14, gap)), close);
+                let lost = smoothstep(0.70, 0.73, noise(q * 0.8 + 90.0) * 0.8 + 0.2 * hash(floor(cell)));
+                c = mix(c, vec3<f32>(0.20, 0.16, 0.12), lost * 0.85);
+                ro = mix(ro, 0.9, lost);
+            }
+            if (ids[k] == 82u) {
+                // l'oro si è annerito dove nessuno lo tocca
+                let dull = smoothstep(0.38, 0.72, noise(q * 2.3 + 20.0) * 0.6 + noise(q * 8.0) * 0.4);
+                c *= mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.36, 0.32), dull * 0.85);
+                ro = mix(ro, 0.75, dull);
+            }
+            if (ids[k] != 83u) {
+                if (lies) {
+                    // il pavimento: lucido e chiaro dove sono passati tutti, scuro di cera e polvere ai lati
+                    let path = 1.0 - smoothstep(0.8, 4.5, abs(p.x) + 1.6 * (noise(q * 0.5 + 60.0) - 0.5));
+                    c *= mix(0.60, 1.05, path * 0.7 + 0.3 * noise(q * 1.4 + 33.0));
+                    ro = mix(0.72, 0.20, path * 0.8);
+                } else {
+                    // colature sotto le cornici, umido in basso, fumo di candele in alto
+                    let run = noise(vec2<f32>(q.x * 3.4, q.y * 0.22 + 5.0)) * 0.65 + noise(vec2<f32>(q.x * 9.0, q.y * 0.35)) * 0.35;
+                    let drip = smoothstep(0.50, 0.74, run) * smoothstep(0.30, 0.62, noise(q * 0.30 + 140.0));
+                    let damp = (1.0 - smoothstep(0.1, 1.9 + 1.2 * broad, up)) * 0.45;
+                    let smoke = smoothstep(6.0, 21.0, up + 7.0 * (noise(q * 0.35 + 300.0) - 0.5)) * 0.42;
+                    c *= mix(vec3<f32>(1.0), vec3<f32>(0.44, 0.38, 0.32), clamp(drip * 0.62 + damp + smoke, 0.0, 0.85));
+                }
             }
         }
         if (ids[k] != STONE && ids[k] != GROUND && !dressed[k] && !(ids[k] >= 79u && ids[k] <= 84u)) {

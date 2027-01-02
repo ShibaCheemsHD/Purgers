@@ -1306,7 +1306,7 @@ mod tests {
             world.step(&[i]);
             let p = &world.players[0];
             let (soil, now) = (|_: Vec3| 0.0, n as f32 * DT);
-            let pose = gait.pose(&motion::Cue { dt: DT, now, yaw: 0.0, pitch: 0.0, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: Default::default(), pet: None });
+            let pose = gait.pose(&motion::Cue { dt: DT, now, yaw: 0.0, pitch: 0.0, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: Default::default(), pet: None, dance: Default::default() });
             let o = own.see(&Cue { dt: DT, now, on: true, pitch: 0.0, yaw: 0.0, aim, p, pose: &pose, pet: None, mend: mend(n) });
             see(n, p, &o);
         }

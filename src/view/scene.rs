@@ -50,6 +50,7 @@ pub fn dress(
     mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
     mut glass: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<Scene>>,
     mut epoch: Local<Option<u32>>,
 ) {
@@ -62,19 +63,20 @@ pub fn dress(
     let sim = &view.sim;
     let mut lamps = vec![];
     if sim.fence.is_some() {
-        cathedral(&mut cmd, &mut meshes, &mut beams, &mats);
+        cathedral(&mut cmd, &mut meshes, &mut beams, &mut plain, &mut images, &mats);
         // il vetro su cui si cammina: appena un velo, che prende la luce
         let pane = glass.add(StandardMaterial {
-            base_color: Color::srgba(0.80, 0.92, 1.0, 0.055),
-            perceptual_roughness: 0.05,
-            reflectance: 0.6,
+            base_color: Color::srgba(0.80, 0.92, 1.0, 0.030),
+            perceptual_roughness: 0.25,
+            reflectance: 0.3,
             alpha_mode: AlphaMode::Blend,
             ..default()
         });
         let size = depot::BASIN * 2.0;
         cmd.spawn((Scene, Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))), MeshMaterial3d(pane), NotShadowCaster, Transform::from_translation(DOME.0 - Vec3::Y * 0.01)));
         // il raggio che fa gli angeli: la luce più forte di tutte cade sull'altare
-        lamps.push(lamp(FONT.0 + Vec3::Y * 12.6, FONT.0, WARM, 60.0e6, true));
+        let high = duomo::FONT_WALL + 11.5;
+        lamps.push(lamp(FONT.0 + Vec3::Y * high, FONT.0, WARM, 150.0e6, true));
     } else if let Some(s) = &sim.shift {
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
@@ -216,16 +218,37 @@ fn letters(word: &str) -> Vec<(Vec2, Vec2)> {
     out
 }
 
+/// Uno spicchio della cupola, col suo costolone.
+#[derive(Component)]
+pub struct Petal(pub usize);
+
 /// La cattedrale: i muri di `duomo.rs`, gli arredi, l'insegna sopra il portale e le luci.
-fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, mats: &Mats) {
+fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, images: &mut Assets<Image>, mats: &Mats) {
     let skin = MeshMaterial3d(mats.0.clone());
-    for m in duomo::all() {
+    for m in duomo::all().into_iter().chain([duomo::crown()]) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), Transform::default()));
     }
+    // le statue stanno cento metri sopra nella loro forma: così la pietra sa di essere un blocco solo, senza fughe
+    let raised = duomo::statues().translated_by(Vec3::Y * 100.0);
+    cmd.spawn((Scene, Mesh3d(meshes.add(raised)), skin.clone(), Transform::from_xyz(0.0, -100.0, 0.0)));
+    // la cupola: otto spicchi con l'affresco, ognuno per conto suo perché alla partenza si aprono
+    let wall = plain.add(super::skin::veil(StandardMaterial {
+        base_color_texture: Some(images.add(super::ui::painting(include_bytes!("../../assets/affresco.png"), false))),
+        perceptual_roughness: 0.95,
+        reflectance: 0.1,
+        cull_mode: None,
+        double_sided: true,
+        ..default()
+    }));
+    for k in 0..8 {
+        let [sheet, rib] = duomo::petal(k);
+        cmd.spawn((Scene, Petal(k), Mesh3d(meshes.add(sheet)), MeshMaterial3d(wall.clone()), Transform::default()));
+        cmd.spawn((Scene, Petal(k), Mesh3d(meshes.add(rib)), skin.clone(), Transform::default()));
+    }
     // l'insegna, sopra il portale del battistero
-    let size = 0.50;
+    let size = 0.62;
     let wide = (6.0 * 1.22 + 0.8) * size;
-    let from = vec3(-wide * 0.5, 4.92, FONT.0.z - FONT.1 + 0.16);
+    let from = vec3(-wide * 0.5, 8.86, FONT.0.z - FONT.1 + 1.24);
     let shine: Vec<Pole> = letters("PURGERS")
         .iter()
         .map(|(a, b)| {
@@ -237,27 +260,47 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     // senza tratto nero: su righe così sottili coprirebbe la luce
     let neon = Mesh3d(meshes.add(mesh::poles(&shine)));
     cmd.spawn((Scene, style::Bare, neon, skin.clone(), NotShadowCaster, Transform::default()));
-    // le luci che riempiono: candele in basso, il giorno dalle finestre e dalle volte
-    let (candle, day, blue) = (vec3(1.0, 0.72, 0.42), vec3(1.0, 0.90, 0.74), vec3(0.70, 0.82, 1.0));
+    // penombra: poche candele in basso, il giorno solo dove una finestra lo lascia entrare
+    let (candle, day, blue) = (vec3(1.0, 0.58, 0.26), vec3(1.0, 0.86, 0.64), vec3(0.62, 0.76, 1.0));
     let mut glow = |at: Vec3, c: Vec3, power: f32, range: f32| {
-        let light = PointLight { color: Color::linear_rgb(c.x, c.y, c.z), intensity: power, range, ..default() };
+        let light = PointLight { color: Color::linear_rgb(c.x, c.y, c.z), intensity: power, range, radius: 0.1, ..default() };
         cmd.spawn((Scene, light, Transform::from_translation(at)));
     };
     for x in [-1.0, 1.0] {
-        glow(FONT.0 + vec3(x * 3.4, 2.6, 0.6), candle, 380_000.0, 9.0);
+        glow(FONT.0 + vec3(x * 5.6, 2.4, 0.8), candle, 900_000.0, 10.0);
     }
-    glow(FONT.0 + Vec3::Y * 8.4, day, 620_000.0, 14.0);
+    // i mosaici del battistero: un lume in alto, nascosto dal lampadario
+    glow(FONT.0 + Vec3::Y * 12.2, day, 9_000_000.0, 19.0);
     for z in BAYS {
-        glow(vec3(0.0, 7.4, z), day, 560_000.0, 13.0);
+        glow(vec3(0.0, 6.9, z), candle, 1_500_000.0, 15.0);
         for x in [-1.0, 1.0] {
-            glow(vec3(x * 6.6, 3.9, z), candle, 560_000.0, 6.5);
+            glow(vec3(x * 10.6, 3.6, z), candle, 1_300_000.0, 9.0);
         }
     }
     for k in 0..4 {
         let t = (k as f32 + 0.5) * FRAC_PI_2;
-        glow(DOME.0 + vec3(t.sin() * 8.0, 7.0, t.cos() * 8.0), day, 1_100_000.0, 20.0);
+        glow(DOME.0 + vec3(t.sin() * 14.5, 4.0, t.cos() * 14.5), candle, 2_600_000.0, 16.0);
     }
-    glow(DOME.0 + Vec3::Y * 17.0, blue, 5_000_000.0, 34.0);
+    // la cupola si vede sempre: la luce che entra dagli occhi del tamburo la bagna dal basso
+    glow(DOME.0 + Vec3::Y * 31.0, day, 21_000_000.0, 32.0);
+    let mut sun = |from: Vec3, to: Vec3, c: Vec3, power: f32, wide: f32| {
+        let light = SpotLight {
+            color: Color::linear_rgb(c.x, c.y, c.z),
+            intensity: power,
+            range: from.distance(to) + 14.0,
+            radius: 0.4,
+            inner_angle: wide * 0.72,
+            outer_angle: wide,
+            ..default()
+        };
+        cmd.spawn((Scene, style::Shady, light, super::lit(), Transform::from_translation(from).looking_at(to, Vec3::X)));
+    };
+    // il sole di levante: dagli occhi alti della navata, e dal tamburo sulla mappa
+    for z in [BAYS[0], BAYS[2]] {
+        sun(vec3(depot::AISLE - 0.5, 14.2, z), vec3(-4.6, 1.5, z - 3.0), day, 70.0e6, 0.34);
+    }
+    sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.30);
+    super::club::build(cmd, meshes, beams, plain, images, mats);
     cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
     if let Some(m) = mesh::build(&furnish::overall(), false) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
@@ -289,9 +332,9 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         }
     }
     // il raggio sacro: un fascio largo e uno stretto dentro
-    for (r, k) in [(1.05, 0.20), (0.42, 0.42)] {
+    for (r, k) in [(1.35, 0.24), (0.55, 0.50)] {
         let tube = meshes.add(Cylinder::new(r, 1.0).mesh().resolution(32).without_caps());
-        let high = 13.0;
+        let high = duomo::FONT_WALL + 11.0;
         cmd.spawn((
             Scene,
             Mesh3d(tube),
@@ -308,14 +351,14 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         cmd.spawn((Scene, Mesh3d(tube), MeshMaterial3d(glow), NotShadowCaster, t.with_scale(vec3(1.0, from.distance(to), 1.0))));
     };
     for z in BAYS {
-        shaft(vec3(depot::DEEP, 4.3, z), vec3(1.0, 0.0, z - 1.6), 0.66, 0.11);
+        shaft(vec3(depot::AISLE, 14.2, z), vec3(-3.4, 0.0, z - 3.0), 1.45, 0.085);
     }
     for k in 1..4 {
         let t = k as f32 * TAU / 8.0;
         let out = vec3(t.sin(), 0.0, t.cos());
-        shaft(DOME.0 + out * 13.4 + Vec3::Y * 9.0, DOME.0 + out * 3.0 - Vec3::X * 2.0, 0.85, 0.10);
+        shaft(DOME.0 + out * 18.8 + Vec3::Y * 18.0, DOME.0 - out * 4.0, 1.9, 0.06);
     }
-    shaft(DOME.0 + Vec3::Y * 29.0, DOME.0 - Vec3::Y, 1.8, 0.07);
+    shaft(DOME.0 + Vec3::Y * (duomo::SPRING + duomo::rise()), DOME.0 - Vec3::Y, 2.4, 0.07);
     // gli anelli della caduta: metà bronzo, metà luce
     let round = |r: f32, half: Vec2, n: usize, m: &dyn Fn(usize) -> u8| -> Vec<Pole> {
         let at = |k: usize| Quat::from_rotation_y(k as f32 / n as f32 * TAU) * vec3(r, 0.0, 0.0);
@@ -446,7 +489,7 @@ pub fn ride(
 /// Da dove si guarda la cattedrale nel menu: l'altare col raggio, e dietro il portale la navata. La telecamera respira appena.
 pub fn vista(t: f32) -> Transform {
     let sway = vec3((t * 0.21).sin() * 0.25, (t * 0.17).sin() * 0.10, 0.0);
-    Transform::from_translation(vec3(1.1, 1.7, 22.3) + sway).looking_at(vec3(-1.1, 3.0, 11.0), Vec3::Y)
+    Transform::from_translation(vec3(1.7, 1.6, 31.2) + sway).looking_at(vec3(-1.3, 5.4, 15.0), Vec3::Y)
 }
 
 impl Look {

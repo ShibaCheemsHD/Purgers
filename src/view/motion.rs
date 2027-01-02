@@ -35,6 +35,8 @@ pub struct Cue<'a> {
     pub soar: super::fly::Soar,
     /// La carezza: il punto sul pelo e da che parte è fuori, nel mondo.
     pub pet: Option<(Vec3, Vec3)>,
+    /// Sulla pista da ballo (`gabber.rs`).
+    pub dance: super::gabber::Dance,
 }
 
 /// La posa di un fotogramma, nello spazio dell'angelo (piedi nell'origine, sguardo verso -z).
@@ -1353,7 +1355,12 @@ impl Gait {
         if let Some(f) = dive.filter(|_| !down) {
             frame = f;
         }
-        let posed = down || dive.is_some();
+        // il ballo ha le sue, e ci si entra e si esce in un paio di battiti
+        let dance = c.dance.on > 0.0 && !down && dive.is_none();
+        if dance {
+            frame = stood.mix(&super::gabber::pose(&c.dance), span(c.dance.on, 0.0, 1.0));
+        }
+        let posed = down || dive.is_some() || dance;
         if self.dive.hit() {
             // il ferro arriva dopo il corpo: tutte le piastre sbattono insieme
             self.load.v -= Vec3::Y * 2.6;
@@ -1479,6 +1486,12 @@ impl Gait {
         let flare = mix(flare, 1.05, soar.max(c.soar.brake)).max(0.75 * c.soar.crouch) * (1.0 - 0.80 * c.soar.tuck);
         let clap = clap + c.soar.clap();
         let (flare, clap) = self.dive.wings().map_or((flare, clap), |w| (w.spread, w.clap));
+        let (flare, clap) = if dance {
+            let (w, k) = (super::gabber::wings(&c.dance), c.dance.on);
+            (mix(flare, w.0, k), mix(clap, w.1, k))
+        } else {
+            (flare, clap)
+        };
         let want = flare + go * 0.07 + breath * 0.012 + ruffle + quirk(1) * 0.15 - squash * 1.6 + stance.dip * 0.8;
         // sono di ferro: a ogni passo le radici cedono e le punte frustano, girandosi restano indietro
         self.wing.v -= jolt.y * dt * 0.10;
@@ -1499,7 +1512,7 @@ impl Gait {
             crown,
             train,
             chest,
-            face: face * (1.0 - floor) * (1.0 - self.dive.hold()),
+            face: face * (1.0 - floor) * (1.0 - self.dive.hold()) * (1.0 - c.dance.on),
             legs,
             arms,
             gun,
@@ -1801,7 +1814,7 @@ mod tests {
             w.step(&[i]);
             let p = &w.players[0];
             let soil = |_: Vec3| 0.0;
-            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
+            let o = g.pose(&Cue { dt: DT, now: f as f32 * DT, yaw: 0.0, pitch: 0.0, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None, dance: Default::default() });
             let all = placed(&o);
             write!(out, "{} {} {}", p.pos.x, p.pos.y, p.pos.z).unwrap();
             for (_, t) in &all {
@@ -1915,7 +1928,7 @@ mod tests {
                                 let p = &w.players[0];
                                 let soil = |_: Vec3| 0.0;
                                 let now = n as f32 * DT;
-                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None });
+                                let o = g.pose(&Cue { dt: DT, now, yaw, pitch, arm: i.arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: super::super::fly::Soar::default(), pet: None, dance: Default::default() });
                                 for (k, f) in faults(&o).iter().enumerate() {
                                     if f.0 > bad[k].0 {
                                         bad[k] = (f.0, n);
@@ -1976,7 +1989,7 @@ mod tests {
                 rolls += p.fly.as_ref().is_some_and(|f| f.twirl.0 != 0.0 && f.twirl.1 < DT * 1.5) as i32;
                 ram = ram.max(soar.ram);
                 let soil = |_: Vec3| 0.0;
-                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone(), pet: None });
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw, pitch, arm, p, alpha: 1.0, at: p.pos, soil: &soil, soar: soar.clone(), pet: None, dance: Default::default() });
                 for (k, f) in faults(&o).iter().enumerate() {
                     if f.0 > bad[k].0 {
                         bad[k] = (f.0, n);
@@ -2015,7 +2028,7 @@ mod tests {
                 w.step(&[i]);
                 let p = &w.players[0];
                 let soil = |q: Vec3| w.soil.at(q);
-                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw: 0.0, pitch: -0.8, arm, p, alpha: 1.0, at: p.pos, pet: None, soil: &soil, soar: Default::default() });
+                let o = g.pose(&Cue { dt: DT, now: n as f32 * DT, yaw: 0.0, pitch: -0.8, arm, p, alpha: 1.0, at: p.pos, pet: None, soil: &soil, soar: Default::default(), dance: Default::default() });
                 let at = [o.hips.translation, o.chest * o.arms[1].2.translation, o.gun.translation, o.legs[0].2.translation, o.legs[1].2.translation];
                 if let Some(was) = last {
                     // nel capriola finale le gambe girano attorno al corpo: lì fin dove ci sta una mano in un fotogramma
