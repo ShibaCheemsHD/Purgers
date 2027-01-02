@@ -427,7 +427,7 @@ pub fn weave(
     view: Res<View>,
     look: Res<Look>,
     mut cloud: ResMut<Cloud>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    (mut meshes, mut fluid): (ResMut<Assets<Mesh>>, ResMut<super::fluid::Fluid>),
     paper: Single<&Mesh3d, With<Paper>>,
     lights: Query<(&PointLight, &Transform), With<super::fx::Flash>>,
 ) {
@@ -523,7 +523,7 @@ pub fn weave(
         quads.drain(..quads.len() - MOST);
     }
     let quads: Vec<Quad> = quads.into_iter().map(|q| q.1).collect();
-    _ = meshes.insert(&paper.0, sheet(&quads, cam));
+    fluid.pour(&mut meshes, &paper.0, sheet(&quads, cam));
     if super::prova::tally() {
         eprintln!("fogli {all} in {:.2} ms, luci {}", clock.elapsed().as_secs_f32() * 1e3, lit.len());
     }

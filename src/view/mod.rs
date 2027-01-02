@@ -13,6 +13,7 @@ mod dent;
 mod fauna;
 mod flock;
 mod flow;
+mod fluid;
 mod front;
 mod fly;
 mod foot;
@@ -386,7 +387,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<omen::Phantom>::default(),
             MaterialPlugin::<rite::Gullet>::default(),
             bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
-            last::plugin,
+            (last::plugin, fluid::plugin),
             tier::plugin,
             nursery::plugin,
             volume::plugin,

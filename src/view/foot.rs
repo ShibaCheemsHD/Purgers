@@ -29,6 +29,8 @@ pub struct Feet {
     /// Per ogni struttura: ingombro in pianta e i suoi pezzi in scena.
     done: HashMap<u32, (Vec2, Vec2, Vec<Entity>)>,
     read: usize,
+    /// Da dove, quando e su quale elenco si è guardato l'ultima volta cosa manca: niente = c'è ancora da fare.
+    seen: Option<(Vec2, f32, u32)>,
 }
 
 pub fn update(
@@ -65,8 +67,19 @@ pub fn update(
         }
         keep
     });
+    // passare tutte le strutture della mappa a ogni fotogramma costa: chi corre non consuma prima il margine
+    let (now, age) = (sim.time, sim.props.age);
+    if let Some((p, t, a)) = feet.seen
+        && new.is_empty()
+        && a == age
+        && p.distance_squared(eye) < 4.0
+        && (0.0..0.25).contains(&(now - t))
+    {
+        return;
+    }
     let todo = around(sim, eye, |id| feet.done.contains_key(&id));
     let made = super::load::spell("piedi", &todo, 2.0, |t| make(t.1, &sim.soil));
+    feet.seen = (made.len() == todo.len()).then_some((eye, now, age));
     for ((_, p, lo, hi), m) in todo.into_iter().zip(made) {
         let all = m.into_iter().flatten().map(|m| cmd.spawn(shoe(&mats, meshes.add(m))).id()).collect();
         feet.done.insert(p.body.id, (lo, hi, all));

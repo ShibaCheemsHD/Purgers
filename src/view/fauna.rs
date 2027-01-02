@@ -36,6 +36,8 @@ enum What {
 }
 
 /// Un corvo: `f` avanti, `u` in su, `wing` -1..1 a che punto è il battito, `open` 0 ali chiuse, 1 aperte.
+/// I vertici di un corvo: quindici triangoli.
+const CROW: usize = 45;
 fn crow(b: &mut Buf, at: Vec3, f: Vec3, u: Vec3, wing: f32, open: f32, big: f32) {
     let r = f.cross(u).normalize_or(Vec3::X);
     let u = r.cross(f);
@@ -278,7 +280,7 @@ pub fn show(
     mut cmd: Commands,
     view: Res<View>,
     mats: Res<Mats>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    (mut meshes, mut fluid): (ResMut<Assets<Mesh>>, ResMut<super::fluid::Fluid>),
     cam: Single<&Transform, (With<Cam>, Without<Part>)>,
     mut birds: Query<&mut Visibility, (With<Birds>, Without<Part>)>,
     mut parts: Query<(Entity, &Part, &mut Transform, &mut Visibility)>,
@@ -348,8 +350,17 @@ pub fn show(
         crow(&mut b, p, vec3(a.cos(), 0.7, a.sin()).normalize(), Vec3::Y, (t * 11.0).sin(), 1.0, 1.4 * small);
     }
     let some = !b.idx.is_empty();
+    if some {
+        // il posto cresce a scatti: chi avanza sta tutto in un punto e non si vede
+        let n = b.pos.len();
+        let room = (n / CROW).next_power_of_two().max(32) * CROW;
+        for _ in n..room {
+            b.vertex(eye, Vec3::Y, [mat::COAL, 0, 0], [0.0; 2], 0.45, 0.0);
+        }
+        b.idx.extend(n as u32..room as u32);
+    }
     match &was.birds {
-        Some(h) if some => _ = meshes.insert(h, b.mesh().unwrap()),
+        Some(h) if some => fluid.pour(&mut meshes, h, b.mesh().unwrap()),
         None if some => {
             let h = meshes.add(b.mesh().unwrap());
             cmd.spawn((Birds, Mesh3d(h.clone()), MeshMaterial3d(mats.6.clone()), NoFrustumCulling, NotShadowCaster, style::Stroke(false)));

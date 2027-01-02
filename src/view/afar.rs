@@ -821,6 +821,8 @@ pub struct Drove {
     looks: [Handle<Mesh>; 2],
     /// Scorticati e pulci già in scena; quelli che avanzano aspettano nascosti.
     all: [Vec<Entity>; 2],
+    /// L'istante a cui sono disposte adesso.
+    time: f32,
 }
 /// Le pattuglie e le guardie che la simulazione non ha ancora creato si vedono lo stesso: ferme o in marcia dove stanno
 /// davvero, disposte come compariranno. Quando ci si avvicina, o ci si spara, prendono corpo nello stesso punto.
@@ -842,6 +844,10 @@ pub fn herd(
     }
     let sim = &view.sim;
     let Some(s) = &sim.shift else { return };
+    // si muovono coi passi della simulazione: fra un passo e l'altro non c'è niente di nuovo
+    if std::mem::replace(&mut drove.time, sim.time) == sim.time {
+        return;
+    }
     let eye = look.eye();
     let mut spots: [Vec<Transform>; 2] = default();
     let mut put = |big: bool, at: Vec2, to: Vec2, i: usize, walks: bool| {
@@ -871,7 +877,7 @@ pub fn herd(
         for (k, t) in spots.iter().enumerate() {
             match all.get(k).map(|e| tr.get_mut(*e)) {
                 Some(Ok((mut q, mut v))) => {
-                    *q = *t;
+                    q.set_if_neq(*t);
                     v.set_if_neq(Visibility::Visible);
                 }
                 Some(Err(_)) => {}

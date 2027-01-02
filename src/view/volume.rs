@@ -425,7 +425,7 @@ pub fn show(
     let (flat_gold, flat_air) = ((gold * 0.46).extend(0.0), (air * 0.42).extend(0.0));
     if sheets
         .get(&paper.0)
-        .is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air != flat_air)
+        .is_some_and(|m| m.sun.truncate() != c.to || m.gold.distance(flat_gold) > 0.02 || m.air.distance(flat_air) > 0.002)
         && let Some(mut m) = sheets.get_mut(&paper.0)
     {
         (m.sun, m.gold, m.air) = (c.to.extend(0.0), flat_gold, flat_air);

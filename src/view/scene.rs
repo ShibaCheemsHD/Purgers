@@ -482,7 +482,10 @@ pub fn ride(
             _ => (Vec4::ZERO, 0.1),
         };
         (t.scale.x, t.scale.z) = (wide, wide);
-        if let Some(mut b) = beams.get_mut(&m.0) {
+        // un materiale toccato si rifà da capo, anche se è uguale
+        if beams.get(&m.0).is_some_and(|b| b.color != color)
+            && let Some(mut b) = beams.get_mut(&m.0)
+        {
             b.color = color;
         }
     }
