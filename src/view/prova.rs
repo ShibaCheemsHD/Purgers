@@ -65,6 +65,10 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
 }
 /// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
 const ARMED: u32 = 330;
+/// `DURA=`: un altro numero di fotogrammi per arma, a chi ha da mostrare più cose.
+fn stint() -> u32 {
+    std::env::var("DURA").ok().and_then(|d| d.parse().ok()).unwrap_or(ARMED)
+}
 /// Quali armi mostra, e in che ordine: tutte, o quelle numerate in `ARMI=4,5`.
 fn armed() -> Vec<Arm> {
     let some = std::env::var("ARMI").unwrap_or_default();
@@ -752,7 +756,7 @@ pub fn from_args() -> Option<Script> {
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
         // le nove armi nuove in prima persona, una dopo l'altra: vedi `armed`
-        "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [90, 150, 260].map(|t| 300 + k * ARMED + t)).collect(),
+        "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [90, 150, 260].map(|t| 300 + k * stint() + t)).collect(),
         "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -2918,7 +2922,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let (eye, dir) = all[std::env::var("POSTO").ok().and_then(|p| p.parse().ok()).unwrap_or(0) % all.len()];
             let d = dir.with_y(0.0).normalize_or(Vec3::Z);
             let home = (-d.x).atan2(-d.z);
-            let (k, t) = (f.saturating_sub(300) / ARMED, f.saturating_sub(300) % ARMED);
+            let (k, t) = (f.saturating_sub(300) / stint(), f.saturating_sub(300) % stint());
             let list = armed();
             let mut gun = list[(k as usize).min(list.len() - 1)];
             // chi la malta ha bloccato si spacca con qualunque cosa
@@ -2950,7 +2954,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             let waves: &[u32] = match gun {
                 Arm::Jack => &[2],
-                Arm::Eclipse => &[2, 222],
+                Arm::Eclipse => &[2, 258],
                 _ => &[2, 160],
             };
             if waves.contains(&t) {
@@ -2992,11 +2996,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 Arm::Storm => c.fire = pulse(33, 3),
                 // il nero mangia tutto, poi si gira e il bianco lo risputa addosso agli altri
                 Arm::Eclipse => {
-                    if t < 236 {
+                    if t < 268 {
                         (yaw, pitch) = (home, -0.03);
                     }
-                    c.fire = (20..23).contains(&t) || (246..249).contains(&t);
-                    c.right = t == 214;
+                    c.fire = (46..50).contains(&t) || (284..288).contains(&t);
+                    c.right = t == 240;
                 }
                 Arm::Jack if t < 180 => {
                     // piantato a terra, in mezzo a loro

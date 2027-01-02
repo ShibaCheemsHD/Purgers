@@ -58,7 +58,7 @@ impl Smith {
     }
     /// Un cordone pieno che passa per `line` (dove, e quanto è grosso): malta, fango, quel che cola.
     pub fn cord(&mut self, line: &[(Vec3, f32)], m: u8) {
-        const N: u32 = 9;
+        const N: u32 = 6;
         let first = self.b.pos.len() as u32;
         let last = line.len() - 1;
         for (k, (p, r)) in line.iter().enumerate() {

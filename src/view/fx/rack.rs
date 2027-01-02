@@ -202,9 +202,11 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
     }
 }
 
-/// Il getto della Betoniera: un cordone solo che passa per tutti i grumi usciti di fila.
+/// Il getto della Betoniera: gocce fitte lungo la strada di tutti i grumi usciti di fila.
 #[derive(Component)]
 pub struct Jet;
+/// Quante gocce fra un grumo e l'altro.
+const DROPS: u32 = 18;
 
 pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>, mut meshes: ResMut<Assets<Mesh>>, mut one: Query<(&mut Mesh3d, &mut Visibility), With<Jet>>) {
     let sim = &view.sim;
@@ -230,45 +232,28 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
         let pick = |k: isize| r[k.clamp(0, r.len() as isize - 1) as usize];
         let side = (r[r.len() - 1].0 - r[0].0).cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(r[r.len() - 1].0 - r[0].0).normalize_or(Vec3::Y);
-        // quattro colate che si intrecciano: alla bocca sono una sola, poi si aprono, si strozzano e si rompono in grumi
-        for n in 0..4 {
-            let way = n as f32 * 1.571;
-            let mut line: Vec<(Vec3, f32)> = vec![];
-            let mut cord = |line: &mut Vec<(Vec3, f32)>, shut: bool| {
-                if line.len() > 2 {
-                    line[0].1 = 0.004;
-                    if shut {
-                        line.last_mut().unwrap().1 = 0.004;
-                    }
-                    s.cord(line, mat::PLASTER_C);
-                }
-                line.clear();
-            };
-            for k in 0..r.len() as isize - 1 {
-                let (a, b, c, d) = (pick(k - 1), pick(k), pick(k + 1), pick(k + 2));
-                for j in 0..6 {
-                    let t = j as f32 / 6.0;
-                    let p = ((b.0 * 2.0) + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
-                    let old = b.1 + (c.1 - b.1) * t;
-                    // ogni punto della malta ha le sue gobbe, e se le porta dietro volando
-                    let own = b.2 + (c.2 - b.2) * t;
-                    let wave = |f: f32, q: f32| (own * f + n as f32 * q).sin();
-                    let turn = way + own * 0.33 + 0.8 * wave(0.57, 2.3);
-                    let out = (0.012 + 0.62 * old) * (0.55 + 0.45 * wave(0.71, 1.7));
-                    let fat = (0.042 + 0.16 * old).min(0.125) * (1.0 + 0.45 * wave(1.31, 4.1) + 0.30 * wave(2.3, 0.9)) - 0.13 * old * (0.5 + 0.5 * wave(0.93, 3.3));
-                    if fat < 0.014 {
-                        cord(&mut line, true);
-                        continue;
-                    }
-                    line.push((p + (side * turn.cos() + up * turn.sin()) * out, fat));
-                }
+        // non un tubo: tante gocce lunghe che volano fitte, e si aprono a ventaglio man mano che vanno
+        for k in 0..r.len() as isize - 1 {
+            let (a, b, c, d) = (pick(k - 1), pick(k), pick(k + 1), pick(k + 2));
+            for j in 0..DROPS {
+                // ogni goccia è sempre la stessa finché vola: il caso viene da quando è uscita
+                let own = |q: u32| {
+                    let h = (b.2 as u32).wrapping_mul(0x9e37_79b1) ^ (j * 977 + q).wrapping_mul(0x85eb_ca6b);
+                    let h = (h ^ h >> 15).wrapping_mul(0xc2b2_ae35);
+                    (h ^ h >> 13) as f32 / u32::MAX as f32
+                };
+                let t = (j as f32 + own(1)) / DROPS as f32;
+                let old = b.1 + (c.1 - b.1) * t;
+                let p = ((b.0 * 2.0) + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
+                let go = (b.0 - c.0).normalize_or(Vec3::X);
+                let (turn, far) = (own(2) * TAU, own(3).sqrt());
+                let off = (side * turn.cos() + up * turn.sin()) * far * (0.015 + 0.75 * old);
+                // grosse quelle in mezzo, minute quelle che scappano di lato
+                let fat = (0.022 + 0.055 * own(4) * own(4)) * (1.25 - 0.6 * far) * (0.75 + 1.1 * old).min(1.35);
+                let long = (0.16 + 0.26 * own(5)) * (1.0 - 0.5 * old).max(0.5);
+                let (q, tail) = (p + off, go * long + off * 0.25);
+                s.cord(&[(q - tail * 0.6, 0.003), (q, fat * 0.65), (q + tail * 0.25, fat), (q + tail * 0.38, fat * 0.7), (q + tail * 0.42, 0.003)], mat::PLASTER_C);
             }
-            let end = r.last().unwrap();
-            let open = end.1 == 0.0;
-            if open && !line.is_empty() {
-                line.push((end.0, 0.036));
-            }
-            cord(&mut line, !open);
         }
     }
     match (s.mesh(), one.single_mut()) {
