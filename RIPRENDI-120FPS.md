@@ -17,3 +17,8 @@
 - Scatti: `spit::grids()` al caricamento, `BULKY` 40 in `mesh.rs`. Per rivederli senza scheda: `cargo test --release passi_lenti -- --ignored --nocapture`. Nel registro: `LENTO passo`, `LENTO pezzi`.
 - Quarta misura pronta in `/mnt/project-files/misura-120e` (zip a pezzi, due exe): `Purgers-misura.exe` per fps e scatti, `Purgers-sistemi.exe` (`--features misura`, scrive `purgers-sistemi.txt`) per i tempi di ogni sistema. Stessi argomenti `--prova folla --bioma campagna --righe 1440 --tappa 5`. Solo col via di Marco.
 - I tempi dei sistemi presi nel container sono falsi: il disegno finto occupa i processori.
+
+## 02/01, dopo la quarta misura
+- Quarta misura (2446d76): quiete 130 fps, 30 nemici 105-120, 60 nemici 93-114; scatti oltre 40 ms da 13 a 4. Filo del disegno 8,7 ms: 2,1 di `allocate_and_free_meshes`, 1,4 di invio ordini, 0,7 di `prepare_preprocess_bind_groups`, 0,45 di luci ripartite dalla scheda.
+- Fatto dopo, non misurato: `view/fluid.rs` (effetti e corvi riscrivono i vertici nel posto che hanno), piedi, orda lontana, erba e nidi rifatti solo se serve. `--conti` scrive le mesh toccate a ogni fotogramma: in quiete zero.
+- Da provare se non basta: luci ripartite dal processore (`GlobalClusterSettings::gpu_clustering = None`), `sync` (0,85 ms).
