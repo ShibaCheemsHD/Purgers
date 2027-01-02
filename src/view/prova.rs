@@ -1824,7 +1824,7 @@ const SHEETS: [(Sheet, usize, usize); 15] = [
 /// Il menu di prova come lo userebbe una persona: una voce dopo l'altra, senza mai tornare fuori. I fotogrammi passati a
 /// cadere non contano, e nel registro resta dove si è a ogni passo. Con `--nido 1` i giri lunghi: campo prova, missione
 /// su una mappa nuova, fallita, ricominciata, e ritorno al deposito.
-fn collaudo(v: &mut View, l: &mut Look, flow: &mut Flow) {
+fn collaudo(f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     use super::flow::Act::{self, Back, Lab, Open};
     use super::lab::Test::*;
     use crate::sim::deck::Wonder;
@@ -1857,35 +1857,38 @@ fn collaudo(v: &mut View, l: &mut Look, flow: &mut Flow) {
     } else {
         let mut a = vec![(30, Act(m))];
         a.extend(hit(Mission(Goal::Hold), 18));
-        a.push((50, Act(m)));
+        a.push((40, Act(m)));
         a.extend(hit(Mission(Goal::Souls), 12));
-        a.push((45, Act(m)));
+        a.push((32, Act(m)));
         a.extend(hit(Tab(1), 8));
         a.extend(hit(Cast(Wonder::Hand), 12));
-        a.extend([(34, Click), (75, Act(m))]);
+        a.extend([(34, Click), (66, Act(m))]);
         a.extend(hit(Tab(2), 8));
         a.extend(hit(Spawn(Foe::Flayed), 10));
         a.extend(hit(Spawn(Foe::Hoarder), 10));
-        a.extend([(14, Act(Back)), (70, Act(m))]);
+        a.extend([(14, Act(Back)), (54, Act(m))]);
         a.extend(hit(Tab(1), 8));
         a.extend(hit(Cast(Wonder::Organ), 12));
-        a.extend([(30, Click), (110, Act(m))]);
+        a.extend([(30, Click), (90, Act(m))]);
         a.extend(hit(Tab(3), 8));
         a.extend(hit(Go(0), 24));
-        a.push((45, Act(m)));
+        a.push((32, Act(m)));
         a.extend(hit(Tab(4), 8));
         a.extend(hit(Sky, 14));
         a.extend([(8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (14, Act(Back))]);
-        a.push((55, Act(m)));
+        a.push((36, Act(m)));
         a.extend(hit(Tab(0), 8));
         a.extend(hit(Win, 14));
-        a.push((80, End));
+        a.push((45, End));
         a
     };
+    let mut s = STEP.lock().unwrap();
+    // col foglio aperto non si muove niente: ne basta uno a passo. Altrove dieci al secondo, e quello prima di ognuno
+    let (draw, save) = if flow.sheet == Sheet::None { (f % 3 != 1, f % 3 == 0) } else { ((4..8).contains(&s.1), s.1 == 7) };
+    REEL.store(draw as u8 | (save as u8) << 1, std::sync::atomic::Ordering::Relaxed);
     if flow.stage == Stage::Drop || flow.force.is_some() {
         return;
     }
-    let mut s = STEP.lock().unwrap();
     s.1 += 1;
     let Some((wait, act)) = all.get(s.0) else { return };
     if s.1 < *wait {
@@ -1909,6 +1912,8 @@ fn collaudo(v: &mut View, l: &mut Look, flow: &mut Flow) {
     }
     *s = (s.0 + 1, 0);
 }
+/// Nella scena `collaudo`, che cosa si fa di questo fotogramma: 1 si disegna, 2 si salva.
+static REEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static FILM_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Copioni che passano dal menu al deposito alla zona.
@@ -1916,7 +1921,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     let still = |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
     l.cmd = Input::default();
     if name == "collaudo" {
-        return collaudo(v, l, flow);
+        return collaudo(f, v, l, flow);
     }
     if name == "menu" {
         match f {
@@ -5256,6 +5261,7 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
     let near = film().is_some_and(|_| (s.frame % 2 == 0 || every() == 1) && s.frame + 8 >= from())
         || s.frame < 5
         || film().is_none() && s.shots.iter().any(|k| (s.frame..s.frame + run_up).contains(k));
+    let near = if s.name == "collaudo" { s.frame < 30 || REEL.load(std::sync::atomic::Ordering::Relaxed) & 1 != 0 } else { near };
     if cam.is_active != near {
         cam.is_active = near;
     }
@@ -5332,7 +5338,7 @@ fn count(
 }
 
 fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, mut exit: MessageWriter<AppExit>) {
-    if s.shots.contains(&s.frame) {
+    if s.shots.contains(&s.frame) || REEL.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0 {
         let path = format!("{}/{}-{:03}.png", s.dir, s.name, s.frame);
         cmd.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
