@@ -5269,6 +5269,9 @@ fn spare(s: Res<Script>, mut cam: Single<&mut Camera, With<super::Cam>>) {
 
 /// Si disegna solo ciò che finisce in un'immagine: senza scheda grafica è quasi tutto il tempo che ci vuole.
 fn blink(s: Res<Script>, mut cam: Query<&mut Camera, With<super::Cam>>) {
+    if s.name == "collaudo" {
+        return; // sceglie da sé, in `spare`
+    }
     // servono fotogrammi di fila: i materiali nuovi si preparano, e le luci si distribuiscono guardando quello prima
     let on = s.frame < 20 || s.shots.iter().any(|f| (s.frame..=s.frame + 2).contains(f));
     cam.iter_mut().filter(|c| c.is_active != on).for_each(|mut c| c.is_active = on);

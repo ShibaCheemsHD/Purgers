@@ -155,7 +155,7 @@ impl World {
         let from = self.players[0].pos;
         let first = (from.x - mid.x).atan2(from.z - mid.z);
         let look = |p: Vec3| (p.x - mid.x).atan2(p.z - mid.z);
-        let tries = (0..64).map(|k| {
+        let tries = (0..112).map(|k| {
             let a = first + TAU * (k % 16) as f32 / 16.0;
             self.soil.on(mid + vec3(a.sin(), 0.0, a.cos()) * (r + (k / 16) as f32 * 5.0))
         });
@@ -166,7 +166,9 @@ impl World {
                 && self.soil.slope(*p).length() < 0.5
                 && self.props.probe(*p, 0.9, 0.15, 1.8).is_none()
         };
-        let p = tries.into_iter().find(good).unwrap_or_else(|| self.clear_spot(self.soil.on(mid)));
+        // meglio dove si vede: non in mezzo al granturco, e niente di alto nei primi passi verso il posto
+        let open = |p: &Vec3| (0..8).all(|k| super::meadow::Crop::of(self.meadow.at(p.lerp(mid, k as f32 * 2.0 / p.distance(mid).max(16.0)))).tall() < 1.0);
+        let p = tries.clone().filter(|p| open(p)).find(good).or_else(|| tries.clone().find(good)).unwrap_or_else(|| self.clear_spot(self.soil.on(mid)));
         (p, look(p))
     }
     /// Da dove comincia la missione di adesso: già davanti a ciò che c'è da fare.
@@ -334,7 +336,7 @@ mod tests {
             assert!(depth(vec2(me.x, me.z)) < 0.0, "{goal:?} comincia nel buio");
             if goal.placed() && goal != Goal::Mother {
                 let d = s.quest.posts.iter().map(|p| p.at.distance(me)).fold(f32::MAX, f32::min);
-                assert!(d < 50.0, "{goal:?} comincia a {d:.0} m");
+                assert!(d < 56.0, "{goal:?} comincia a {d:.0} m");
             }
             run(&mut w, 2.0);
             assert!(w.pack.is_empty() && w.fleas.is_empty(), "{goal:?}: è arrivato qualcuno");
