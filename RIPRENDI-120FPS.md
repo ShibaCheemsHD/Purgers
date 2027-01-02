@@ -22,3 +22,4 @@
 - Quarta misura (2446d76): quiete 130 fps, 30 nemici 105-120, 60 nemici 93-114; scatti oltre 40 ms da 13 a 4. Filo del disegno 8,7 ms: 2,1 di `allocate_and_free_meshes`, 1,4 di invio ordini, 0,7 di `prepare_preprocess_bind_groups`, 0,45 di luci ripartite dalla scheda.
 - Fatto dopo, non misurato: `view/fluid.rs` (effetti e corvi riscrivono i vertici nel posto che hanno), piedi, orda lontana, erba e nidi rifatti solo se serve. `--conti` scrive le mesh toccate a ogni fotogramma: in quiete zero.
 - Da provare se non basta: luci ripartite dal processore (`GlobalClusterSettings::gpu_clustering = None`), `sync` (0,85 ms).
+- Quinta misura pronta in `/mnt/project-files/misura-120f` (zip a pezzi, gli stessi due exe, ramo unito alla base e667c14). Tre giri: `Purgers-misura.exe`, lo stesso con `--luci-processore`, `Purgers-sistemi.exe`. Cartelle dei risultati diverse. Solo col via di Marco.
