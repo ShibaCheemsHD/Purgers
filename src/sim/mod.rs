@@ -3,6 +3,7 @@
 //! `World::step` avanza a passo fisso dati i comandi dei giocatori e produce eventi da mostrare.
 //! È fatta così per il co-op: chi ospita fa girare questo, gli altri mandano `Input`.
 pub mod arms;
+pub mod avalanche;
 pub mod boon;
 pub mod bot;
 pub mod carnal;
@@ -714,6 +715,7 @@ pub struct World {
     pub organs: Vec<organ::Organ>,
     /// I massi scagliati dai miracoli trasformati.
     pub hurled: Vec<plus::Shell>,
+    pub balls: Vec<avalanche::Ball>,
     pub chariots: Vec<chariot::Chariot>,
     pub soldiers: Vec<lazarus::Soldier>,
     /// Colture, erba e sottobosco.
@@ -896,6 +898,7 @@ impl World {
             hush: 0.0,
             organs: vec![],
             hurled: vec![],
+            balls: vec![],
             chariots: vec![],
             soldiers: vec![],
             meadow: Default::default(),
@@ -1257,6 +1260,7 @@ impl World {
             .chain(self.organs.iter().filter(|o| o.held()).flat_map(|o| &o.racks))
             .chain(self.organs.iter().flat_map(|o| &o.rockets).map(|r| &r.body))
             .chain(self.hurled.iter().filter(|s| s.flying()).map(|s| &s.body))
+            .chain(self.balls.iter().map(|b| &b.body))
     }
 
     // ---------------------------------------------------------------- passo
@@ -1293,6 +1297,7 @@ impl World {
         self.run_stars(&mut out);
         self.run_organs(&mut out);
         self.run_shells(&mut out);
+        self.run_balls(&mut out);
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);
 

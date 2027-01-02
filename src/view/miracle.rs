@@ -409,6 +409,7 @@ impl Canvas<'_> {
         for a in acts {
             match &a.form {
                 Form::Pillar { at, r } | Form::Curse { at, r } => self.target(p, *at, r * beat),
+                Form::Rubble { at, .. } if at.len() >= crate::sim::miracle::BALL => self.lane(p, at[0], at[at.len() - 1], 1.9 * beat),
                 Form::Rubble { mid, .. } => self.target(p, *mid, 2.9 * beat),
                 Form::Ray { from, to, r } | Form::Rush { from, to, r, .. } => self.lane(p, *from, *to, *r),
                 Form::Wire { a, b } => {
@@ -498,6 +499,21 @@ impl Canvas<'_> {
         }
         let Some(e) = c.el() else { return self.curse(c, t, from) };
         for (n, a) in c.acts.iter().enumerate() {
+            if let Some((lit, span)) = c.burning() {
+                let u = t - a.t - a.hit;
+                match &a.form {
+                    // trasformata è un tornado: arriva come sempre, poi comincia a girare
+                    Form::Pillar { at, r } if u >= 0.10 => {
+                        self.twister(*at, *r, lit, 1.0 - ease((u - 0.24) / 0.75));
+                        continue;
+                    }
+                    Form::Ray { from, to, .. } if lit > 0.0 => {
+                        self.wave(*from, *to, lit, span, u);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             self.act(a, e, t - a.t - a.hit, t - a.t, n as i32, from);
         }
     }
@@ -1041,6 +1057,10 @@ pub fn update(
     }
     for k in &sim.miracles.casts {
         c.cast(k, k.t + ago, head(&sim.players[k.who]));
+    }
+    for b in &sim.balls {
+        let (p, q) = (b.body.prev.translation, b.body.pose.translation);
+        c.avalanche(b, p.lerp(q, view.alpha));
     }
     let hurt = brief.iter().filter(|b| matches!(b.1, Trace::Link(..))).fold(0.0f32, |k, b| k.max(1.0 - (now - b.0) / 0.30));
     for w in &sim.miracles.wards {

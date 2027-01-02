@@ -568,6 +568,12 @@ fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Collapse, p, 1.2).speed(0.75).wait(0.1));
             all.push(at(Cue::Slam, p, 1.2).speed(0.5));
         }
+        Sign::Jab { at: p } => {
+            // ogni pugno un'altezza un po' diversa, o diventa un motore
+            let k = (p.x * 7.3 + p.z * 3.1).sin();
+            all.push(at(Cue::Slam, p, 0.9).speed(0.85 + 0.15 * k));
+            all.push(at(Cue::Boom, p, 0.45).speed(1.25 + 0.2 * k));
+        }
         Sign::Lift { at: p } => {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
             all.push(here(Cue::Bell, 0.6).speed(0.75));

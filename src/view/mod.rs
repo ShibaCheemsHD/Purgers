@@ -149,7 +149,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).chain(crate::sim::avalanche::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
@@ -622,7 +622,9 @@ fn controls(
     }
     look.hush &=
         mouse.pressed(MouseButton::Left) || keys.any_pressed([KeyCode::Space, KeyCode::Enter, opts.key(Do::Jump)]);
-    let sens = 0.0021 * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
+    // mentre il Raggio trasformato esce dalle mani lo sguardo pesa
+    let heavy = if view.sim.players[0].halo.beam > 0.0 { 0.16 } else { 1.0 };
+    let sens = 0.0021 * heavy * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens.x;
     look.pitch = (look.pitch - motion.delta.y * sens.y).clamp(-1.45, 1.45);
     // le braccia rotte spostano la mira davvero: il mirino dice sempre dove va il colpo

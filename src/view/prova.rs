@@ -3420,10 +3420,18 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 let at = me + vec3(4.6, 1.5, -2.6);
                 l.fixed = Some((Transform::from_translation(at).looking_at(me + Vec3::Y * 1.1, Vec3::Y), 0.85));
             }
-            if gilt() && g > CLICK && matches!(w, Wonder::Pillar | Wonder::Ray | Wonder::Rubble | Wonder::Chariot) {
+            if gilt() && g > CLICK && matches!(w, Wonder::Ray | Wonder::Chariot) {
                 // chi li guida gira lo sguardo
                 let t = (g - CLICK) as f32 / 60.0;
                 target = me + Quat::from_rotation_y(0.55 * (t * 1.1).sin()) * vec3(0.0, 0.4, -12.0);
+            }
+            static LAST: std::sync::Mutex<Option<(u32, Vec3)>> = std::sync::Mutex::new(None);
+            if let Some(b) = v.sim.balls.first() {
+                // la Valanga la si segue con lo sguardo, e si resta lì a vedere lo scoppio
+                target = b.at.lerp(me.with_y(b.at.y), 0.1);
+                *LAST.lock().unwrap() = Some((g, target));
+            } else if let Some((_, at)) = LAST.lock().unwrap().filter(|l| l.0 < g) {
+                target = at;
             }
             halo = g == 6;
             fire = if gilt() && w == Wonder::Rush && g > CLICK { (g - CLICK) % 40 == 0 } else if gilt() && w == Wonder::Dive && g > CLICK { (g - CLICK) % 130 == 80 } else if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;

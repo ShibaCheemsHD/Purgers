@@ -952,6 +952,21 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
             spray.c.sparks(at + up * 0.5, up, 50, 13.0, 12.0, spark());
             look.shake(1.7);
         }
+        Sign::Jab { at } => {
+            // dodici al secondo: ognuno poco, tutti insieme tanto
+            let up = Vec3::Y;
+            spray.c.flare(at + up * 1.2, 3.4, 0.07, gold * 0.9);
+            spray.c.ring(at + up * 0.3, up, 4.6, 0.24, gold * 0.35);
+            spray.skirt(at, 8, 11.0, 1.1, earth);
+            for _ in 0..7 {
+                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
+                let v = out * (2.0 + 6.0 * spray.r()) + up * (5.0 + 7.0 * spray.r());
+                let (size, life) = (0.08 + 0.35 * spray.r().powi(3), 1.0 + 0.8 * spray.r());
+                spray.bit(at + out * 1.6 + up * 0.3, mat::ROCK, v, size, life);
+            }
+            spray.c.sparks(at + up * 0.5, up, 12, 9.0, 9.0, spark());
+            look.shake_at(at, 0.35);
+        }
         Sign::Lift { at } => {
             spray.skirt(at, 16, 7.0, 1.9, earth);
             spray.c.embers(at + Vec3::Y * 2.0, 4.0, 50, 4.0, gold);

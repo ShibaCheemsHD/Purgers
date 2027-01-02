@@ -911,6 +911,14 @@ impl Own {
             let on = *t < g.end;
             want[1] = on.then_some(o);
             want[0] = (on && g.both).then(|| mirror(other));
+            // il Raggio trasformato esce di qui per secondi: le mani scendono e si aprono, se no lo coprono, e tremano
+            let push = span(p.halo.beam, 0.0, 0.3);
+            for (s, o) in [1.0, -1.0].into_iter().zip(want.iter_mut()) {
+                if let Some(o) = o {
+                    let shake = vec3((c.now * 61.0 + s).sin(), (c.now * 53.0 + s * 2.0).sin(), (c.now * 47.0).sin()) * 0.0035;
+                    o.0 += (vec3(0.055 * s, -0.19, 0.03) + shake) * push;
+                }
+            }
             let hot = 1.0 - span(*t, 0.10, g.end);
             lit = [if g.both { hot } else { 0.0 }, hot];
             while g.jolts.get(self.jolts).is_some_and(|j| *t >= j.0) {

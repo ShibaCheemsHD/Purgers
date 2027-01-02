@@ -7019,7 +7019,7 @@ fn trasformati_partono_finiscono_e_fanno_di_piu() {
                         let t = std::time::Instant::now();
                         let (a, b) = (field(wonder, false, secs, 0.0), field(wonder, true, secs, 0.12));
                         println!("{:<20} {:>2} -> {:>2} uccisi, {:.1} s", wonder.card().name, a.kills, b.kills, t.elapsed().as_secs_f32());
-                        assert!(b.miracles.casts.is_empty() && b.hurled.is_empty() && b.miracles.wards.is_empty(), "{wonder:?} non finisce");
+                        assert!(b.miracles.casts.is_empty() && b.hurled.is_empty() && b.balls.is_empty() && b.miracles.wards.is_empty(), "{wonder:?} non finisce");
                         assert!(b.players[0].leap.is_none() && b.players[0].pos.is_finite() && b.players[0].hp > 0.0, "{wonder:?}");
                         assert!(!more.contains(&wonder) || b.kills > a.kills, "{wonder:?}: {} contro {}", b.kills, a.kills);
                     }
@@ -7080,6 +7080,50 @@ fn trasformati_ognuno_a_modo_suo() {
     let pools: Vec<f32> = w.pack.iter().filter(|f| f.alive).map(|f| f.pool).collect();
     println!("Stigmate: {pools:?}");
     assert!(pools.len() >= 3 && pools.iter().all(|p| *p < 0.55), "{pools:?}");
+    // il tornado va a prenderseli da solo, anche se chi l'ha chiamato guarda altrove
+    let mut w = blest(Wonder::Pillar);
+    _ = dummy(&mut w, 14.0, -12.0);
+    cast(&mut w, vec3(0.0, 0.3, -12.0), 1.0);
+    w.players[0].yaw = PI;
+    run(&mut w, 5.0);
+    assert!(w.kills == 1, "il tornado non ci è arrivato");
+    // il Raggio tiene occupate le mani per cinque secondi, e gira meno in fretta di chi lo tiene
+    let mut w = blest(Wonder::Ray);
+    cast(&mut w, vec3(0.0, 1.0, -12.0), 1.2);
+    assert!(w.players[0].halo.beam > 3.0 && w.players[0].halo.busy());
+    let way = |w: &World| match &w.miracles.casts[0].acts[0].form {
+        miracle::Form::Ray { from, to, .. } => (*to - *from).normalize(),
+        _ => unreachable!(),
+    };
+    let was = way(&w);
+    for _ in 0..60 {
+        w.step(&[Input { yaw: 1.5, ..idle() }]);
+    }
+    let turn = way(&w).angle_between(was);
+    assert!((0.4..0.9).contains(&turn), "{turn}");
+    // le Macerie diventano una palla sola, che apre ciò che incontra e cresce
+    let mut w = blest(Wonder::Rubble);
+    cast(&mut w, vec3(0.0, 0.3, -14.0), 2.0);
+    assert!(w.balls.len() == 1);
+    let (r, from) = (w.balls[0].r, w.balls[0].at);
+    run(&mut w, 3.0);
+    let b = &w.balls[0];
+    println!("Valanga: raggio {r} -> {}, {} m", b.r, b.at.distance(from));
+    assert!(b.r > r && b.at.distance(from) > 20.0);
+    run(&mut w, 4.5);
+    assert!(w.balls.is_empty());
+    // e non torna addosso a chi l'ha chiamata, nemmeno se i nemici gli stanno attorno
+    let mut w = blest(Wonder::Rubble);
+    for k in 0..16 {
+        let d = Vec2::from_angle(k as f32 * 0.39) * (6.0 + 5.0 * (k % 3) as f32);
+        _ = dummy(&mut w, d.x, d.y);
+    }
+    cast(&mut w, vec3(0.0, 0.3, -14.0), 1.6);
+    while let Some(b) = w.balls.first() {
+        let off = (b.at - w.players[0].pos).with_y(0.0).length() - b.r;
+        assert!(off > 1.5 || !b.rolling(), "{off}");
+        w.step(&[idle()]);
+    }
     // la Zizzania si attacca
     let mut w = blest(Wonder::Tares);
     for k in 0..14 {

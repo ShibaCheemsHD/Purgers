@@ -545,19 +545,7 @@ impl Canvas<'_> {
             let to = a.lerp(b, run.min(1.0));
             let age = ease((live - 0.45) / 0.55);
             let beat = 1.0 + 0.10 * (self.now * 61.0).sin();
-            // chi la guida la guarda quasi d'infilata: larga com'è gli coprirebbe tutto, allora si vede il filo e dove batte
-            let along = (a - self.eye).length() < 4.0 && d.dot((b - self.eye).normalize_or(d)) > 0.9 && long > 20.0;
-            let wide = if along { 0.62 } else { 1.55 };
-            self.strip(Kind::Lance, a - d * 0.5, to, r * wide * beat, vec4(1.75, 0.98, 0.22, 1.0), age, 0.31);
-            if along {
-                let end = (1..26).map(|k| a.lerp(b, k as f32 / 26.0)).find(|q| q.y < self.soil.on(*q).y + 0.3).unwrap_or(b);
-                self.halo_at(end, 3.4 * beat, HOLY * (1.0 - age));
-                self.face(Kind::Star, end, 1.5 * beat, HOLY * 1.3 * (1.0 - age), 0.0, 0.0, (self.now * 20.0).floor() * 0.37);
-                for _ in 0..self.few(60.0) {
-                    let v = self.cloud.any() * 6.0 + Vec3::Y * 6.0;
-                    self.mote(end, v, 0.05, 0.4, HOLY * 1.6);
-                }
-            }
+            self.strip(Kind::Lance, a - d * 0.5, to, r * 1.55 * beat, vec4(1.75, 0.98, 0.22, 1.0), age, 0.31);
             let q = self.soil.on(a.lerp(to, 0.5));
             for k in 0..5 {
                 let g = self.soil.on(a.lerp(to, (k as f32 + 0.5) / 5.0));
@@ -605,6 +593,177 @@ impl Canvas<'_> {
         }
     }
 
+    /// Il Raggio trasformato: un'onda che esce dalle mani. Ha un corpo vero, perché chi la tiene la guarda d'infilata e un
+    /// foglietto girato verso di lui diventerebbe una macchia. `lit` da quanto esce, di `span`; `u` dal colpo.
+    pub(super) fn wave(&mut self, a: Vec3, b: Vec3, lit: f32, span: f32, u: f32) {
+        let d = (b - a).normalize_or(Vec3::X);
+        let end = a.distance(b);
+        // esce correndo, e alla fine si assottiglia
+        let long = (lit * 110.0).min(end);
+        let fat = ease(lit / 0.25) * (1.0 - ease((u - 0.24) / 0.35)) * (1.0 - 0.25 * ease((lit - span + 0.3) / 0.3));
+        if fat < 0.02 {
+            return;
+        }
+        let beat = 1.0 + 0.07 * (self.now * 47.0).sin() + 0.05 * (self.now * 31.0).sin();
+        // stretta fra le mani, piena dopo qualche metro
+        let wide = |l: f32| (0.10 + 1.05 * ease(l / 12.0)) * fat * beat;
+        let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(d);
+        // corpo d'oro a fasce chiare che corrono via: tutta bianca sarebbe una macchia, e non si vedrebbe che va
+        let run = self.now * 7.0;
+        let cut = |k: f32| 0.16 * k.max(0.0).powf(1.75);
+        for k in 0..26 {
+            let (p, q) = (cut(k as f32 - 1.0 + run.fract()).min(long), cut(k as f32 + run.fract()).min(long));
+            if q - p < 0.01 {
+                continue;
+            }
+            let pale = (k - run.floor() as i32).rem_euclid(3) == 0;
+            let r = wide(0.5 * (p + q));
+            let (x, y) = (a + d * p, a + d * (q + 0.02));
+            self.rod(Paint::Solid(if pale { Hue::Pale } else { Hue::Gold }), x, y, r * if pale { 0.92 } else { 0.80 });
+        }
+        // anelli che corrono via, e due nastri che le si avvitano attorno
+        for k in 0..7 {
+            let l = ((self.now * 26.0 + k as f32 * 6.5) % 45.5) + 1.2;
+            if l < long {
+                self.ring(Paint::Solid(Hue::Pale), a + d * l, side, up, wide(l) * 1.35, 0.018 + 0.05 * (l / 12.0).min(1.0), 0.0);
+            }
+        }
+        let now = self.now;
+        for s in 0..3 {
+            let on = |l: f32| {
+                let t = l * 0.9 - now * 21.0 + s as f32 * TAU / 3.0;
+                a + d * l + (side * t.cos() + up * t.sin()) * wide(l) * 1.25
+            };
+            let n = (long.min(24.0) / 0.7) as i32;
+            for k in 1..n {
+                let l = k as f32 * 0.7;
+                self.strip(Kind::Beam, on(l), on(l + 0.75), 0.03 + 0.05 * (l / 10.0).min(1.0), HOLY * 1.1, 0.1, 0.3);
+            }
+        }
+        self.halo_at(a, 0.30 * fat * beat, HOLY * 0.5);
+        for _ in 0..self.few(90.0) {
+            // schegge risucchiate verso le mani
+            let q = self.cloud.any() * (0.9 + 0.8 * self.r());
+            self.mote(a + d * 0.6 + q, -q * 3.0 + d * 2.0, 0.010, 0.26, HOLY * 1.4);
+        }
+        if long < end {
+            return;
+        }
+        // dove batte
+        let low = self.soil.on(b);
+        let far = b.distance(self.eye);
+        self.halo_at(b, (1.6 + 0.05 * far) * beat * fat, HOLY * 0.6);
+        self.face(Kind::Star, b - d * 0.6, 2.1 * beat * fat, HOLY * 1.3, 0.0, 0.0, (self.now * 20.0).floor() * 0.37);
+        if b.y - low.y > 2.0 {
+            return;
+        }
+        self.lamp(b + Vec3::Y * 1.5, hue(Element::Light), 3.0e6, 0.08);
+        for _ in 0..self.few(70.0) {
+            let v = (self.cloud.any() + Vec3::Y * 0.9) * (5.0 + 7.0 * self.r());
+            self.mote(b, v, 0.04, 0.5, HOLY * 1.6);
+        }
+        for _ in 0..self.few(16.0) {
+            let v = (self.cloud.s() - d * 0.5) * 3.0 + Vec3::Y * (3.0 + 4.0 * self.r());
+            let size = 0.7 + 0.8 * self.r();
+            self.puff(low + Vec3::Y * 0.3, v, size, 0.8, DUST);
+        }
+        if self.few(3.2) > 0 {
+            if self.airy() {
+                self.cloud.gold = true;
+                self.cloud.fireball(b + Vec3::Y * 0.6, Vec3::Y * 4.0, 2.6, 1.3, SMUT);
+                self.cloud.gold = false;
+            }
+            let n = self.soil.normal(low);
+            self.cloud.stamp(Kind::Scorch, low, n, 1.6, 12.0, HOLY);
+            self.jolt(low, 0.25);
+        }
+    }
+
+    /// La Colonna trasformata: un tornado di fuoco che cammina. `lit` da quanto gira, `on` 1 finché c'è, poi si disfa.
+    pub(super) fn twister(&mut self, at: Vec3, r: f32, lit: f32, on: f32) {
+        if on <= 0.0 {
+            return;
+        }
+        let up = Vec3::Y;
+        let foot = self.soil.on(at);
+        let grow = ease(0.35 + lit / 0.8);
+        let tall = 21.0 * grow;
+        let now = self.now;
+        // il fusto non è dritto: si piega e si torce mentre cammina
+        let spine = |y: f32| foot + up * y + vec3((now * 1.3 + y * 0.16).sin(), 0.0, (now * 1.05 + y * 0.13).cos()) * (0.012 * y * y).min(2.4);
+        let wide = |y: f32| r * (0.42 + 0.055 * y + 0.0045 * y * y) * (0.4 + 0.6 * on);
+        // tre imbuti uno dentro l'altro, a tratti perché seguano la piega
+        for (n, (k, c, w)) in [(1.0, SOOT * vec4(1.5, 1.1, 0.9, 1.0), 0.85), (0.82, FLAME * 0.75, 1.0), (0.45, BLAZING, 1.0)].into_iter().enumerate() {
+            let parts = 5;
+            for p in 0..parts {
+                let (y, z) = (tall * p as f32 / parts as f32, tall * (p as f32 + 1.25) / parts as f32);
+                let (a, b) = (spine(y), spine(z));
+                self.strip(Kind::Twist, a, b, wide(z) * k, c.with_w(w * on), 1.0 - on, 0.55 + 0.11 * n as f32 + 0.03 * p as f32);
+            }
+        }
+        // il cuore di fuoco
+        self.strip(Kind::Pyre, foot - up * 0.8, spine(tall * 0.75), r * 0.75 * on, BLAZING, 1.0 - on, 0.21);
+        // lingue che gli salgono attorno a vite: sono loro a far vedere che gira
+        for n in 0..16 {
+            let run = now * (0.34 + 0.16 * h(n, 91)) + h(n, 92);
+            let high = run.fract();
+            let on_it = |k: f32| {
+                let y = (high + k).max(0.0) * tall;
+                let a = n as f32 * 2.4 - now * 7.5 - (high + k) * 7.0;
+                spine(y) + dir(a) * wide(y) * 1.06
+            };
+            let thin = (high * 6.0).min(1.0) * ((1.0 - high) * 4.0).min(1.0) * on;
+            for k in 0..4 {
+                let (p, q) = (on_it(-0.045 * k as f32), on_it(-0.045 * (k + 1) as f32));
+                let c = if n % 3 == 0 { CORE } else { FLAME * 1.2 };
+                self.strip(Kind::Blaze, q, p, (0.50 - 0.09 * k as f32) * thin, c, 0.15 * k as f32, h(n, 93));
+            }
+        }
+        // pezzi di terra e di brace presi nel giro
+        for n in 0..30 {
+            let high = (now * (0.22 + 0.2 * h(n, 94)) + h(n, 95)).fract();
+            let y = high * tall * 0.9;
+            let a = n as f32 * 1.9 - now * (5.0 + 2.5 * h(n, 96));
+            let q = spine(y) + dir(a) * wide(y) * (1.1 + 0.5 * h(n, 97));
+            let turn = Quat::from_euler(EulerRot::XYZ, a * 1.7, a, n as f32);
+            let p = if n % 4 == 0 { Paint::Solid(Hue::El(Element::Fire as u8)) } else { Paint::Stone };
+            self.put(Shape::Rock, p, q, turn, vec3(0.20, 0.15, 0.24) * (0.5 + 1.3 * h(n, 98)) * on);
+        }
+        // la gonna di fuoco e polvere ai piedi
+        for n in 0..14 {
+            let a = n as f32 * TAU / 14.0 - now * 4.0;
+            let q = self.soil.on(foot + dir(a) * r * (0.9 + 0.35 * h(n, 99)));
+            self.blaze(q, (1.3 + 1.2 * h(n, 88)) * on, 0.55, Element::Fire, 1.0 - on, h(n, 89));
+        }
+        self.flat(Kind::Glow, foot, r * 3.2, FLAME * 0.9 * on, 0.0, 0.0);
+        self.halo_at(spine(4.0), r * 3.0, FLAME * 0.5 * on);
+        if on < 0.5 {
+            return;
+        }
+        self.lamp(foot + up * 3.0, Color::srgb(1.0, 0.50, 0.16), 5.0e6, 0.08);
+        for _ in 0..self.few(26.0) {
+            // la polvere gli corre incontro girando
+            let d = dir(self.r() * TAU);
+            let q = self.soil.on(foot + d * r * (1.8 + 1.4 * self.r()));
+            let v = d.cross(up) * -6.0 - d * 3.5 + up * 1.5;
+            let size = 0.7 + 0.7 * self.r();
+            self.puff(q + up * 0.3, v, size, 0.7, DUST);
+        }
+        let n = self.few(80.0);
+        self.cloud.embers(foot, r * 1.4, n, 9.0, SPARK);
+        for _ in 0..self.few(9.0) {
+            let q = spine(tall * (0.8 + 0.2 * self.r()));
+            let d = dir(self.r() * TAU);
+            self.cloud.soot(q + d * wide(tall) * 0.8, d.cross(up) * -5.0 + up * 3.0, 2.0, 1.3, SOOT, 0.5);
+        }
+        if self.few(2.5) > 0 {
+            let n = self.soil.normal(foot);
+            self.cloud.stamp(Kind::Scorch, foot, n, r * 1.3, 12.0, FLAME * 1.2);
+            self.jolt(foot, 0.22);
+        }
+    }
+
     // ------------------------------------------------------------------ Macerie
 
     /// Un mulinello di polvere strappa i sassi da terra; ognuno ricade con la sua scia e apre la terra.
@@ -612,9 +771,7 @@ impl Canvas<'_> {
         let foot = self.soil.on(mid);
         if u < 0.0 {
             let k = s / hit;
-            // trasformate restano a girare attorno a chi le ha chiamate: il mulinello le alza e si dirada, se no lo acceca
-            let long = hit > 2.0;
-            let (on, off) = if long { (ease(s / 0.3), ease((s - 0.5) / 0.4)) } else { (ease(k / 0.25), ease((k - 0.80) / 0.20)) };
+            let (on, off) = (ease(k / 0.25), ease((k - 0.80) / 0.20));
             let c = (DUST * 0.85).with_w(1.1 * on);
             self.strip(Kind::Twist, foot - Vec3::Y * 0.2, foot + Vec3::Y * 9.0 * on, 4.2, c, off, 0.1);
             self.strip(Kind::Twist, foot - Vec3::Y * 0.2, foot + Vec3::Y * 6.5 * on, 2.4, c * 1.25, off, 0.33);
@@ -624,7 +781,7 @@ impl Canvas<'_> {
                 let (size, life) = (0.6 + 0.7 * self.r(), 0.6 + 0.6 * self.r());
                 self.puff(self.soil.on(mid + d) + Vec3::Y * 0.2, v, size, life, DUST);
             }
-            for n in 0..if long { 0 } else { 26 } {
+            for n in 0..26 {
                 // sassolini in orbita
                 let a = self.now * (6.0 + 3.0 * h(n, 71)) + n as f32 * 1.3;
                 let up = 0.5 + 6.5 * ((self.now * 0.7 + h(n, 72)).fract()) * on;
@@ -632,6 +789,10 @@ impl Canvas<'_> {
                 let turn = Quat::from_euler(EulerRot::XYZ, a * 1.7, a, n as f32);
                 self.put(Shape::Rock, Paint::Stone, q, turn, vec3(0.09, 0.07, 0.11) * (0.6 + 1.4 * h(n, 73)));
             }
+        }
+        if at.len() >= crate::sim::miracle::BALL {
+            // trasformate non cadono: diventano la Valanga
+            return;
         }
         for (k, q) in at.iter().enumerate() {
             // quando tocca terra il pezzo `k`
@@ -660,6 +821,53 @@ impl Canvas<'_> {
                 }
             }
             self.hurl(Chunk::Rock, self.soil.on(*q) + Vec3::Y * 0.3, t, 4, (4.5, 7.5), 0.11, 160 + k as i32);
+        }
+    }
+
+    /// La Valanga che rotola: la polvere che alza, i pezzi che perde, la terra che salta davanti.
+    pub(super) fn avalanche(&mut self, b: &crate::sim::avalanche::Ball, at: Vec3) {
+        let up = Vec3::Y;
+        if !b.rolling() {
+            for _ in 0..self.few(50.0) {
+                let d = self.cloud.any();
+                self.puff(at + d * b.r, d * 1.5, 0.7, 0.6, DUST);
+            }
+            return;
+        }
+        let (dir, r) = (b.dir, b.r);
+        let side = dir.cross(up);
+        let foot = self.soil.on(at);
+        // appena toccata terra
+        let fresh = ease(1.0 - b.t / 0.25);
+        if b.t < 0.05 {
+            self.skirt(foot, 14, 9.0, 1.2, DUST);
+        }
+        for _ in 0..self.few(44.0 + 60.0 * fresh) {
+            // due ali di polvere ai lati, e la scia dietro
+            let s = if self.r() < 0.5 { -1.0 } else { 1.0 };
+            let q = self.soil.on(foot + side * s * r * (0.5 + 0.4 * self.r()) - dir * r * 0.8 * self.r()) + up * 0.3;
+            let v = side * s * (2.0 + 3.5 * self.r()) - dir * 1.0 + up * (1.0 + 2.5 * self.r());
+            let (size, life) = ((0.5 + 0.5 * self.r()) * (0.5 + 0.35 * r), 0.9 + 0.8 * self.r());
+            self.puff(q, v, size, life, DUST);
+        }
+        for _ in 0..self.few(5.0) {
+            if self.airy() {
+                let q = foot - dir * r * 1.2 + up * r * 0.5;
+                self.cloud.fallout(q, r * 0.7, DUST.with_w(0.6));
+            }
+        }
+        // sassi che le saltano davanti e attorno: sempre gli stessi, in giro continuo
+        for n in 0..26 {
+            let u = (self.now * (1.1 + 0.7 * h(n, 61)) + h(n, 62)).fract();
+            let a = (h(n, 63) - 0.5) * 2.6;
+            let d = dir * a.cos() + side * a.sin();
+            let q = foot + d * r * (0.75 + 0.9 * u) + up * (4.0 * u * (1.0 - u) * (0.5 + 1.5 * h(n, 64)) * 0.5 * r);
+            let turn = Quat::from_euler(EulerRot::XYZ, u * 9.0, n as f32, u * 6.0);
+            self.put(Shape::Rock, Paint::Stone, q, turn, vec3(0.16, 0.12, 0.19) * (0.5 + 1.3 * h(n, 65)) * (0.6 + 0.2 * r));
+        }
+        if self.few(9.0) > 0 {
+            self.cloud.sparks(foot + dir * r * 0.5 + up * 0.2, up, 8, 7.0, 6.0, SPARK);
+            self.jolt(foot, 0.10 + 0.07 * r);
         }
     }
 
