@@ -54,7 +54,7 @@ fn give(p: vec3<f32>) -> vec3<f32> {
     return sum;
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> dents: Dents;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var wake_sampler: sampler;

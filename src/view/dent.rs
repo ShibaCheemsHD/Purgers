@@ -25,6 +25,7 @@ pub fn start(mut buffers: ResMut<Assets<ShaderBuffer>>) {
     for h in [LIVE, NONE] {
         _ = buffers.insert(&h, sheet(&[Vec4::ZERO; 1 + 2 * MAX]));
     }
+    _ = buffers.insert(&super::skin::MOOD, super::skin::Mood::default().sheet());
 }
 
 pub struct Dent {
