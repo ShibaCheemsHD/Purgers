@@ -106,7 +106,7 @@ impl Arm {
             Arm::Jack => "Plant it in the ground: each shock wave is wider and knocks the crowd off its feet. On something big it cracks armour open. You cannot move while it works.",
             Arm::Founder => "Fast punches that splash molten metal on whoever stands behind. Hold right click to grab, then left click crushes, letting go throws.",
             Arm::Surge => "Makes room. The halo on your head blazes, then bursts into a sea of light that burns everyone and hurls them far away. Only the big ones keep their feet.",
-            Arm::Snare => "Gathers. Throw your halo at a crowd: it opens wide above them, drops to the ground and closes, dragging everyone inside into one bundle. The more you catch, the harder it crushes.",
+            Arm::Snare => "Gathers. Hold to spin your halo overhead, let go to throw it, flick as you release to bend the throw. The longer the spin, the wider it opens: it drops around the crowd and closes, dragging everyone inside into one bundle. The more you catch, the harder it crushes.",
             _ => "",
         }
     }

@@ -12,7 +12,7 @@ use super::rack::Hold;
 use super::{Arm, DT, Ev, Input, Out, Shot, Snd, Way, World, voxel};
 use bevy::math::{Quat, Vec3, vec3};
 use std::collections::BTreeMap;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// Secondi per riavere l'aureola, dopo un'Onda e dopo un Cappio.
 pub const REST: (f32, f32) = (9.0, 12.0);
@@ -32,16 +32,23 @@ pub const FAR: f32 = 18.0;
 const HURL: (f32, f32) = (19.0, 11.0);
 const HURT: f32 = 0.45;
 
-/// Il Cappio: portata; raggio appena arrivato e del tutto aperto; a che altezza si apre.
+/// Il Cappio: portata; raggio aperto, lanciata subito e a piena rotazione; a che altezza si apre.
 pub const REACH: f32 = 34.0;
-pub const WIDE: (f32, f32) = (1.6, 10.0);
+pub const WIDE: (f32, f32) = (6.5, 11.5);
 pub const HOVER: f32 = 4.6;
-/// Secondi: il braccio che carica il lancio, l'aureola che si allarga, che cade a terra.
-pub const WIND: f32 = 0.46;
-pub const SPREAD: f32 = 0.62;
+/// Secondi: il minimo per alzare il braccio, quanto ci mette a girare al massimo, la frustata che la lascia andare.
+pub const RAISE: f32 = 0.26;
+pub const FULL: f32 = 1.0;
+pub const WHIP: f32 = 0.20;
+/// Secondi: l'aureola che si allarga, che cade a terra, che torna sulla testa.
+pub const SPREAD: f32 = 0.55;
 pub const FALL: f32 = 0.24;
-/// A che velocità vola.
-const CAST: f32 = 46.0;
+pub const HOME: f32 = 0.55;
+/// Quanti giri al secondo fa attorno al dito, tenuta lì e a piena rotazione.
+const WHIRL: (f32, f32) = (1.1, 5.5);
+/// A che velocità vola, secondo quanto girava; di quanto curva per ogni radiante al secondo dello sguardo, e al massimo.
+const CAST: (f32, f32) = (36.0, 58.0);
+const BEND: (f32, f32) = (1.6, 9.0);
 /// Chi mira vicino a un gruppo prende il gruppo: quanto lontano lo cerca, e di quanto può correggere.
 const FLOCK: (f32, f32) = (8.0, 5.0);
 /// Quanto ci mette a stringersi, e quanto li tiene prima dell'ultimo strappo.
@@ -73,10 +80,19 @@ pub struct Ring {
     /// L'Onda è già stata chiamata da quando la si è scelta: per la prossima va scelta di nuovo.
     lit: bool,
     down: bool,
+    /// Il Cappio gira attorno al dito: quanti giri ha fatto.
+    pub turn: f32,
+    /// Da quanto è partita la frustata.
+    pub whip: Option<f32>,
+    /// Quanto girava quando è stata lasciata, 0..1.
+    pub gave: f32,
+    /// Dove guardava un attimo fa, e quanto in fretta si sta girando: dà la curva al lancio.
+    yaw: f32,
+    sway: f32,
 }
 impl Default for Ring {
     fn default() -> Ring {
-        Ring { wait: 0.0, load: None, away: false, since: 9.0, lit: false, down: true }
+        Ring { wait: 0.0, load: None, away: false, since: 9.0, lit: false, down: true, turn: 0.0, whip: None, gave: 0.0, yaw: 0.0, sway: 0.0 }
     }
 }
 impl Ring {
@@ -90,17 +106,17 @@ impl Ring {
         }
         self.load.map(|t| t / LOAD).or((self.wait > 0.0 && self.since < 1.15).then_some(1.0))
     }
-    /// A che punto è il braccio che lancia il Cappio, 0..1.
-    pub fn wind(&self) -> Option<f32> {
-        self.load.filter(|_| !self.lit).map(|t| t / WIND)
+    /// Quanto gira sopra la testa il Cappio che si sta per lanciare, 0..1.
+    pub fn whirl(&self) -> Option<f32> {
+        self.load.filter(|_| !self.lit).map(|t| (t / FULL).min(1.0))
     }
     /// Per questo momento chi gioca si guarda da fuori: l'aureola sta sulla propria testa, e da dentro non si vedrebbe.
     pub fn outside(&self) -> bool {
-        self.load.is_some() || self.blaze().is_some() || self.away && self.since < 1.25
+        self.load.is_some() || self.blaze().is_some() || self.away && self.since < 1.5
     }
     /// Si cambia arma: la carica si perde, il tasto già giù non conta.
     pub(super) fn stow(&mut self) {
-        (self.load, self.lit, self.down) = (None, false, true);
+        (self.load, self.lit, self.down, self.whip) = (None, false, true, None);
     }
 }
 
@@ -142,6 +158,8 @@ pub enum Knot {
     Fall,
     Draw,
     Tie,
+    /// Torna a casa.
+    Home,
 }
 pub struct Noose {
     pub who: usize,
@@ -154,6 +172,9 @@ pub struct Noose {
     goal: Vec3,
     /// Quanto era aperto quando ha cominciato a stringersi.
     pub full: f32,
+    /// Quanto girava, e di quanti metri il volo curva di lato.
+    gave: f32,
+    bend: f32,
     pub caught: Vec<u32>,
 }
 impl Noose {
@@ -183,6 +204,9 @@ pub enum Omen {
     /// Il Cappio parte, arriva sopra di loro, cade a terra, si chiude, strappa.
     Toss { from: Vec3 },
     Hang { at: Vec3 },
+    /// Gira al massimo; è di nuovo sulla testa.
+    Ripe { at: Vec3 },
+    Home { at: Vec3 },
     Land { at: Vec3, wide: f32 },
     Shut { at: Vec3, n: usize },
     Wring { at: Vec3, wide: f32, n: usize },
@@ -196,16 +220,43 @@ impl World {
         let press = inp.fire && !r.down;
         r.down = inp.fire;
         let mid = p.pos + Vec3::Y;
+        if inp.arm == Arm::Snare && !r.away {
+            // gira attorno al dito, e a ogni giro fischia
+            let speed = WHIRL.0 + (WHIRL.1 - WHIRL.0) * r.whirl().unwrap_or(0.0);
+            let was = r.turn;
+            r.turn += speed * DT;
+            if r.turn.floor() > was.floor() && r.load.is_some() {
+                out.ev.push(Ev::Sound(Snd::Whoosh, mid + Vec3::Y, 0.25 + 0.06 * speed));
+            }
+            let spin = (inp.yaw - r.yaw + PI).rem_euclid(TAU) - PI;
+            r.sway += ((spin / DT).clamp(-9.0, 9.0) - r.sway) * 0.16;
+            r.yaw = inp.yaw;
+        }
         if let Some(t) = &mut r.load {
-            *t += DT;
             p.since_shot = 0.0;
             if inp.arm == Arm::Snare {
-                if *t >= WIND {
-                    (r.load, r.away, r.since) = (None, true, 0.0);
-                    self.toss(i, inp, out);
+                // tenendo premuto gira sempre più forte; lasciando parte
+                let was = *t;
+                match &mut r.whip {
+                    Some(w) => {
+                        *w += DT;
+                        if *w >= WHIP {
+                            (r.load, r.whip, r.away, r.since) = (None, None, true, 0.0);
+                            self.toss(i, inp, out);
+                        }
+                    }
+                    None if !inp.fire && *t >= RAISE => (r.whip, r.gave) = (Some(0.0), (*t / FULL).min(1.0)),
+                    None => {
+                        *t += DT;
+                        if was < FULL && *t >= FULL {
+                            out.ev.push(Ev::Aureole(Omen::Ripe { at: p.pos + Vec3::Y * 2.5 }));
+                            out.ev.push(Ev::Sound(Snd::Metal, mid, 0.9));
+                        }
+                    }
                 }
                 return true;
             }
+            *t += DT;
             if *t >= LOAD {
                 r.load = None;
                 (r.wait, r.since) = (REST.0, 0.0);
@@ -238,10 +289,14 @@ impl World {
     /// L'aureola lascia la mano.
     fn toss(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let goal = self.lasso(i, inp);
-        let from = self.players[i].pos + Vec3::Y * 1.5;
+        let d = flat(inp.ray_d).normalize_or(Vec3::NEG_Z);
+        let ring = &self.players[i].kit.ring;
+        let (gave, bend) = (ring.gave, (-ring.sway * BEND.0).clamp(-BEND.1, BEND.1));
+        let from = self.players[i].pos + Vec3::Y * 1.95 + d * 0.9;
         out.ev.push(Ev::Aureole(Omen::Toss { from }));
-        out.ev.push(Ev::Sound(Snd::Whoosh, from, 1.4));
-        self.yard.nooses.push(Noose { who: i, at: from, wide: 0.5, knot: Knot::Fly, t: 0.0, from, goal, full: WIDE.1, caught: vec![] });
+        out.ev.push(Ev::Sound(Snd::Whoosh, from, 1.2 + 0.5 * gave));
+        let full = WIDE.0 + (WIDE.1 - WIDE.0) * gave;
+        self.yard.nooses.push(Noose { who: i, at: from, wide: 0.7, knot: Knot::Fly, t: 0.0, from, goal, full, gave, bend, caught: vec![] });
     }
     /// Dove si poserebbe il Cappio adesso: a terra, sotto ciò che si guarda.
     fn lasso(&self, i: usize, inp: &Input) -> Vec3 {
@@ -279,6 +334,8 @@ impl World {
             if self.run_noose(&mut n, out) {
                 self.yard.nooses.push(n);
             } else if let Some(p) = self.players.get_mut(n.who) {
+                out.ev.push(Ev::Aureole(Omen::Home { at: n.at }));
+                out.ev.push(Ev::Sound(Snd::Metal, n.at, 0.6));
                 (p.kit.ring.away, p.kit.ring.wait) = (false, REST.1);
             }
         }
@@ -397,12 +454,15 @@ impl World {
         n.t += DT;
         match n.knot {
             Knot::Fly => {
-                // dritta e tesa come un disco, e sale sopra di loro nell'ultimo tratto
+                // tesa come un disco, curva da dove si stava girando lo sguardo, e sale sopra di loro
                 let over = n.goal + Vec3::Y * HOVER;
-                let all = (n.from.distance(over) / CAST).max(0.16);
+                let all = (n.from.distance(over) / (CAST.0 + (CAST.1 - CAST.0) * n.gave)).max(0.18);
                 let u = (n.t / all).min(1.0);
-                n.at = n.from.lerp(over, u) - Vec3::Y * (u * (1.0 - u) * 4.0 * 0.5);
-                n.wide = 0.5 + (WIDE.0 - 0.5) * u;
+                let side = flat(over - n.from).normalize_or(Vec3::X).cross(Vec3::Y);
+                let arc = 4.0 * u * (1.0 - u);
+                let bend = n.bend * (n.from.distance(over) / REACH).min(1.0);
+                n.at = n.from.lerp(over, u) + side * (bend * arc) - Vec3::Y * 0.5 * arc;
+                n.wide = 0.7 + (1.6 - 0.7) * u;
                 if u >= 1.0 {
                     (n.at, n.knot, n.t) = (over, Knot::Open, 0.0);
                     out.ev.push(Ev::Aureole(Omen::Hang { at: over }));
@@ -411,7 +471,7 @@ impl World {
             }
             Knot::Open => {
                 let u = (n.t / SPREAD).min(1.0);
-                n.wide = WIDE.0 + (WIDE.1 - WIDE.0) * (1.0 - (1.0 - u).powi(3));
+                n.wide = 1.6 + (n.full - 1.6) * (1.0 - (1.0 - u).powi(3));
                 if u >= 1.0 {
                     (n.knot, n.t) = (Knot::Fall, 0.0);
                     out.ev.push(Ev::Sound(Snd::Whoosh, n.at, 0.7));
@@ -459,8 +519,18 @@ impl World {
                 n.wide = (n.bundle() + 0.15) * (1.0 - 0.22 * (n.t / TIE).powi(2));
                 if n.t >= TIE || n.caught.is_empty() && n.t > 0.3 {
                     self.wring(n, out);
-                    return false;
+                    (n.from, n.full, n.knot, n.t) = (n.at + Vec3::Y * 0.9, n.wide, Knot::Home, 0.0);
                 }
+            }
+            Knot::Home => {
+                // torna sulla testa: parte piano, arriva di scatto
+                let Some(p) = self.players.get(n.who) else { return false };
+                let u = (n.t / HOME).min(1.0);
+                let e = u * u * (3.0 - 2.0 * u);
+                let to = p.pos + Vec3::Y * 2.15;
+                n.at = n.from.lerp(to, e) + Vec3::Y * (4.0 * e * (1.0 - e) * 1.6);
+                n.wide = n.full + (0.30 - n.full) * e;
+                return u < 1.0;
             }
         }
         true

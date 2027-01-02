@@ -5,7 +5,7 @@ use super::motion::{blend, span};
 use super::tools::{Moves, PARTS};
 use crate::sim::Arm;
 use crate::sim::arms::Kit;
-use crate::sim::aureole::LOAD;
+use crate::sim::aureole::{LOAD, RAISE, WHIP};
 use super::arsenal::HOOP;
 use bevy::math::{EulerRot, Mat3, Quat, Vec3, vec3};
 use bevy::prelude::Transform;
@@ -51,7 +51,8 @@ pub fn grips(arm: Arm) -> [Transform; 2] {
     };
     match arm {
         // come un volante: una mano per parte, il pollice sopra
-        Arm::Surge | Arm::Snare => [lay(Vec3::ZERO, vec3(-1.0, 0.25, 0.0), vec3(-0.15, -0.55, -0.85), 1.0), lay(vec3(-2.0 * HOOP, 0.0, 0.0), vec3(1.0, 0.25, 0.0), vec3(0.15, -0.55, -0.85), -1.0)],
+        Arm::Snare => [lay(Vec3::ZERO, vec3(-0.80, 0.0, -0.60), vec3(-0.06, 1.0, -0.14), 1.0), lay(vec3(-0.45, -0.60, 0.20), Vec3::X, Vec3::NEG_Z, -1.0)],
+        Arm::Surge => [lay(Vec3::ZERO, vec3(-1.0, 0.25, 0.0), vec3(-0.15, -0.55, -0.85), 1.0), lay(vec3(-2.0 * HOOP, 0.0, 0.0), vec3(1.0, 0.25, 0.0), vec3(0.15, -0.55, -0.85), -1.0)],
         Arm::Mixer => [at(vec3(0.0, -0.140, 0.079), up - 0.23), at(vec3(0.0, -0.175, -0.337), up)],
         Arm::Seraph => [at(vec3(0.0, -0.080, 0.043), up - 0.21), at(vec3(-0.040, -0.100, 0.020), up - 0.21)],
         Arm::Storm => [at(vec3(0.0, -0.082, 0.043), up - 0.21), at(vec3(-0.040, -0.102, 0.020), up - 0.21)],
@@ -97,8 +98,14 @@ pub fn tip(arm: Arm) -> Vec3 {
 /// Prima persona, nello spazio di chi guarda: al fianco, in mira, di corsa. Dove sta l'arma; giro, alzata, inclinazione.
 pub fn poses(arm: Arm) -> Option<[[Vec3; 2]; 3]> {
     Some(match arm {
+        // l'indice alzato, e l'aureola che ci gira attorno
+        Arm::Snare => [
+            [vec3(0.27, -0.25, -0.66), vec3(0.0, 0.34, -0.06)],
+            [vec3(0.25, -0.22, -0.66), vec3(0.0, 0.30, -0.06)],
+            [vec3(0.30, -0.33, -0.60), vec3(0.10, 0.20, -0.16)],
+        ],
         // davanti al petto, inclinata: si vede tutto l'anello
-        Arm::Surge | Arm::Snare => [
+        Arm::Surge => [
             [vec3(HOOP, -0.30, -0.66), vec3(0.0, 0.42, 0.0)],
             [vec3(HOOP, -0.28, -0.66), vec3(0.0, 0.36, 0.0)],
             [vec3(HOOP, -0.42, -0.58), vec3(0.10, 0.20, 0.0)],
@@ -225,15 +232,14 @@ fn done(arm: Arm, k: &Kit) -> f32 {
     if k.reload > 0.0 && all > 0.0 { 1.0 - (k.reload / all).clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// Il lancio del Cappio: quanto il braccio è raccolto, e quanto si è aperto dopo averla lasciata.
-fn toss(k: &Kit) -> (f32, f32) {
+/// Il lancio del Cappio: quanto il braccio è alzato a farla girare, quanto è tirato indietro, quanto è arrivato avanti.
+fn toss(k: &Kit) -> [f32; 3] {
     let r = &k.ring;
-    match r.wind() {
-        // l'ultimo istante è già la frustata
-        Some(u) => (span(u, 0.0, 0.62), span(u, 0.78, 1.0) * 0.55),
-        None if r.away => (1.0, 0.55 + 0.45 * span(r.since, 0.0, 0.07)),
-        None => (0.0, 0.0),
+    if let Some(t) = r.load {
+        let w = r.whip.unwrap_or(0.0) / WHIP;
+        return [span(t, 0.0, RAISE), span(w, 0.0, 0.45) * (1.0 - span(w, 0.45, 1.0)), span(w, 0.40, 1.0)];
     }
+    [0.0, 0.0, if r.away { 1.0 } else { 0.0 }]
 }
 
 /// Le pose che prende davanti agli occhi, e quanto conta ognuna adesso: ricariche, e ciò che si fa tenendo premuto.
@@ -249,12 +255,13 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
             let buzz = vec3((now * 79.0).sin(), (now * 93.0).cos(), (now * 87.0).sin()) * 0.006 * span(t, LOAD * 0.3, LOAD);
             vec![([vec3(0.06, -0.26, -0.42) + buzz, vec3(0.0, 0.90, 0.0)], span(t, 0.0, 0.22))]
         }
-        // un rovescio da disco: raccolto a sinistra, poi il braccio si apre
+        // su, a farla girare, poi la frustata in avanti
         Arm::Snare => {
-            let (cock, fling) = toss(k);
+            let [up, back, fore] = toss(k);
             vec![
-                ([vec3(-0.02, -0.20, -0.50), vec3(-0.20, 0.10, 0.10)], cock * (1.0 - fling)),
-                ([vec3(0.62, -0.12, -0.78), vec3(-1.30, 0.10, 0.0)], fling * (1.0 - span(k.ring.since, 0.45, 0.90))),
+                ([vec3(0.30, 0.10, -0.60), vec3(0.0, 0.10, 0.0)], up),
+                ([vec3(0.42, 0.10, -0.40), vec3(-0.20, 0.50, 0.0)], back),
+                ([vec3(0.06, -0.16, -0.92), vec3(0.20, -0.70, 0.10)], fore * (1.0 - span(k.ring.since, 0.30, 0.70))),
             ]
         }
         // la si tiene sul ginocchio e si pompa: una canna a ogni colpo di mantice
@@ -337,13 +344,16 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     };
     match arm {
         Arm::Surge | Arm::Snare => {
-            // il cerchio sta nella mano destra, il centro gli sta di lato: gira su di sé. Quando è via, in mano non resta niente
-            // l'Onda la fa l'aureola che si ha in testa: le mani restano vuote
-            let out = arm == Arm::Surge || k.ring.away || k.ring.wait > 0.0;
-            let c = vec3(-HOOP, 0.0, 0.0);
-            let fast = k.ring.load.map_or(0.0, |t| t * t * 40.0);
-            parts[1] = Transform::from_translation(c).with_rotation(Quat::from_rotation_y(now * 0.6 + fast));
-            if out {
+            // l'Onda la fa l'aureola che si ha in testa: le mani restano vuote. Quella del Cappio gira attorno all'indice alzato
+            let (charge, turn) = (k.ring.whirl().unwrap_or(0.0), k.ring.turn * TAU);
+            let up = span(k.ring.load.unwrap_or(0.0), 0.0, RAISE);
+            let big = 1.0 + up * (1.3 + 1.0 * charge);
+            // non gira in piano: più va piano più ciondola. Presa velocità si stacca dal dito e ci gira sopra, inclinata verso chi guarda
+            let flip = k.ring.whip.unwrap_or(0.0) / WHIP;
+            let sag = Quat::from_rotation_x(0.50 * up * (1.0 - flip)) * Quat::from_rotation_y(turn) * Quat::from_rotation_z(0.30 - 0.22 * up);
+            let c = vec3(0.0, 0.115 + 0.34 * up, -0.015) + sag * vec3(-HOOP * big * (0.88 - 0.68 * up), 0.0, 0.0);
+            parts[1] = Transform::from_translation(c).with_rotation(sag * Quat::from_rotation_y(turn * 0.7)).with_scale(Vec3::splat(big));
+            if arm == Arm::Surge || k.ring.away || k.ring.wait > 0.0 {
                 parts[1] = gone(parts[1]);
             }
             if arm == Arm::Surge {
@@ -356,14 +366,18 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
                 grip.translation.x = -wide;
                 return Moves { left: (grip, 1.0), parts, ..still };
             }
-            let (cock, fling) = toss(k);
-            let back = 1.0 - span(k.ring.since, 0.45, 0.90) * k.ring.away as i32 as f32;
+            let [up, back, fore] = toss(k);
+            let rest = 1.0 - span(k.ring.since, 0.30, 0.75) * k.ring.away as i32 as f32;
             let pose = |p: Vec3, yaw: f32, lift: f32, roll: f32| Transform::from_translation(p).with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, lift, roll));
-            // raccolta contro il fianco sinistro, poi tutto il braccio in fuori e davanti
-            let at = super::motion::blend(pose(vec3(-0.34, 0.20, -0.52), -0.25, 0.0, 0.18), pose(vec3(0.78, 0.46, -0.66), -1.55, 0.10, -0.10), fling);
-            // vista da fuori la disegna `fx::aureole`, grande quanto quella che poi vola
-            let heave = vec3(0.16 * cock - 0.06 * fling, 0.85 * cock * (1.0 - fling) - 0.60 * fling, 0.10 * cock - 0.16 * fling) * back;
-            Moves { left: (grip, 1.0), rest: (at, cock * back), heave, parts, ..still }
+            // il braccio in alto fa piccoli cerchi col disco; poi dietro la spalla, poi tutto avanti, e la mano prosegue oltre
+            let high = pose(vec3(0.36 + 0.05 * turn.cos(), 1.16, -0.12 + 0.05 * turn.sin()), 0.0, 0.0, 0.0);
+            let behind = pose(vec3(0.60, 0.86, 0.16), -0.25, 0.45, 0.0);
+            let after = span(k.ring.since, 0.0, 0.22) * k.ring.away as i32 as f32;
+            let front = blend(pose(vec3(0.16, 0.56, -0.95), 0.10, -0.75, 0.0), pose(vec3(-0.22, 0.10, -0.78), 0.50, -1.15, 0.20), after);
+            let at = blend(blend(high, behind, back), front, fore);
+            // tutto il corpo: si arcua, poi ci va dietro
+            let heave = vec3(-0.10 * up - 0.16 * back + 0.40 * fore, -0.30 * back + 0.45 * fore, -0.10 * up + 0.10 * fore) * rest;
+            Moves { rest: (at, up.max(fore) * rest), heave, parts, ..still }
         }
         Arm::Mixer => {
             parts[1].rotation *= Quat::from_rotation_y(now * 1.3 + 7.0 * since.min(0.1) + TAU * 3.0 * span(u, 0.50, 0.98));
@@ -445,6 +459,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
 pub fn helped(arm: Arm, k: &Kit) -> f32 {
     match arm {
         Arm::Grasp => k.rack.hold.as_ref().map_or(0.0, |h| span(h.t, 0.10, 0.45)),
+        Arm::Snare => 0.0,
         _ => 1.0,
     }
 }

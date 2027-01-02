@@ -1244,7 +1244,7 @@ impl Gait {
         let one = match shown {
             Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse => 1.0 - moves.left.1,
             Arm::Grasp => 1.0 - brandish::helped(shown, k),
-            Arm::Snare => k.ring.wind().map_or(k.ring.away as i32 as f32, |u| span(u, 0.35, 0.60)),
+            Arm::Snare => 1.0,
             _ => 0.0,
         };
         self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);

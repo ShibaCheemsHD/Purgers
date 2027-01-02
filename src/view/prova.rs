@@ -65,6 +65,7 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
 }
 /// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
 const ARMED: u32 = 330;
+const ROUND: u32 = 460;
 /// Quali armi mostra, e in che ordine: tutte, o quelle numerate in `ARMI=4,5`.
 /// Le riprese della scena `aureola`: 0-2 le tre Onde, 3 il Cappio. `GIRI=1,3` ne fa solo alcune.
 fn turns() -> Vec<usize> {
@@ -3006,7 +3007,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let (eye, dir) = all[std::env::var("POSTO").ok().and_then(|p| p.parse().ok()).unwrap_or(0) % all.len()];
             let d = dir.with_y(0.0).normalize_or(Vec3::Z);
             let home = (-d.x).atan2(-d.z);
-            let (k, t) = (f.saturating_sub(300) / ARMED, f.saturating_sub(300) % ARMED);
+            let (k, t) = (f.saturating_sub(300) / ROUND, f.saturating_sub(300) % ROUND);
             let list = turns();
             let take = list[(k as usize).min(list.len() - 1)];
             let class = if take == 3 { Arm::Snare } else { Arm::Surge };
@@ -3046,7 +3047,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let done = !r.ready() && r.load.is_none() && r.since > if take == 3 { 0.95 } else { 1.15 };
             l.arm = if done || take < 3 && t < 50 { Arm::Boiler } else { class };
             let (hold, yaw, pitch) = if take == 3 {
-                (t > 50 && t < 56, home + 0.10 * (t as f32 * 0.02).sin(), if t < 84 { -0.13 } else { -0.10 })
+                (t > 50 && t < 108, home + 0.10 * (t as f32 * 0.02).sin() - if t > 98 && t < 128 { 0.35 } else { 0.0 }, if t < 140 { -0.13 } else { -0.10 })
             } else {
                 (false, home + 0.10 * (t as f32 * 0.013).sin(), -0.10)
             };

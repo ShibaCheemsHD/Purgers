@@ -1104,7 +1104,10 @@ impl Own {
         if moves.fed.is_some() {
             hold[1] = GRIP.to(PINCH, 0.45);
         }
-        if shown == Arm::Jack || blade {
+        if shown == Arm::Snare {
+            // l'indice fa da perno; lanciata, la mano si apre
+            hold[0] = POINT.to(WIDE, span(k.ring.since, 0.0, 0.06) * k.ring.away as i32 as f32);
+        } else if shown == Arm::Jack || blade {
         } else {
             let pull = (1.0 - p.since_shot / 0.11).clamp(0.0, 1.0);
             // corre col dito fuori dal grilletto, come si deve

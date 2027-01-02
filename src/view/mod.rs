@@ -918,10 +918,13 @@ fn camera(
     }
     if *outside > 0.0 {
         // più alta e più indietro del solito: davanti si deve vedere dove vanno a finire
-        // il lancio si guarda da sinistra, dove il braccio si raccoglie e il disco non è coperto dalle spalle
-        let side = if p.kit.load[3] == Arm::Snare { vec3(-2.3, 0.75, 4.1) } else { vec3(0.0, 1.35, 5.0) };
+        // il lancio si guarda con l'angelo da una parte: il mirino resta libero
+        let side = if p.kit.load[3] == Arm::Snare { vec3(-1.15, 1.05, 4.3) } else { vec3(0.0, 1.35, 5.0) };
         let far = eye + Quat::from_rotation_y(yaw) * side;
-        at = fly::clear(&view.sim, eye, at.lerp(far, *outside * *outside * (3.0 - 2.0 * *outside)));
+        let k = *outside * *outside * (3.0 - 2.0 * *outside);
+        // esce e rientra passando sopra la testa, non attraverso il corpo
+        let over = Vec3::Y * (4.0 * k * (1.0 - k) * 0.95);
+        at = fly::clear(&view.sim, eye, at.lerp(far, k) + over);
     }
     let drop = flow.stage == Stage::Drop;
     if !drop {

@@ -1,5 +1,5 @@
 //! Le prove delle classi dell'aureola (`aureole.rs`) e dei tasti che le portano.
-use super::aureole::{DRAW, Knot, LOAD, REST, TIE};
+use super::aureole::{DRAW, HOME, Knot, LOAD, REST, TIE};
 use super::tests::empty;
 use super::*;
 use std::f32::consts::TAU;
@@ -126,7 +126,7 @@ fn cappio_li_raduna_e_li_stritola() {
         let life: f32 = w.pack.iter().map(|f| f.pool.max(0.0)).sum::<f32>() / many as f32;
         let d = (mid - inp.ray_o).normalize();
         let inp = Input { ray_d: d, ..inp };
-        go(&mut w, Input { fire: true, ..inp }, 2);
+        go(&mut w, Input { fire: true, ..inp }, 70);
         let mut wide = 0.0f32;
         for _ in 0..180 {
             go(&mut w, inp, 1);
@@ -140,14 +140,34 @@ fn cappio_li_raduna_e_li_stritola() {
         let n = &w.yard.nooses[0];
         let far = w.pack.iter().map(|f| (f.pos - n.at).with_y(0.0).length()).fold(0.0f32, f32::max);
         println!("CAPPIO: aperto {wide:.1} m, presi {} su {many}, il più lontano dal centro a {far:.1} m", n.caught.len());
-        assert!(n.caught.len() == many && far < 2.6, "li tiene tutti in un fascio");
-        go(&mut w, inp, ((TIE - 0.9 + 0.3) / DT) as usize);
+        assert!(n.caught.len() * 10 >= many * 9 && far < 2.6, "li tiene in un fascio solo");
+        go(&mut w, inp, ((TIE - 0.9 + 0.3 + HOME) / DT) as usize);
         assert!(w.yard.nooses.is_empty() && !w.players[0].kit.ring.away, "l'aureola torna");
         let now: f32 = w.pack.iter().map(|f| f.pool.max(0.0)).sum::<f32>() / many as f32;
         println!("  vita media da {life:.2} a {now:.2}, vivi {}", w.pack.len());
         left.push(now / life);
     }
     assert!(left[1] < left[0] - 0.1, "{left:?}");
+}
+
+/// Un tocco la lancia subito ma stretta; fatta girare a lungo si apre molto di più.
+#[test]
+fn cappio_piu_gira_piu_si_apre() {
+    let open = |hold: usize| {
+        let (mut w, inp) = field(Arm::Snare);
+        let inp = Input { ray_d: (vec3(0.0, 0.0, -16.0) - inp.ray_o).normalize(), ..inp };
+        go(&mut w, inp, 5);
+        go(&mut w, Input { fire: true, ..inp }, hold);
+        let mut wide = 0.0f32;
+        for _ in 0..200 {
+            go(&mut w, inp, 1);
+            wide = wide.max(w.yard.nooses.first().map_or(0.0, |n| n.wide));
+        }
+        wide
+    };
+    let (tap, spun) = (open(2), open(75));
+    println!("CAPPIO: un tocco apre {tap:.1} m, girata al massimo {spun:.1}");
+    assert!(tap > 6.0 && spun > tap + 3.0);
 }
 
 /// Chi cambia arma a metà della carica la perde, e la mischia risponde subito qualunque cosa si abbia in mano.

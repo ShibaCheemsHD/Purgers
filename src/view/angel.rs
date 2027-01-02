@@ -469,7 +469,7 @@ pub fn animate(
                 let r = &p.kit.ring;
                 look.crown = root.transform_point(pose.chest.transform_point(t.translation));
                 // il Cappio la porta in mano; l'Onda la accende dov'è, e finché non torna la testa resta senza
-                let gone = !r.ready() || p.kit.load[3] == Arm::Snare && look.arm.ring();
+                let gone = r.away || r.wait > 0.0 && p.kit.load[3] == Arm::Surge || p.kit.load[3] == Arm::Snare && look.arm.ring();
                 let hot = r.load.filter(|_| r.blaze().is_some()).map_or(0.0, |t| (t / crate::sim::aureole::LOAD).min(1.0));
                 t.scale = if gone || first { Vec3::ZERO } else { Vec3::splat(1.0 + 0.35 * hot * hot) };
                 ring * Quat::from_rotation_y(hot * hot * 26.0)
