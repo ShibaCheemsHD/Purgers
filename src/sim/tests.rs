@@ -1119,59 +1119,73 @@ fn raschiatoio_spoglia_il_rigattiere() {
     assert!(w.hoard[0].load() + 3 <= load);
 }
 
+/// Gli stessi comandi, con lo sguardo girato di `yaw` e alzato di `pitch`.
+fn facing(inp: Input, yaw: f32, pitch: f32) -> Input {
+    Input { yaw, pitch, ray_d: bevy::math::Quat::from_euler(bevy::math::EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z, ..inp }
+}
+/// Chi gioca si gira verso dove sta andando nell'istante in cui scatta: lo scatto segue lo sguardo.
+fn turned(inp: Input) -> Input {
+    if inp.dash && inp.mv != Vec2::ZERO { facing(inp, inp.yaw + (-inp.mv.x).atan2(inp.mv.y), 0.0) } else { inp }
+}
 #[test]
 fn colpo_d_ala_sposta_e_si_ricarica() {
+    // si va dove si guarda, qualunque tasto di movimento sia premuto; da terra, guardando in basso, in piano
+    for (yaw, pitch, mv) in [(0.0f32, 0.0, Vec2::ZERO), (0.0, 0.0, Vec2::X), (2.0, 0.0, -Vec2::Y), (-1.0, -0.7, Vec2::ZERO)] {
+        let (mut w, inp) = armed(Arm::Boiler);
+        let go = facing(inp, yaw, pitch);
+        steps(&mut w, Input { dash: true, mv, ..go }, 1);
+        steps(&mut w, go, 40);
+        let p = w.players[0].pos;
+        let far = p.dot(vec3(-yaw.sin(), 0.0, -yaw.cos()));
+        println!("ALA: sguardo {yaw} {pitch}, tasti {mv}: {far:.1} m avanti, arrivo {p:.1}");
+        assert!((8.0..12.5).contains(&far) && p.with_y(0.0).length() < far + 0.4);
+    }
     let (mut w, inp) = armed(Arm::Boiler);
-    let go = Input { mv: Vec2::X, ..inp };
-    steps(&mut w, Input { dash: true, ..go }, 1);
-    steps(&mut w, go, 40);
-    let far = w.players[0].pos.x;
     // senza fiato non si scatta
     w.players[0].kit.breath = arms::WING * 0.5;
     steps(&mut w, Input { dash: true, ..inp }, 1);
-    let y = (0..40)
-        .map(|_| {
-            w.step(&[inp]);
-            w.players[0].pos.y
-        })
-        .fold(0.0, f32::max);
-    println!("ALA: {far:.1} m di lato, secondo colpo subito dopo {y:.2} m");
-    assert!((8.5..12.5).contains(&far) && y < 0.1, "senza fiato non si scatta");
+    steps(&mut w, inp, 40);
+    assert!(w.players[0].pos.length() < 0.1, "senza fiato non si scatta");
+    // dritti in alto, e poi in picchiata: non ci si pianta e non si rimbalza
     steps(&mut w, inp, 240);
-    steps(&mut w, Input { dash: true, ..inp }, 1);
-    let y = (0..60)
-        .map(|_| {
-            w.step(&[inp]);
-            w.players[0].pos.y
-        })
-        .fold(0.0, f32::max);
-    println!("ALA: da fermi sale di {y:.1} m");
-    assert!((3.5..6.5).contains(&y));
+    let (up, down) = (facing(inp, 0.0, 1.5), facing(inp, 0.0, -0.8));
+    steps(&mut w, Input { dash: true, ..up }, 1);
+    let mut y = 0.0f32;
+    for k in 0..60 {
+        w.step(&[Input { dash: k == 50, ..if k < 50 { up } else { down } }]);
+        y = y.max(w.players[0].pos.y);
+    }
+    steps(&mut w, down, 30);
+    let p = &w.players[0];
+    println!("ALA: in alto sale di {y:.1} m, in picchiata finisce a {:.1}", p.pos);
+    assert!((3.5..7.0).contains(&y) && p.grounded && p.pos.z < -3.0);
 }
-/// In sequenza finché c'è fiato, anche premendo un po' prima; col salto tenuto si sale.
+/// In sequenza finché c'è fiato, ma con mezzo secondo tra la fine di uno e l'inizio del prossimo.
 #[test]
 fn scatto_in_sequenza_e_in_alto() {
-    let run = |up: bool, mv: Vec2| {
+    let run = |pitch: f32| {
         let (mut w, inp) = armed(Arm::Boiler);
-        let (mut n, mut top, mut chain) = (0, 0.0f32, 0.0);
-        for k in 0..240 {
+        let inp = facing(inp, 0.0, pitch);
+        let (mut top, mut at) = (0.0f32, vec![]);
+        for k in 0..420 {
             let was = w.players[0].kit.since_wing;
-            // un tocco ogni 15 passi: sempre prima che lo scatto in corso sia finito
-            w.step(&[Input { dash: k % 15 == 0 && k < 75, up, mv: if k < 75 { mv } else { Vec2::ZERO }, ..inp }]);
+            // il tasto martellato non fa partire niente prima del tempo
+            w.step(&[Input { dash: k % 4 == 0 && k < 190, ..inp }]);
             let p = &w.players[0];
             assert!(p.pos.is_finite() && p.pos.y >= -0.1);
             if p.kit.since_wing < was {
-                (n, chain) = (n + 1, k as f32 * DT);
+                at.push(k as f32 * DT);
             }
             top = top.max(p.pos.y);
         }
         assert!(w.players[0].grounded, "è tornato a terra");
-        (n, top, w.players[0].pos.with_y(0.0).length(), chain)
+        assert!(at.windows(2).all(|a| a[1] - a[0] > dash::DRIVE + 0.49), "troppo ravvicinati: {at:.2?}");
+        (at.len(), top, w.players[0].pos.with_y(0.0).length(), at)
     };
-    let (flat, up, slant) = (run(false, Vec2::X), run(true, Vec2::ZERO), run(true, Vec2::X));
-    println!("SCATTI (quanti, quota, strada, ultimo a): in piano {flat:.1?}, in alto {up:.1?}, in diagonale {slant:.1?}");
-    assert!(flat.0 == 4 && flat.2 > 26.0 && flat.1 < 2.0 && flat.3 < 1.3);
-    assert!(up.0 == 4 && up.1 > 12.0 && slant.1 > 7.0 && slant.2 > 15.0);
+    let (flat, up, slant) = (run(0.0), run(1.5), run(0.8));
+    println!("SCATTI (quanti, quota, strada, quando): in piano {flat:.2?}, in alto {up:.2?}, in diagonale {slant:.2?}");
+    assert!(flat.0 == 4 && flat.2 > 26.0 && flat.1 < 2.5);
+    assert!(up.0 == 4 && up.1 > 7.0 && slant.1 > 5.0 && slant.2 > 15.0);
 }
 /// Travolge chi sta in mezzo, scansa chi è addosso, e per quel poco non lo tocca nessuno.
 #[test]
@@ -1189,8 +1203,9 @@ fn scatto_apre_un_varco() {
     }
     w.rouse();
     let (was, hp) = (w.pack.iter().map(|f| f.pos).collect::<Vec<_>>(), w.players[0].hp);
-    steps(&mut w, Input { dash: true, mv: Vec2::X, ..inp }, 1);
-    steps(&mut w, Input { mv: Vec2::X, ..inp }, 12);
+    let inp = facing(inp, -std::f32::consts::FRAC_PI_2, 0.0);
+    steps(&mut w, Input { dash: true, ..inp }, 1);
+    steps(&mut w, inp, 12);
     assert_eq!(w.players[0].hp, hp, "durante lo scatto nessuno lo tocca");
     steps(&mut w, inp, 18);
     let went = w.players[0].pos.x - me.x;
@@ -3471,7 +3486,7 @@ fn fiato_finisce_e_torna() {
     }
     let back = t as f32 * DT;
     let mut n = 0;
-    for _ in 0..60 * 2 {
+    for _ in 0..60 * 3 {
         let was = w.players[0].kit.since_wing;
         w.step(&[Input { dash: true, mv: Vec2::X, ..inp }]);
         n += (w.players[0].kit.since_wing < was) as usize;
@@ -3657,7 +3672,7 @@ mod folla {
         let mut near = 0.0;
         while w.pack.len() + w.fleas.len() > 0 && t < 150.0 {
             w.calm = 9.0;
-            let inp = hand.play(&w, t);
+            let inp = super::turned(hand.play(&w, t));
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
             let clock = std::time::Instant::now();
             w.step(&[inp]);
@@ -3752,6 +3767,7 @@ mod folla {
             let by = w.pack.iter().any(|f| f.pos.distance(me) < 2.6);
             late = if by { late + DT } else { 0.0 };
             inp.dash = late > 0.4 && dice.f() < 0.025;
+            let inp = super::turned(inp);
             let hp = w.players[0].hp;
             w.step(&[inp]);
             let p = &mut w.players[0];
@@ -3838,6 +3854,7 @@ mod folla {
             let me = w.players[0].pos;
             late = if w.pack.iter().any(|f| f.pos.distance(me) < 2.6) { late + DT } else { 0.0 };
             inp.dash = late > if good { 0.25 } else { 0.4 } && dice.f() < if good { 0.05 } else { 0.025 };
+            let inp = super::turned(inp);
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
             w.step(&[inp]);
             let p = &mut w.players[0];
@@ -4473,7 +4490,7 @@ mod otri {
             until(&mut w, 30.0, still(), |w| matches!(w.otri[0].act, Act::Dive(_)));
             assert!(w.otri[0].full > 0.9 && w.players[0].hp == 100.0);
             let mv = if dodge { bevy::math::Vec2::new(1.0, 0.0) } else { bevy::math::Vec2::ZERO };
-            until(&mut w, 3.0, Input { mv, dash: dodge, ..still() }, |w| w.otri.is_empty());
+            until(&mut w, 3.0, super::turned(Input { mv, dash: dodge, ..still() }), |w| w.otri.is_empty());
             let hp = w.players[0].hp;
             println!("BOMBA schiva {dodge}: vita {hp}");
             assert!(if dodge { hp > 85.0 } else { (30.0..75.0).contains(&hp) }, "schiva {dodge}: vita {hp}");
@@ -5910,7 +5927,7 @@ mod kiting {
         let mut w = hunter();
         until(&mut w, 6.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
         let mv = bevy::math::Vec2::new(1.0, 0.0);
-        w.step(&[Input { mv, dash: true, ..Input::default() }]);
+        w.step(&[super::turned(Input { mv, dash: true, ..Input::default() })]);
         let inp = Input { mv, ..Input::default() };
         until(&mut w, 2.0, inp, |w| matches!(w.kites[0].act, Act::Stuck | Act::Wind | Act::Hook(_)));
         assert!(w.kites[0].act != Act::Hook(0) && w.players[0].hp > 99.0, "{:?}", w.kites[0].act);

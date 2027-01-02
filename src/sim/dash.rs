@@ -1,7 +1,7 @@
 //! Lo scatto: un colpo d'ala che porta lontano, travolge chi sta in mezzo e si può ripetere finché c'è fiato.
 //!
-//! Va dove ci si sta muovendo. Col salto tenuto sale in diagonale, e da fermi va dritto in alto: ogni colpo d'ala può partire
-//! mentre l'altro sta finendo, anche per aria e in un'altra direzione. Alla partenza la ventata scansa chi è addosso; lungo la
+//! Va dove si guarda, anche in alto o in basso, qualunque tasto di movimento sia premuto (deciso da Marco, 30/12). Tra la fine di
+//! uno e l'inizio del prossimo passa mezzo secondo. Alla partenza la ventata scansa chi è addosso; lungo la
 //! strada chi è piccolo o medio vola via, il rigattiere arretra. Non ferisce: apre un varco, non sostituisce le armi.
 //!
 //! Chi scatta all'ultimo, con un attacco già partito, si riprende parte del fiato (`BACK`).
@@ -14,10 +14,12 @@ pub const DRIVE: f32 = 0.30;
 const SPEED: (f32, f32) = (28.0, 20.0);
 /// Con quanto slancio si esce dalla spinta.
 const EXIT: f32 = 9.0;
-/// Verso l'alto si va meno lontano che in piano.
+/// Quanto si va piano dritti in alto, rispetto al piano. La direzione resta quella dello sguardo.
 const LIFT: f32 = 0.62;
+/// Secondi di attesa dalla fine di uno scatto al prossimo (Marco, 30/12: almeno mezzo secondo).
+pub const PAUSE: f32 = 0.50;
 /// Secondi tra un colpo d'ala e il prossimo, e per quanto vale un tasto premuto in anticipo.
-const FLAP: f32 = 0.28;
+pub const FLAP: f32 = DRIVE + PAUSE;
 const EARLY: f32 = 0.22;
 /// Per tanti secondi dall'inizio i colpi non lo prendono.
 const VEIL: f32 = 0.18;
@@ -45,12 +47,13 @@ impl Rush {
     /// La velocità adesso.
     pub(super) fn vel(&self) -> Vec3 {
         let k = (self.t / DRIVE).clamp(0.0, 1.0);
-        self.way * vec3(1.0, LIFT, 1.0) * (SPEED.0 + (SPEED.1 - SPEED.0) * k)
+        self.way * (1.0 - (1.0 - LIFT) * self.way.y.max(0.0)) * (SPEED.0 + (SPEED.1 - SPEED.0) * k)
     }
     /// Quella che resta a spinta finita: un filo di slancio in alto, così si plana invece di frenare.
     pub(super) fn exit(&self) -> Vec3 {
         let v = self.way * EXIT;
-        vec3(v.x, (v.y * 0.75).max(2.0), v.z)
+        // chi si è tuffato in basso non rimbalza in su
+        vec3(v.x, if self.way.y < -0.1 { v.y } else { (v.y * 0.75).max(2.0) }, v.z)
     }
 }
 impl Player {
@@ -61,8 +64,8 @@ impl Player {
 }
 
 impl World {
-    /// Il tasto dello scatto. `dir` è dove si sta andando, in piano.
-    pub(super) fn flap(&mut self, i: usize, inp: &Input, dir: Vec3, out: &mut Out) {
+    /// Il tasto dello scatto.
+    pub(super) fn flap(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let k = &mut self.players[i].kit;
         k.breathe();
         k.since_wing += DT;
@@ -77,11 +80,10 @@ impl World {
         // lo scatto tronca il colpo di lama: non si resta mai legati a un movimento
         k.toil(WING);
         (k.since_wing, k.swing, k.slam) = (0.0, None, None);
-        let way = match dir.normalize_or_zero() {
-            Vec3::ZERO => Vec3::Y,
-            d if inp.up => (d + Vec3::Y).normalize(),
-            d => d,
-        };
+        let look = bevy::math::Quat::from_euler(bevy::math::EulerRot::YXZ, inp.yaw, inp.pitch, 0.0) * Vec3::NEG_Z;
+        // da terra, guardando in basso, si va in piano: mirare ai piedi di qualcuno non deve piantarci nel terreno
+        let ahead = vec3(-inp.yaw.sin(), 0.0, -inp.yaw.cos());
+        let way = if self.players[i].grounded && look.y < 0.0 { ahead } else { look };
         let clean = self.slipped(i);
         let p = &mut self.players[i];
         p.rush = Some(Rush::new(way));
@@ -171,6 +173,13 @@ impl World {
         }
         r.t += DT;
         let p = &mut self.players[i];
+        if p.grounded && r.way.y < 0.0 {
+            // un tuffo che tocca terra prosegue rasente
+            r.way = ahead.normalize_or_zero();
+            if ahead.length() < 0.3 {
+                r.t = DRIVE;
+            }
+        }
         if r.t < DRIVE && p.leap.is_none() && p.fly.is_none() && !p.drop {
             p.rush = Some(r);
         } else if p.leap.is_none() && p.fly.is_none() {

@@ -569,7 +569,7 @@ pub fn from_args() -> Option<Script> {
         // una strage sempre nello stesso punto: la carne si ammucchia
         "mucchio" => vec![200, 400, 600, 760, 900],
         // un gruppo che pascola, si accorge di chi gioca, e poi decide ognuno per sé
-        // lo scatto: quattro di fila attraverso un branco, poi da terra verso l'alto; con `-fuori` si guarda da lontano
+        // lo scatto: tre di fila attraverso un branco, poi due verso l'alto; con `-fuori` si guarda da lontano
         "scatto" | "scatto-fuori" => (30..190).chain(420..580).step_by(spaced(2)).collect(),
         "caccia" => (6..960).step_by(4).collect(),
         // zampe spezzate, corpo consumato: lo stesso branco, ridotto male
@@ -4830,15 +4830,18 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         "scatto" | "scatto-fuori" => {
             let p = v.sim.players[0].pos;
             arm = Arm::Boiler;
-            target = p + vec3(0.0, 1.5, -12.0);
+            // dove si guarda si va: avanti, a destra, poi in alto
+            target = p + match f {
+                90..=140 => vec3(12.0, 1.5, 0.0),
+                400..=600 => vec3(0.0, 12.0, -12.0),
+                _ => vec3(0.0, 1.5, -12.0),
+            };
             v.sim.players[0].hp = 100.0;
-            dash = matches!(f, 48 | 66 | 84 | 102 | 436 | 454 | 472);
+            dash = matches!(f, 48 | 100 | 152 | 436 | 488);
             mv = match f {
-                48..=83 | 102..=120 | 436..=500 => Vec2::Y,
-                84..=101 => Vec2::X,
+                48..=175 | 436..=500 => Vec2::Y,
                 _ => Vec2::ZERO,
             };
-            l.cmd.up = f > 430;
             if s.name == "scatto-fuori" {
                 let (at, to) = if f < 400 { (vec3(15.0, 7.0, 8.0), vec3(1.0, 0.5, 0.0)) } else { (p.with_y(0.0) + vec3(17.0, 6.0, 4.0), p.with_y(4.5)) };
                 l.fixed = Some((Transform::from_translation(at).looking_at(to, Vec3::Y), 1.05));
@@ -4999,7 +5002,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
     l.pitch = d.y.asin();
     l.recoil = 0.0;
     l.arm = arm;
-    l.cmd = Input { aim, fire, heavy, dash, up: l.cmd.up, reload, halo, mv, sprint, jump, turn: turns, ..default() };
+    l.cmd = Input { aim, fire, heavy, dash, reload, halo, mv, sprint, jump, turn: turns, ..default() };
 }
 
 /// Cosa ha deciso ognuno, con il punto dello schermo in cui sta: serve a scriverlo sopra un filmato di prova.

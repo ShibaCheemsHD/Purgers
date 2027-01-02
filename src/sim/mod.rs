@@ -555,8 +555,6 @@ pub struct Input {
     pub mend: bool,
     /// Colpo d'ala: appena premuto.
     pub dash: bool,
-    /// Il salto finché resta giù: con lui lo scatto sale.
-    pub up: bool,
     /// Lo stesso tasto finché resta giù: tenendolo si vola.
     pub wings: bool,
     /// Tasto per usare ciò che si ha davanti.
@@ -1692,7 +1690,7 @@ impl World {
             p.vel.y = JUMP;
             (p.grounded, p.want_jump, p.air) = (false, 0.0, 1.0);
         }
-        self.flap(i, inp, dir, out);
+        self.flap(i, inp, out);
         let p = &mut self.players[i];
         let rush = p.rush.as_ref().map(|r| r.vel());
         if let Some(v) = rush {
