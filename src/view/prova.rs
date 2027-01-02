@@ -38,15 +38,15 @@ impl Script {
 const CROWD: u32 = HUSH + TURN * 3;
 const HUSH: u32 = 28;
 const TURN: u32 = 55;
-/// `--pixel 0|1|2`: pieni, solo sagome (di serie), spenti; 3: sagome e bordi di ogni pezzo.
+/// `--pixel 0|1|2`: pieni, solo sagome, spenti; di serie sagome e bordi dei pezzi grandi.
 pub fn pixels() -> super::style::Pixels {
     use super::style::Pixels::*;
     let a: Vec<String> = std::env::args().collect();
     match a.iter().position(|x| x == "--pixel").and_then(|i| a.get(i + 1)).map(String::as_str) {
         Some("0") => Full,
         Some("2") => Off,
-        Some("3") => Parts,
-        _ => Edges,
+        Some("1") => Edges,
+        _ => Parts,
     }
 }
 fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<super::style::Pixels>) {
@@ -711,7 +711,7 @@ pub fn from_args() -> Option<Script> {
             (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
         // la stessa folla ferma coi quadretti sulle sole sagome, anche sui pezzi, e spenti: un'immagine l'uno, poi lo sguardo gira
-        "quadretti" => (0..3).flat_map(|k| (0..3).flat_map(move |m| {
+        "quadretti" => (0..if a.iter().any(|x| x == "--fuori") { 1 } else { 3 }).flat_map(|k| (0..3).flat_map(move |m| {
             let at = 300 + CROWD * k + HUSH + TURN * m;
             if film().is_some() { (at + 9..at + TURN).collect::<Vec<_>>() } else { vec![at + 9] }
         })).filter(|f| film().is_none_or(|n| *f <= n)).collect(),
@@ -2333,7 +2333,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             let (k, t) = ((f - 300) / CROWD, (f - 300) % CROWD);
-            let k = (k as usize).min(2);
+            // con `--fuori` si parte dall'orda all'aperto
+            let k = if std::env::args().any(|a| a == "--fuori") { 2 } else { (k as usize).min(2) };
             let (at, dir) = if k < 2 {
                 let mid = v.sim.nests[k].at + place(&v.sim, k, 0);
                 let dir = (v.sim.nests[k].at - on(v, zone.land)).with_y(0.0).normalize();

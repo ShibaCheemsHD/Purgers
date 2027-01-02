@@ -132,6 +132,8 @@ pub struct View {
     fine: HashMap<usize, fine::Fine>,
     /// Blocchi nascosti perché chi vola ci sta passando attraverso con gli occhi.
     veiled: Vec<(u32, (usize, bool))>,
+    /// L'appello di chi c'era nell'ultimo fotogramma, quando nessuno aspettava: se torna uguale non c'è niente da togliere.
+    roll: Option<(usize, u64)>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -410,6 +412,7 @@ impl Plugin for ViewPlugin {
             pins: default(),
             fine: default(),
             veiled: vec![],
+            roll: None,
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             hidden: false,
@@ -527,7 +530,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 49";
+pub const NAMED: &str = "Purgers - prova 51";
 
 #[derive(Component)]
 pub struct Cam;
@@ -1298,33 +1301,39 @@ fn sync(
     }
     view.veiled = hide;
     pace.bodies = alive.len();
-    alive.sort_unstable();
-    view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
-    // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
-    // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
-    let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
-    view.shown.retain(|id, s| {
-        let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
-            let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
-            let home = s.parts.values().next().unwrap().home;
-            let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
-            heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
-                // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
-                let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
-                    * Transform::from_translation(home - b.grid.home);
-                if t.translation.distance(was.translation) < 3.0
-                    && let Ok((mut q, _)) = tr.get_mut(s.root)
-                {
-                    *q = t;
-                }
-                true
-            })
-        };
-        if !keep {
-            cmd.entity(s.root).despawn();
-        }
-        keep
-    });
+    // quasi sempre sono gli stessi di prima: cercarli a migliaia uno per uno non serve
+    let sum = alive.iter().fold(0u64, |a, id| a.wrapping_add((*id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29).wrapping_mul(0xD6E8_FEB8_6659_FD93)));
+    let roll = Some((alive.len(), sum)).filter(|_| ids.is_empty());
+    if roll.is_none() || roll != view.roll {
+        view.roll = roll;
+        alive.sort_unstable();
+        view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
+        // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
+        // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
+        let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
+        view.shown.retain(|id, s| {
+            let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
+                let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
+                let home = s.parts.values().next().unwrap().home;
+                let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
+                heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
+                    // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
+                    let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
+                        * Transform::from_translation(home - b.grid.home);
+                    if t.translation.distance(was.translation) < 3.0
+                        && let Ok((mut q, _)) = tr.get_mut(s.root)
+                    {
+                        *q = t;
+                    }
+                    true
+                })
+            };
+            if !keep {
+                cmd.entity(s.root).despawn();
+            }
+            keep
+        });
+    }
     if !depot {
         let now = view.sim.time;
         fine::tend(&mut cmd, view, &mats, &mut meshes, eye, zoom, now);

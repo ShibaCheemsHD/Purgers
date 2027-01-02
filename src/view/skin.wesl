@@ -48,7 +48,7 @@ struct Mood {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> table: array<Row, 85>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var grain: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var grain_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> mood: Mood;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> mood: Mood;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<storage, read> dents: Dents;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var wake: texture_2d<f32>;
