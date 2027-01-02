@@ -244,7 +244,10 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
         Arm::Jack if k.rack.drill > 0.0 => {
             let on = span(k.rack.drill, 0.0, 0.20);
             let buzz = vec3((now * 83.0).sin(), (now * 97.0).cos(), (now * 89.0).sin()) * 0.0045 * span(k.rack.drill, 0.18, 0.26);
-            vec![([vec3(0.05, -0.27, -0.66) + buzz, vec3(0.045, 0.030, 0.0) + buzz * 1.5], on)]
+            // piantata a terra: la punta scende, i manici restano davanti al petto
+            let down = (k.rack.lean / 0.9).clamp(0.0, 1.0);
+            let at = vec3(0.05, -0.27, -0.66).lerp(vec3(0.03, -0.25, -0.80), down);
+            vec![([at + buzz, vec3(0.045, 0.030 - 0.95 * k.rack.lean, 0.0) + buzz * 1.5], on)]
         }
         _ => vec![],
     }

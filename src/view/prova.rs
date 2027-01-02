@@ -2930,6 +2930,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             }
             (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
+            // gli sputi coprono l'arma: qui si guarda quella
+            (v.sim.spits, v.sim.pools) = (vec![], vec![]);
             l.arm = gun;
             v.sim.players[0].kit.load[gun.slot()] = gun;
             if f <= 300 || t == 0 {
@@ -3001,7 +3003,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 }
                 Arm::Jack if t < 180 => {
                     // piantato a terra, in mezzo a loro
-                    (pitch, quick) = (-0.95, 0.2);
+                    (yaw, pitch, quick) = (home, -0.22, 0.2);
                     c.fire = t > 40 && t < 168;
                 }
                 Arm::Boiler => c.fire = near.is_some(),

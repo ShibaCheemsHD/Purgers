@@ -56,6 +56,29 @@ impl Smith {
             self.b.idx.extend(t.map(|i| first + i));
         }
     }
+    /// Un cordone pieno che passa per `line` (dove, e quanto è grosso): malta, fango, quel che cola.
+    pub fn cord(&mut self, line: &[(Vec3, f32)], m: u8) {
+        const N: u32 = 9;
+        let first = self.b.pos.len() as u32;
+        let last = line.len() - 1;
+        for (k, (p, r)) in line.iter().enumerate() {
+            let d = (line[(k + 1).min(last)].0 - line[k.saturating_sub(1)].0).normalize_or(Vec3::Z);
+            let u = Vec3::Y.cross(d).normalize_or(Vec3::X);
+            let v = d.cross(u);
+            for j in 0..N {
+                let (s, c) = (j as f32 / N as f32 * TAU).sin_cos();
+                let o = u * c + v * s;
+                self.b.vertex(self.at * (*p + o * *r), self.at.rotation * o, [m, 0, 0], [0.0; 2], FLAT, 0.0);
+                self.b.torn.last_mut().unwrap()[1] = pack(self.at.rotation * o, r * 2.0);
+            }
+        }
+        for k in 0..last as u32 {
+            for j in 0..N {
+                let (a, b) = (first + k * N + j, first + k * N + (j + 1) % N);
+                self.b.idx.extend([a, b, b + N, a, b + N, a + N]);
+            }
+        }
+    }
     /// Scatola con gli spigoli smussati di `e`: centro, mezze misure.
     pub fn bx(&mut self, c: Vec3, h: Vec3, e: f32, m: u8) {
         let e = e.min(h.min_element() * 0.9);

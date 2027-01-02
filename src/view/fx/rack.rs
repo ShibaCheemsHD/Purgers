@@ -21,16 +21,9 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
         Sign::Pour { at, dir } => {
             let from = muzzle(look, &view.sim, 0);
             let from = if from.distance(at) < 3.0 { from } else { at };
-            let near = if look.first { 0.5 } else { 1.0 };
-            let grey = vec4(0.52, 0.50, 0.46, 1.0);
-            // un fiotto denso: gocce lunghe, e qualche schizzo
-            for _ in 0..3 {
-                let v = dir * (17.0 + 6.0 * spray.r()) + spray.s() * 1.1;
-                let m = Cloud::plain(Kind::Drop, from + dir * 0.25 * spray.r(), v, (0.075 * near, 0.11), 0.32, grey);
-                spray.c.add(Mote { lay: Lay::Along(0.05), ..m });
-            }
-            if spray.r() < 0.4 {
-                let (v, size) = (dir * 5.0 + spray.s() * 2.0, 0.03 + 0.03 * spray.r());
+            // il getto lo disegna `jet`; qui solo gli schizzi che perde
+            if spray.r() < 0.6 {
+                let (v, size) = (dir * (9.0 + 8.0 * spray.r()) + spray.s() * 1.8, 0.02 + 0.03 * spray.r());
                 spray.bit(from + dir * 0.3, mat::CONCRETE, v, size, 0.8);
             }
             look.kick(0.0, 0.10);
@@ -187,6 +180,70 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
             spray.c.sparks(at, up, 20, 6.0, 5.0, spark());
             look.kick(0.03, 0.8);
         }
+    }
+}
+
+/// Il getto della Betoniera: un cordone solo che passa per tutti i grumi usciti di fila.
+#[derive(Component)]
+pub struct Jet;
+
+pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>, mut meshes: ResMut<Assets<Mesh>>, mut one: Query<(&mut Mesh3d, &mut Visibility), With<Jet>>) {
+    let sim = &view.sim;
+    let mut runs: Vec<Vec<(Vec3, f32, f32)>> = vec![];
+    let mut born = 0u32;
+    for l in &sim.yard.lobs {
+        let at = l.body.prev.translation.lerp(l.body.pose.translation, view.alpha);
+        let old = (sim.tick.saturating_sub(l.born) as f32 + view.alpha) / 60.0;
+        let same = runs.last().and_then(|r| r.last()).is_some_and(|p| l.born - born <= 4 && p.0.distance(at) < 3.0);
+        if !same {
+            runs.push(vec![]);
+        }
+        born = l.born;
+        // si allarga man mano che vola, e non è mai grosso uguale
+        let lumpy = (l.born as f32 * 1.7).sin() * 0.5 + (l.born as f32 * 0.61).sin() * 0.5;
+        runs.last_mut().unwrap().push((at, (0.055 + 0.17 * old).min(0.15) * (1.0 + 0.30 * lumpy), old));
+    }
+    // finché spara, il cordone parte dalla bocca
+    if let Some(r) = runs.last_mut()
+        && sim.tick.saturating_sub(born) <= 4
+    {
+        r.push((muzzle(&look, sim, 0), 0.05, 0.0));
+    }
+    let mut s = crate::view::smith::Smith::default();
+    for r in runs.iter().filter(|r| r.len() > 1) {
+        let pick = |k: isize| r[k.clamp(0, r.len() as isize - 1) as usize];
+        let mut line = vec![];
+        let open = r.last().unwrap().2 == 0.0;
+        for k in 0..r.len() as isize - 1 {
+            let (a, b, c, d) = (pick(k - 1), pick(k), pick(k + 1), pick(k + 2));
+            for n in 0..5 {
+                let t = n as f32 / 5.0;
+                let p = ((b.0 * 2.0) + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
+                // gobbe che viaggiano col getto
+                let bump = 1.0 + 0.16 * ((b.2 + (c.2 - b.2) * t) * 90.0 - sim.tick as f32 * 1.5).sin();
+                line.push((p, (b.1 + (c.1 - b.1) * t) * bump));
+            }
+        }
+        let end = r.last().unwrap();
+        line.push((end.0, end.1));
+        // le punte si chiudono; alla bocca no
+        line[0].1 = 0.004;
+        line[1].1 *= 0.7;
+        if !open {
+            line.last_mut().unwrap().1 = 0.004;
+        }
+        s.cord(&line, mat::CONCRETE);
+    }
+    match (s.mesh(), one.single_mut()) {
+        (Some(m), Ok((mut h, mut v))) => {
+            h.0 = meshes.add(m);
+            *v = Visibility::Inherited;
+        }
+        (Some(m), Err(_)) => {
+            cmd.spawn((Jet, Mesh3d(meshes.add(m)), MeshMaterial3d(mats.0.clone()), bevy::camera::visibility::NoFrustumCulling, Transform::IDENTITY));
+        }
+        (None, Ok((_, mut v))) => *v = Visibility::Hidden,
+        _ => {}
     }
 }
 

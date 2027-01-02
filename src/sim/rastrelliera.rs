@@ -103,7 +103,8 @@ fn martello_le_scosse_reggono_la_folla() {
         }
     }
     go(&mut w, inp, 5);
-    let down = at(inp, vec3(0.0, 0.0, -1.4));
+    // si guarda l'orizzonte: a terra ci va da sé
+    let down = at(inp, vec3(0.0, 1.45, -30.0));
     let mut up = std::collections::BTreeSet::new();
     for _ in 0..240 {
         go(&mut w, Input { fire: true, ..down }, 1);

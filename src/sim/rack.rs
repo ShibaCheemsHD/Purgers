@@ -241,6 +241,8 @@ pub struct Rack {
     pub hold: Option<Hold>,
     /// Da quanto il Martello è piantato in qualcosa; zero se non lo è.
     pub drill: f32,
+    /// Di quanto la punta sta più giù dello sguardo, quando davanti non c'è niente e la si pianta a terra.
+    pub lean: f32,
     /// Quanti colpi di fila ha dato il Martello, e quanti pugni i Guanti.
     pub blows: u32,
     /// Il grilletto, e il destro, erano già premuti.
@@ -257,6 +259,7 @@ impl Default for Rack {
             hot: false,
             hold: None,
             drill: 0.0,
+            lean: 0.0,
             blows: 0,
             down: false,
             right: false,
@@ -302,6 +305,8 @@ pub enum Sign {
 /// Un grumo di malta in volo.
 pub struct Lob {
     vel: Vec3,
+    /// Quando è uscito: quelli usciti di fila fanno un getto solo.
+    pub born: u32,
     pub body: Body,
 }
 /// Malta molle per terra, e da quanto.
@@ -479,10 +484,10 @@ impl World {
     fn pour(&mut self, at: Vec3, dir: Vec3, out: &mut Out) {
         self.ids += 1;
         let r = &mut self.rng;
-        let d = (dir + vec3(r.s(), r.s(), r.s()) * 0.035).normalize_or(dir);
-        let vel = d * LOB.0 * (1.0 + 0.06 * r.s()) + Vec3::Y * 1.2;
+        let d = (dir + vec3(r.s(), r.s(), r.s()) * 0.024).normalize_or(dir);
+        let vel = d * LOB.0 * (1.0 + 0.03 * r.s()) + Vec3::Y * 1.2;
         let body = Body::new(self.ids, blob().clone(), aim_pose(at, d));
-        self.yard.lobs.push(Lob { vel, body });
+        self.yard.lobs.push(Lob { vel, born: self.tick, body });
         out.ev.push(Ev::Rack(Sign::Pour { at, dir: d }));
         if self.tick % 9 < 3 {
             out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.4));
@@ -1018,7 +1023,7 @@ impl World {
     fn hammer(&mut self, i: usize, inp: &Input, out: &mut Out) {
         let p = &mut self.players[i];
         if !inp.fire || !p.grounded {
-            (p.kit.rack.drill, p.kit.rack.blows) = (0.0, 0);
+            (p.kit.rack.drill, p.kit.rack.blows, p.kit.rack.lean) = (0.0, 0, 0.0);
             return;
         }
         p.kit.rack.drill += DT;
@@ -1043,7 +1048,17 @@ impl World {
         let d = near.filter(|f| f.r < 1.0).map_or(d, |f| (f.at - eye).normalize_or(d));
         // piantata, la punta affonda nel buco che si è fatta: se no dopo due secondi batterebbe nel vuoto
         let sunk = PICK + 0.4 + (deep - 0.5).clamp(0.0, 0.8);
-        let (t, target, n, m) = self.raycast(eye, d, sunk);
+        let (mut d, mut hit) = (d, self.raycast(eye, d, sunk));
+        let mut lean = 0.0;
+        if hit.1 == Target::Nothing {
+            // davanti non c'è niente: si pianta a terra da sé, così si può guardare la folla e non i propri piedi
+            let foot = self.soil.on(self.players[i].pos + flat(d).normalize_or(Vec3::NEG_Z) * 1.2);
+            let down = (foot - eye).normalize_or(Vec3::NEG_Y);
+            lean = (d.y.asin() - down.y.asin()).max(0.0);
+            (d, hit) = (down, self.raycast(eye, down, sunk));
+        }
+        self.players[i].kit.rack.lean = lean;
+        let (t, target, n, m) = hit;
         let at = eye + d * t;
         if target == Target::Nothing {
             return;
