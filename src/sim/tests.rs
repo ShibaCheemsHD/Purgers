@@ -1123,21 +1123,29 @@ fn raschiatoio_spoglia_il_rigattiere() {
 fn facing(inp: Input, yaw: f32, pitch: f32) -> Input {
     Input { yaw, pitch, ray_d: bevy::math::Quat::from_euler(bevy::math::EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z, ..inp }
 }
-/// Chi gioca si gira verso dove sta andando nell'istante in cui scatta: lo scatto segue lo sguardo.
-fn turned(inp: Input) -> Input {
-    if inp.dash && inp.mv != Vec2::ZERO { facing(inp, inp.yaw + (-inp.mv.x).atan2(inp.mv.y), 0.0) } else { inp }
-}
 #[test]
 fn colpo_d_ala_sposta_e_si_ricarica() {
-    // si va dove si guarda, qualunque tasto di movimento sia premuto; da terra, guardando in basso, in piano
-    for (yaw, pitch, mv) in [(0.0f32, 0.0, Vec2::ZERO), (0.0, 0.0, Vec2::X), (2.0, 0.0, -Vec2::Y), (-1.0, -0.7, Vec2::ZERO)] {
+    // da fermi e in avanti si va dove si guarda, di lato e indietro coi tasti; da terra, guardando in basso, in piano.
+    // `turn`: di quanto la strada si scosta dallo sguardo, verso sinistra
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    for (yaw, pitch, mv, turn) in [
+        (0.0f32, 0.0, Vec2::ZERO, 0.0f32),
+        (2.0, 0.0, Vec2::Y, 0.0),
+        (0.5, 0.0, Vec2::X, -FRAC_PI_2),
+        (2.0, 0.0, -Vec2::Y, PI),
+        (1.0, 0.0, Vec2::new(-0.7, 0.7), FRAC_PI_4),
+        (-1.0, -0.7, Vec2::ZERO, 0.0),
+        // guardando in su, di lato e indietro si resta in piano
+        (0.0, 0.9, Vec2::X, -FRAC_PI_2),
+        (0.0, 0.9, -Vec2::Y, PI),
+    ] {
         let (mut w, inp) = armed(Arm::Boiler);
         let go = facing(inp, yaw, pitch);
         steps(&mut w, Input { dash: true, mv, ..go }, 1);
         steps(&mut w, go, 40);
-        let p = w.players[0].pos;
-        let far = p.dot(vec3(-yaw.sin(), 0.0, -yaw.cos()));
-        println!("ALA: sguardo {yaw} {pitch}, tasti {mv}: {far:.1} m avanti, arrivo {p:.1}");
+        let (p, to) = (w.players[0].pos, yaw + turn);
+        let far = p.dot(vec3(-to.sin(), 0.0, -to.cos()));
+        println!("ALA: sguardo {yaw} {pitch}, tasti {mv}: {far:.1} m, arrivo {p:.1}");
         assert!((8.0..12.5).contains(&far) && p.with_y(0.0).length() < far + 0.4);
     }
     let (mut w, inp) = armed(Arm::Boiler);
@@ -3695,7 +3703,7 @@ mod folla {
         let mut near = 0.0;
         while w.pack.len() + w.fleas.len() > 0 && t < 150.0 {
             w.calm = 9.0;
-            let inp = super::turned(hand.play(&w, t));
+            let inp = hand.play(&w, t);
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
             let clock = std::time::Instant::now();
             w.step(&[inp]);
@@ -3790,7 +3798,6 @@ mod folla {
             let by = w.pack.iter().any(|f| f.pos.distance(me) < 2.6);
             late = if by { late + DT } else { 0.0 };
             inp.dash = late > 0.4 && dice.f() < 0.025;
-            let inp = super::turned(inp);
             let hp = w.players[0].hp;
             w.step(&[inp]);
             let p = &mut w.players[0];
@@ -3877,7 +3884,6 @@ mod folla {
             let me = w.players[0].pos;
             late = if w.pack.iter().any(|f| f.pos.distance(me) < 2.6) { late + DT } else { 0.0 };
             inp.dash = late > if good { 0.25 } else { 0.4 } && dice.f() < if good { 0.05 } else { 0.025 };
-            let inp = super::turned(inp);
             let (hp, tank) = (w.players[0].hp, w.players[0].kit.tank);
             w.step(&[inp]);
             let p = &mut w.players[0];
@@ -4513,7 +4519,7 @@ mod otri {
             until(&mut w, 30.0, still(), |w| matches!(w.otri[0].act, Act::Dive(_)));
             assert!(w.otri[0].full > 0.9 && w.players[0].hp == 100.0);
             let mv = if dodge { bevy::math::Vec2::new(1.0, 0.0) } else { bevy::math::Vec2::ZERO };
-            until(&mut w, 3.0, super::turned(Input { mv, dash: dodge, ..still() }), |w| w.otri.is_empty());
+            until(&mut w, 3.0, Input { mv, dash: dodge, ..still() }, |w| w.otri.is_empty());
             let hp = w.players[0].hp;
             println!("BOMBA schiva {dodge}: vita {hp}");
             assert!(if dodge { hp > 85.0 } else { (30.0..75.0).contains(&hp) }, "schiva {dodge}: vita {hp}");
@@ -5950,7 +5956,7 @@ mod kiting {
         let mut w = hunter();
         until(&mut w, 6.0, Input::default(), |w| matches!(w.kites[0].act, Act::Throw(_)));
         let mv = bevy::math::Vec2::new(1.0, 0.0);
-        w.step(&[super::turned(Input { mv, dash: true, ..Input::default() })]);
+        w.step(&[Input { mv, dash: true, ..Input::default() }]);
         let inp = Input { mv, ..Input::default() };
         until(&mut w, 2.0, inp, |w| matches!(w.kites[0].act, Act::Stuck | Act::Wind | Act::Hook(_)));
         assert!(w.kites[0].act != Act::Hook(0) && w.players[0].hp > 99.0, "{:?}", w.kites[0].act);

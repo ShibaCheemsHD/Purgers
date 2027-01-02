@@ -1,7 +1,7 @@
 //! Lo scatto: un colpo d'ala che porta lontano, travolge chi sta in mezzo e si può ripetere finché c'è fiato.
 //!
-//! Va dove si guarda, anche in alto o in basso, qualunque tasto di movimento sia premuto (deciso da Marco, 30/12). Tra la fine di
-//! uno e l'inizio del prossimo passa mezzo secondo. Alla partenza la ventata scansa chi è addosso; lungo la
+//! Di lato e indietro va coi tasti di movimento; andando avanti o da fermi va dove si guarda, anche in alto o in basso (deciso da
+//! Marco, 2/1). Tra la fine di uno e l'inizio del prossimo passa mezzo secondo. Alla partenza la ventata scansa chi è addosso; lungo la
 //! strada chi è piccolo o medio vola via, il rigattiere arretra. Non ferisce: apre un varco, non sostituisce le armi.
 //!
 //! Chi scatta all'ultimo, con un attacco già partito, si riprende parte del fiato (`BACK`).
@@ -81,9 +81,13 @@ impl World {
         k.toil(WING);
         (k.since_wing, k.swing, k.slam) = (0.0, None, None);
         let look = bevy::math::Quat::from_euler(bevy::math::EulerRot::YXZ, inp.yaw, inp.pitch, 0.0) * Vec3::NEG_Z;
-        // da terra, guardando in basso, si va in piano: mirare ai piedi di qualcuno non deve piantarci nel terreno
         let ahead = vec3(-inp.yaw.sin(), 0.0, -inp.yaw.cos());
-        let way = if self.players[i].grounded && look.y < 0.0 { ahead } else { look };
+        let side = vec3(inp.yaw.cos(), 0.0, -inp.yaw.sin());
+        // avanti si segue lo sguardo, di lato e indietro si resta in piano
+        let keys = side * inp.mv.x + if inp.mv.y > 0.0 { look } else { ahead } * inp.mv.y;
+        let way = keys.try_normalize().unwrap_or(look);
+        // da terra, guardando in basso, si va in piano: mirare ai piedi di qualcuno non deve piantarci nel terreno
+        let way = if self.players[i].grounded && way.y < 0.0 { flat(way).normalize_or(ahead) } else { way };
         let clean = self.slipped(i);
         let p = &mut self.players[i];
         p.rush = Some(Rush::new(way));

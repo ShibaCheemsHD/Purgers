@@ -1688,7 +1688,7 @@ fn tips(
             p.halo.last.is_some(),
             format!("Miracles: {} starts casting. Pick with the wheel or 1-4, aim and click", k(Do::Halo)),
         ),
-        (shift, p.kit.since_wing < 0.3, format!("Wing beat with {}: dash where you are looking, even upwards. Chain them while you have breath", k(Do::Wing))),
+        (shift, p.kit.since_wing < 0.3, format!("Wing beat with {}: dash the way you move, or where you look, even upwards. Chain them while you have breath", k(Do::Wing))),
         (
             shift && p.kit.press > 0.45,
             p.kit.reload > 0.0,
