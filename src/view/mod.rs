@@ -520,7 +520,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 48";
+pub const NAMED: &str = "Purgers - prova 50";
 
 #[derive(Component)]
 pub struct Cam;
@@ -554,7 +554,8 @@ fn setup(
     let cam = cmd
         .spawn((
             Cam,
-            Camera3d::default(),
+            // la distanza la rilegge `last.rs`, per i bordi a quadretti
+            Camera3d { depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(), ..default() },
             Hdr,
             Msaa::Sample4,
             ShadowFilteringMethod::Gaussian,
