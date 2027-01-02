@@ -161,7 +161,7 @@ fn prepare(
         let keep = std::array::from_fn(|_| sheet("finish past", 1, KEPT));
         // senza quadretti basta un punto solo, che nessuno legge
         let small = |each: u32| if cell > 0 { each } else { full.width.max(full.height) };
-        let blocks = [small(cell), small(cell.saturating_sub(1).max(1))].map(|n| [KEPT, KEPT, AWAY].map(|f| sheet("finish blocks", n, f)));
+        let blocks = [small(cell), small(cell.div_ceil(2).max(1))].map(|n| [KEPT, KEPT, AWAY].map(|f| sheet("finish blocks", n, f)));
         let pipelines = STEPS.map(|(step, name)| {
             let mut desc = pass.desc.clone();
             desc.label = Some(format!("finish {name}").into());
