@@ -134,9 +134,9 @@ fn vertex(packed: Vertex) -> Out {
     let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade;
     if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
     else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
-    // attorno ai nemici una linea sottile e quasi uguale da ogni lato (Marco, 2/1: "un blob nero, non un contorno"):
+    // attorno ai nemici una linea quasi uguale da ogni lato (Marco, 2/1: "un blob nero, non un contorno"):
     // ogni muscolo ha la sua, e larghe si sommavano in una macchia. Basta un quadretto piccolo (`CLOSE` in finish.wesl)
-    if (foe) { wide = min(wide, mix(1.4, 2.3, turn) * mix(0.6, 1.0, tip)) * min(fade, 1.0); }
+    if (foe) { wide = min(wide, mix(2.3, 3.5, turn) * mix(0.6, 1.0, tip)) * min(fade, 1.0); }
     // il tratto bianco di ciò che si raccoglie si deve vedere sempre
     if (nib.pen.z == 0.0) { wide = max(wide, 5.0 * clamp(12.0 / away, 0.5, 1.0)); }
     // foglie e penne vere sono migliaia: contornarle una per una farebbe una macchia nera (vedi `real.rs`)
@@ -149,7 +149,7 @@ fn vertex(packed: Vertex) -> Out {
     // (dietro chi guarda il passo vale zero, se no le facce lunghe che gli passano accanto finiscono davanti a tutto)
     let ahead = max(at.w, 0.0);
     // e sui nemici un palmo: fra un muscolo e l'altro si vede la carne che c'è dietro, non il nero
-    at.z *= ahead / (ahead + select(0.035, 0.16, foe && nib.pen.z > 0.0) + 0.004 * away);
+    at.z *= ahead / (ahead + select(0.035, 0.22, foe && nib.pen.z > 0.0) + 0.004 * away);
     // la creatura enorme esce dalla nebbia, e il tratto con lei: gli stessi numeri di skin.wesl
     let huge = mesh_functions::get_tag(packed.instance_index) == 2u;
     return Out(before(at, mesh_functions::get_tag(packed.instance_index)), away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge));

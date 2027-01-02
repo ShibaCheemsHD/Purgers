@@ -705,7 +705,7 @@ pub fn from_args() -> Option<Script> {
             (0..9).filter(|k| one.map_or(*k < 8, |n| n == *k)).map(|k| 312 + 12 * k).collect()
         }
         // la stessa folla ferma coi quadretti sulle sole sagome, anche sui pezzi, e spenti: un'immagine l'uno, poi lo sguardo gira
-        "quadretti" => (0..3).flat_map(|k| (0..3).flat_map(move |m| {
+        "quadretti" => (0..if a.iter().any(|x| x == "--fuori") { 1 } else { 3 }).flat_map(|k| (0..3).flat_map(move |m| {
             let at = 300 + CROWD * k + HUSH + TURN * m;
             if film().is_some() { (at + 9..at + TURN).collect::<Vec<_>>() } else { vec![at + 9] }
         })).filter(|f| film().is_none_or(|n| *f <= n)).collect(),
@@ -2258,7 +2258,8 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                 return;
             }
             let (k, t) = ((f - 300) / CROWD, (f - 300) % CROWD);
-            let k = (k as usize).min(2);
+            // con `--fuori` si parte dall'orda all'aperto
+            let k = if std::env::args().any(|a| a == "--fuori") { 2 } else { (k as usize).min(2) };
             let (at, dir) = if k < 2 {
                 let mid = v.sim.nests[k].at + place(&v.sim, k, 0);
                 let dir = (v.sim.nests[k].at - on(v, zone.land)).with_y(0.0).normalize();
