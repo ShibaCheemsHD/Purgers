@@ -8,6 +8,7 @@ use super::angel::{Limb, seat};
 use super::human;
 use super::plunge::Plunge;
 use super::suit::{self, ANKLE, ARM, BALL, LEG, PALM, PELVIS, THICK};
+use super::brandish;
 use super::tools::{self, Moves, Stance};
 use super::tumble::{self, Frame};
 use crate::sim::arms::{self, SWAP};
@@ -1107,7 +1108,8 @@ impl Gait {
         let square = match shown {
             Arm::Scraper => 0.0,
             // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
-            Arm::Punch => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
+            Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse | Arm::Grasp => mix(-0.05, -0.70, ready) + 0.30 * moves.look,
+            Arm::Jack | Arm::Founder => mix(-0.10, -0.25, ready),
             _ => mix(-0.35, -0.80, ready),
         };
         // in volo le spalle stanno in squadra: le due ali devono portare lo stesso peso
@@ -1167,6 +1169,7 @@ impl Gait {
         // per ricaricare l'arma torna davanti al petto, dovunque si guardi
         let aim =
             Quat::from_rotation_y(lag.x) * Quat::from_rotation_x(c.pitch * (1.0 - 0.65 * moves.look) + kick * 0.09) * Quat::from_rotation_z(lag.z);
+        let slim = matches!(shown, Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse | Arm::Grasp);
         let mut gun = if blade {
             let held = set(hold(stance.at, stance.yaw, stance.lift, stance.roll));
             // la lama a terra: il manico si alza o si abbassa finché il filo tocca il suolo che ha davanti
@@ -1183,7 +1186,7 @@ impl Gait {
             blend(run, held, ready)
         } else {
             // il punto sta nello spazio del busto: dove le due mani arrivano coi gomiti bassi e piegati
-            let (seat, low) = if shown == Arm::Punch {
+            let (seat, low) = if slim {
                 let low =
                     hold(vec3(0.62, -0.18 + 0.03 * swing.abs(), -0.24 - 0.14 * swing), 0.08, -0.80 + 0.22 * swing, 0.15);
                 (vec3(0.39, 0.33, -0.70), low)
@@ -1227,7 +1230,8 @@ impl Gait {
         };
         // la sinistra tiene l'arma solo se serve: di corsa col Punzone o col Raschiatoio dondola
         let one = match shown {
-            Arm::Punch => 1.0 - moves.left.1,
+            Arm::Punch | Arm::Seraph | Arm::Storm | Arm::Eclipse => 1.0 - moves.left.1,
+            Arm::Grasp => 1.0 - brandish::helped(shown, k),
             _ => 0.0,
         };
         self.loose += (one.max(stow).max(soar) - self.loose) * ease(16.0);
@@ -1276,7 +1280,7 @@ impl Gait {
         let dangle = blend(dangle, press, span(hurt, 0.45, 0.9) * (1.0 - run) * (1.0 - flail));
         // col Punzone puntato la sinistra resta davanti, chiusa, a bilanciare
         let guard = Transform::from_translation(vec3(-0.44, 0.06, -0.46)).with_rotation(turn(-0.45, 1.05, 0.0));
-        let poised = if shown == Arm::Punch { ready * (1.0 - stow) } else { 0.0 };
+        let poised = if slim { ready * (1.0 - stow) } else { 0.0 };
         let dangle = blend(dangle, guard, poised);
         // in volo la sinistra sta lungo il fianco, tirata indietro dal vento; davanti a un muro sale a fare da scudo; frenando si apre
         let wind = (now * 9.0).sin() * 0.012 * c.soar.rush;
@@ -1305,7 +1309,7 @@ impl Gait {
         let own = eject(&[(l.at.translation, GIRTH.2), (l.wrist(grasp[1]), GIRTH.2)], &[(l.wrist(grasp[1]), -1.0)]);
         l.at.translation += own;
         let targets = [hands[0], l];
-        if moves.fed {
+        if moves.fed.is_some() {
             // il caricatore sta nella mano finché non arriva al tamburo
             let inv = to_chest(gun);
             let q = inv.rotation.inverse();

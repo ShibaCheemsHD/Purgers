@@ -681,6 +681,31 @@ fn founder(s: &mut Smith, side: f32) {
     }
 }
 
+// ---------------------------------------------------------------- ricariche in mano
+
+/// Un blocco di calce legato con la cinghia, da calcare nella tramoggia. Origine al centro.
+fn lime(s: &mut Smith) {
+    s.bx(Vec3::ZERO, vec3(0.046, 0.042, 0.040), 0.010, mat::CONCRETE);
+    s.bx(Vec3::ZERO, vec3(0.048, 0.044, 0.010), 0.004, mat::LEATHER);
+    s.bx(Vec3::ZERO, vec3(0.010, 0.0445, 0.042), 0.004, mat::LEATHER);
+    s.within(at(vec3(0.0, 0.044, 0.0)), |s| dome(s, 0.010, mat::BRASS));
+}
+/// Un'ampolla d'olio col tappo d'ottone, da avvitare in cima al Serafino a testa in giù. Origine al centro.
+fn flask(s: &mut Smith) {
+    let t = at(Vec3::ZERO);
+    lathe(s, t, &[(0.012, -0.062), (0.014, -0.040), (0.030, -0.018), (0.034, 0.010), (0.026, 0.034), (0.0, 0.038)], 20, mat::FIRE);
+    lathe(s, t, &[(0.0, -0.070), (0.016, -0.070), (0.017, -0.050), (0.013, -0.046)], 16, mat::BRASS);
+    lathe(s, t, &[(0.028, 0.030), (0.024, 0.042), (0.0, 0.046)], 18, mat::BRASS);
+}
+
+/// Il buio di un buco nero aperto: una palla di raggio 1.
+pub fn pupil() -> Mesh {
+    let mut s = Smith::default();
+    let ball: Vec<(f32, f32)> = (0..=24).map(|k| k as f32 / 24.0 * PI).map(|a| (a.sin(), -a.cos())).collect();
+    lathe(&mut s, Transform::IDENTITY, &ball, 48, mat::TAR);
+    s.done()
+}
+
 /// Quanti pezzi ha un'arma, al più.
 pub const PARTS: usize = 4;
 /// Un pezzo a riposo nelle coordinate dell'arma.
@@ -701,12 +726,14 @@ pub fn made(arm: Made, part: usize) -> Option<Mesh> {
         (Made::Organ, 2) => bellows(&mut s),
         (Made::Mixer, 0) => mixer(&mut s),
         (Made::Mixer, 1) => drum(&mut s),
+        (Made::Mixer, 2) => lime(&mut s),
         (Made::Ballista, 0) => ballista(&mut s),
         (Made::Ballista, 1) => limb(&mut s, -1.0),
         (Made::Ballista, 2) => limb(&mut s, 1.0),
         (Made::Ballista, 3) => beam(&mut s),
         (Made::Seraph, 0) => seraph(&mut s),
         (Made::Seraph, 1) => plumes(&mut s, 0.45),
+        (Made::Seraph, 2) => flask(&mut s),
         (Made::Storm, 0) => storm(&mut s),
         (Made::Storm, 1) => crown(&mut s),
         (Made::Grasp, 0) => grasp(&mut s),

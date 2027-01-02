@@ -444,7 +444,7 @@ fn keys(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                 for (all, what) in [
                     (vec!["LEFT CLICK"], "Fire. With the Scraper, swing as often as you like"),
                     (vec!["RIGHT CLICK"], "Aim in first person. Scraper: hold to shovel, tap to smash"),
-                    (vec!["1", "2", "3"], "Boiler, Punch, Scraper. The wheel works too"),
+                    (vec!["1", "2", "3"], "Primary, secondary, melee. The wheel works too"),
                     (vec!["1", "2", "3", "4"], "While casting: which miracle. The wheel works too"),
                     (vec!["ESC"], "Pause"),
                 ]
@@ -484,39 +484,23 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     board(l, p, "WEAPON RACK", &foot, |l, p| {
         let bank = l.flow.ledger.bank;
         p.spawn(row(30.0)).with_children(|p| {
-            l.say(p, "One mod per weapon. Once bought it is yours: fit it or take it off for free.", 21.0, COLD);
+            l.say(p, "Pick one weapon for each slot. One mod per weapon: once bought it is yours.", 21.0, COLD);
             l.head(p, format!("{bank} obols"), 26.0, LAMP);
         });
         p.spawn(Node { column_gap: px(18), ..default() }).with_children(|p| {
-            for (arm, icon, key, name, post, what, how) in [
-                (
-                    Arm::Boiler,
-                    Icon::Boiler,
-                    "1",
-                    "Boiler",
-                    "Primary",
-                    "The more you fire, the faster it gets. In the red, every shot goes from body to body.",
-                    format!("{TANK} rounds and {SPARE_TANK} spare. Reloading vents steam forward: it pushes back and cleans."),
-                ),
-                (
-                    Arm::Punch,
-                    Icon::Punch,
-                    "2",
-                    "Punch",
-                    "Secondary",
-                    "A single shot that opens a corridor through the crowd, up to 45 metres. Pierces armour.",
-                    format!("{DRUM} shells in the drum and {SPARE_DRUM} spare."),
-                ),
-                (
-                    Arm::Scraper,
-                    Icon::Scraper,
-                    "3",
-                    "Scraper",
-                    "Melee",
-                    "Light swings for as long as you like. Hold right click: the blade grows and shovels everything up and away. Tap it: an overhead smash.",
-                    "Never runs out. Shovel and smash cost breath, like running and wing beats.".into(),
-                ),
-            ] {
+            for (slot, (key, post)) in [("1", "Primary"), ("2", "Secondary"), ("3", "Melee")].into_iter().enumerate() {
+                let arm = l.flow.ledger.load[slot];
+                let (icon, name, what) = (arm.icon(), arm.name(), arm.what());
+                let how: String = match (arm, arm.feed()) {
+                    (Arm::Boiler, _) => format!("{TANK} rounds and {SPARE_TANK} spare. Reloading vents steam forward: it pushes back and cleans."),
+                    (Arm::Punch, _) => format!("{DRUM} shells in the drum and {SPARE_DRUM} spare."),
+                    (Arm::Scraper, _) => "Never runs out. Shovel and smash cost breath, like running and wing beats.".into(),
+                    (Arm::Organ, Some(f)) => format!("{} pipes and {} spare.", f.size, f.spare),
+                    (_, Some(f)) if f.size > 0 => format!("{} loaded and {} spare.", f.size, f.spare),
+                    (Arm::Grasp, _) => "No ammo. Let it cool down.".into(),
+                    (Arm::Jack, _) => "Never runs out. The tremor shakes filth off the ground.".into(),
+                    _ => "Never runs out. Hot metal melts filth.".into(),
+                };
                 let skin = l.skin(Panel::sign(1.0));
                 let node = Node { width: px(340), padding: UiRect::new(px(20), px(22), px(14), px(20)), ..column(8.0) };
                 p.spawn((skin, node)).with_children(|p| {
@@ -528,6 +512,16 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     });
                     p.spawn(l.kit.head(name, 34.0, COAL));
                     l.say(p, post, 19.0, RUST);
+                    // le altre che stanno in questo posto: si cambia con un clic, gratis
+                    let shelf = Node { flex_wrap: FlexWrap::Wrap, column_gap: px(4), row_gap: px(4), ..default() };
+                    p.spawn(shelf).with_children(|p| {
+                        for a in Arm::SLOTS[slot].iter().copied() {
+                            let on = a == arm;
+                            l.hot(p, Act::Take(a), middle(56.0, 52.0), 0.0, if on { 0.8 } else { 0.0 }, |l, p, _| {
+                                p.spawn(l.kit.icon(a.icon(), 44.0, if on { COAL } else { SOOT }));
+                            });
+                        }
+                    });
                     l.say(p, what, 21.0, COAL);
                     l.say(p, how, 19.0, SOOT);
                     for m in PARTS.iter().filter(|m| m.arm == arm) {

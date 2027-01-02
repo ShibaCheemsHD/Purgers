@@ -105,7 +105,7 @@ impl Arm {
             Arm::Scraper => "Light swings for as long as you like. Hold right click: the blade grows and shovels everything up and away. Tap it: an overhead smash.",
             Arm::Organ => "Eight pipes at once, in a wide fan: the front row is gone. They reload one by one, and you can fire with what you have.",
             Arm::Mixer => "Lobs mortar that sets hard on whoever it covers. Lock a whole group in place, then shatter it with anything.",
-            Arm::Ballista => "Fires a steel girder right through the big ones and nails them to the wall behind.",
+            Arm::Ballista => "Fires an iron-shod beam right through the big ones and nails them to the wall behind.",
             Arm::Seraph => "A small flamethrower. Short reach, sets everything alight, burns filth away.",
             Arm::Storm => "Lightning that leaps from one body to the next and locks their muscles. Leaps further in the rain.",
             Arm::Grasp => "Hold to grab a small or medium enemy and slam it around until it falls apart. Right click hurls it. Overheats.",
@@ -388,18 +388,20 @@ fn blob() -> &'static Grid {
         })
     })
 }
-/// La trave: un doppio T con la punta tagliata di sbieco. La punta sta a -z, e l'origine nella punta.
+/// La trave: legno squadrato, fasce di ferro e una punta di ferro. La punta sta a -z, e l'origine nella punta.
 fn girder() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
     ONE.get_or_init(|| {
-        Grid::sculpt(vec3(-0.14, -0.16, -0.05), vec3(0.14, 0.16, LONG + 0.05), 0.035, |p| {
-            let mid = vec3(0.0, 0.0, LONG * 0.5);
-            let web = bx(p, mid, vec3(0.022, 0.10, LONG * 0.5), 0.004);
-            let lip = bx(p.with_y(p.y.abs()), mid + Vec3::Y * 0.105, vec3(0.095, 0.022, LONG * 0.5), 0.004);
-            // la punta: via tutto ciò che sta davanti al taglio
-            let tip = 0.0 - p.z + 0.9 * (p.y.abs().max(p.x.abs()));
-            let o = add((0, 9.0), mat::IRON, web.min(lip).max(tip));
-            add(o, mat::BRASS, cap(p, vec3(0.0, 0.0, LONG - 0.14), vec3(0.0, 0.0, LONG - 0.04), 0.085, 0.085))
+        Grid::sculpt(vec3(-0.13, -0.13, -0.05), vec3(0.13, 0.13, LONG + 0.05), 0.032, |p| {
+            let wide = p.x.abs().max(p.y.abs());
+            let mid = vec3(0.0, 0.0, LONG * 0.5 + 0.14);
+            let mut o = add((0, 9.0), mat::WOOD, bx(p, mid, vec3(0.078, 0.078, LONG * 0.5 - 0.14), 0.006));
+            // la punta a piramide, e le tre fasce
+            o = add(o, mat::IRON, (wide - 0.30 * p.z).max(p.z - 0.30).max(wide - 0.088));
+            for z in [0.62, 1.35, LONG - 0.08] {
+                o = add(o, mat::IRON, bx(p, vec3(0.0, 0.0, z), vec3(0.088, 0.088, 0.045), 0.006));
+            }
+            o
         })
     })
 }
@@ -1301,6 +1303,7 @@ impl World {
             if inp.fire && h.t > 0.15 {
                 // l'altra mano chiude
                 p.cd = 0.35;
+                p.kit.rack.blows = 5;
                 if let Some(f) = self.foe(h.id) {
                     out.ev.push(Ev::Rack(Sign::Crush { at: f.at }));
                     out.ev.push(Ev::Sound(Snd::Splat, f.at, 1.1));

@@ -5,6 +5,7 @@ use super::style::Rough;
 use super::motion::{Cue, Gait};
 use super::suit::{HUB, PALM};
 use super::{mitt, own};
+use super::brandish;
 use super::tools::{self, Held, PARTS, Part};
 use super::{Look, Mats, View, suit};
 use crate::sim::voxel::mat;
@@ -283,7 +284,7 @@ pub fn spawn(cmd: &mut Commands, player: usize, meshes: &mut Assets<Mesh>, mats:
         at.insert(l as u8, e);
     }
     let g = cmd.spawn((Grip, Transform::default(), Visibility::default(), ChildOf(root))).id();
-    for arm in Arm::KIT {
+    for arm in Arm::SLOTS.into_iter().flatten().copied() {
         let h = cmd.spawn((Held(arm), Transform::default(), Visibility::Hidden, ChildOf(g))).id();
         arm_parts(cmd, h, arm, meshes, mats);
     }
@@ -304,7 +305,7 @@ pub fn spawn_view_gun(cmd: &mut Commands, cam: Entity, meshes: &mut Assets<Mesh>
         let look = (MeshMaterial3d(mats.0.clone()), MeshTag::new(super::style::OWN));
         cmd.spawn((Mesh3d(meshes.add(m)), look, ChildOf(to), NotShadowCaster));
     };
-    for arm in Arm::KIT {
+    for arm in Arm::SLOTS.into_iter().flatten().copied() {
         let h = cmd.spawn((Held(arm), Mine, Transform::default(), Visibility::Hidden, ChildOf(e))).id();
         for k in 0..PARTS {
             let Some(m) = tools::made(arm, k) else { continue };
@@ -614,13 +615,20 @@ pub fn animate(
         };
     }
     let mut held = moves.parts;
-    if moves.fed {
+    if let Some((k, point)) = moves.fed {
         let grip = o.gun.compute_affine().inverse() * o.hand[1].compute_affine();
-        held[4].translation = grip.transform_point3(PALM).lerp(held[4].translation, moves.left.1);
+        held[k].translation = (grip.transform_point3(PALM) - point).lerp(held[k].translation, moves.left.1);
+    }
+    let mut worn = moves.parts;
+    if pose.shown == Arm::Founder {
+        // il guanto sinistro sta sulla mano sinistra, non sull'altro
+        let back = |gun: Transform, hand: Transform| Transform::from_matrix((gun.to_matrix().inverse() * (hand * brandish::glove(-1.0)).to_matrix()).into());
+        held[1] = back(o.gun, o.hand[1]);
+        worn[1] = back(pose.gun, pose.chest * pose.arms[1].2);
     }
     for (part, mine, mut t) in &mut bits.p1() {
         if part.0 == pose.shown {
-            *t = if mine { held[part.1] } else { moves.parts[part.1] };
+            *t = if mine { held[part.1] } else { worn[part.1] };
         }
     }
 }

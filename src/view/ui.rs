@@ -330,6 +330,15 @@ impl Sign for Arm {
         match self {
             Arm::Punch => Icon::Punch,
             Arm::Scraper => Icon::Scraper,
+            Arm::Organ => Icon::Organ,
+            Arm::Mixer => Icon::Mixer,
+            Arm::Ballista => Icon::Ballista,
+            Arm::Seraph => Icon::Seraph,
+            Arm::Storm => Icon::Storm,
+            Arm::Grasp => Icon::Grasp,
+            Arm::Eclipse => Icon::Eclipse,
+            Arm::Jack => Icon::Jack,
+            Arm::Founder => Icon::Founder,
             _ => Icon::Boiler,
         }
     }

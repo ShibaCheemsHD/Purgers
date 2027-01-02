@@ -63,7 +63,10 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Edges, Parts, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 35] = [
+/// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
+const ARMED: u32 = 420;
+const GAME: [&str; 36] = [
+    "rastrelliera",
     "quadretti",
     "guerra",
     "tavolo",
@@ -742,6 +745,8 @@ pub fn from_args() -> Option<Script> {
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
+        // le nove armi nuove in prima persona, una dopo l'altra; `--nido k` ne mostra una sola
+        "rastrelliera" => (0..9).flat_map(|k| [120, 200, 300].map(|t| 300 + k * ARMED + t)).collect(),
         "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -2897,6 +2902,100 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             l.pitch = -0.16;
             l.arm = Arm::Scraper;
             l.cmd = Input { fire: f > 400 && (f < 500 || f % 45 < 16), mv: vec2(0.0, if f > 500 { 0.7 } else { 0.0 }), yaw: l.yaw, pitch: l.pitch, ..default() };
+        }
+        "rastrelliera" => {
+            if v.sim.players[0].drop && f < 300 {
+                return;
+            }
+            let all = stops(&v.sim, &zone);
+            let (eye, dir) = all[std::env::var("POSTO").ok().and_then(|p| p.parse().ok()).unwrap_or(0) % all.len()];
+            let d = dir.with_y(0.0).normalize_or(Vec3::Z);
+            let home = (-d.x).atan2(-d.z);
+            let one = std::env::args().any(|a| a == "--nido");
+            let k = if one { nest() as u32 } else { f.saturating_sub(300) / ARMED };
+            let gun = Arm::NEW[k.min(8) as usize];
+            let t = if one { f.saturating_sub(300) } else { f.saturating_sub(300) % ARMED };
+            (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
+            v.sim.calm = 9.0;
+            l.arm = gun;
+            v.sim.players[0].kit.load[gun.slot()] = gun;
+            if f <= 300 || t == 0 {
+                let q = v.sim.soil.on(eye);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (q, q, false, Vec3::ZERO);
+                (v.sim.pack, v.sim.fleas, v.sim.hoard) = (vec![], vec![], vec![]);
+                (l.yaw, l.pitch) = (home, -0.04);
+            }
+            let side = d.cross(Vec3::Y);
+            let me = v.sim.players[0].pos;
+            let close = matches!(gun, Arm::Jack | Arm::Founder | Arm::Seraph);
+            // chi pesa arriva solo dove serve: davanti alla trave e sotto il Martello
+            if t == 30 && matches!(gun, Arm::Ballista | Arm::Jack) {
+                let q = v.sim.soil.on(me + d * if gun == Arm::Jack { 4.2 } else { 13.0 });
+                v.sim.spawn_hoarder(q, home + std::f32::consts::PI, Mode::Dummy);
+            }
+            let waves: &[u32] = if gun == Arm::Jack { &[] } else { &[30, 210] };
+            if waves.contains(&t) {
+                for n in 0..if close { 12 } else { 18 } {
+                    let x = ((n as f32 * 0.618).fract() - 0.5) * if close { 7.0 } else { 11.0 };
+                    let q = v.sim.soil.on(me + d * (if close { 8.0 } else { 15.0 } + (n % 5) as f32 * 1.7) + side * x);
+                    if n % 2 == 0 {
+                        v.sim.spawn_flayed(q, home + std::f32::consts::PI, Mode::Fight);
+                    } else {
+                        v.sim.spawn_flea(q, home + std::f32::consts::PI, Mode::Fight);
+                    }
+                }
+                v.sim.rouse();
+            }
+            let far = if close { 0.0 } else { 3.0 };
+            let all = v.sim.fleas.iter().map(|f| f.pos + Vec3::Y * 0.3).chain(v.sim.pack.iter().map(|f| f.pos + Vec3::Y * 0.9)).chain(v.sim.hoard.iter().map(|h| h.pos + Vec3::Y * 1.2));
+            let near = all.filter(|p| (*p - me).dot(d) > 0.3 && p.distance(me) < 34.0).min_by(|a, b| (a.distance(me) - far).abs().total_cmp(&(b.distance(me) - far).abs()));
+            let to = near.map(|p| p - l.cam.translation);
+            let gap = near.map_or(99.0, |p| p.distance(me));
+            let (mut yaw, mut pitch) = (home, -0.04);
+            if let Some(q) = to {
+                (yaw, pitch) = ((-q.x).atan2(-q.z), (q.y / q.with_y(0.0).length().max(0.5)).atan().clamp(-0.5, 0.3));
+            }
+            let mut c = Input::default();
+            let busy = t > 60 && near.is_some();
+            let pulse = |every: u32, on: u32| busy && t % every < on;
+            let mut quick = 0.12;
+            match gun {
+                Arm::Organ => c.fire = busy && gap < 9.0 && v.sim.players[0].kit.rack.mag[0] == 8,
+                Arm::Mixer => c.fire = pulse(45, 3) && t < 200 || t > 240 && pulse(45, 3),
+                Arm::Ballista => c.fire = pulse(30, 3),
+                Arm::Seraph => {
+                    c.fire = busy && gap < 9.5;
+                    c.reload = t == 250;
+                }
+                Arm::Storm => c.fire = pulse(33, 3),
+                Arm::Eclipse => c.fire = pulse(40, 3) && t > 80,
+                Arm::Grasp => {
+                    // prende, sbatte di qua e di là e per terra, poi scaglia
+                    let b = t % 110;
+                    c.fire = t > 70 && b < 84;
+                    c.right = b == 80;
+                    c.heavy = c.right;
+                    if v.sim.players[0].kit.rack.hold.is_some() {
+                        let a = b as f32 * 0.17;
+                        (yaw, pitch, quick) = (home + 0.75 * a.sin(), -0.10 + 0.22 * (a * 1.6).cos(), 0.20);
+                    }
+                }
+                Arm::Jack => {
+                    c.mv = vec2(0.0, if gap > 2.3 { 1.0 } else { 0.0 });
+                    c.fire = busy && gap < 3.0;
+                }
+                _ => {
+                    let b = t % 150;
+                    c.mv = vec2(0.0, if gap > 2.0 { 0.8 } else { 0.0 });
+                    c.fire = busy && gap < 3.0 && b < 84 || b == 134;
+                    c.heavy = b > 92 && b < 138;
+                    c.right = c.heavy;
+                }
+            }
+            l.yaw += crate::sim::wrap(yaw - l.yaw) * quick;
+            l.pitch += (pitch - l.pitch) * quick;
+            l.cmd = Input { yaw: l.yaw, pitch: l.pitch, ..c };
         }
         "regia" => {
             if v.sim.players[0].drop && f < 300 {
