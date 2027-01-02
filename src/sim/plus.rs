@@ -19,6 +19,9 @@ pub const REACH: f32 = 3.4;
 /// Quanto sono nutriti quelli del nido dorato, e chi fa la guardia.
 pub const FED: f32 = 0.9;
 const GUARDS: usize = 2;
+/// I trasformati approvati da Marco: il nido dorato offre solo questi, e il campo prova mostra solo questi. Gli altri sono
+/// pronti e si vedono con `--oro`; quando ne approva uno basta aggiungerlo qui.
+pub const APPROVED: [Wonder; 4] = [Wonder::Hand, Wonder::Pillar, Wonder::Ray, Wonder::Dive];
 const FIST: Shot = Shot { way: Way::Burst, radius: 0.6, wide: 1.2, power: 12.0, force: 11.0, pierce: 4.0, crack: 1.8, heat: 0.3 };
 
 /// I miracoli trasformati di chi gioca, e la scelta che lo aspetta alla stazione.
@@ -32,6 +35,12 @@ pub struct Gifts {
 impl Gifts {
     pub fn all() -> Gifts {
         Gifts { bits: (1 << CARDS.len()) - 1, offer: None }
+    }
+    /// Solo quelli approvati.
+    pub fn approved() -> Gifts {
+        let mut g = Gifts::default();
+        APPROVED.into_iter().for_each(|w| g.give(w));
+        g
     }
     pub fn has(&self, w: Wonder) -> bool {
         self.bits & 1 << w as u32 != 0
@@ -113,11 +122,11 @@ impl World {
     pub(super) fn bestow(&mut self, seed: u32, out: &mut Out) {
         for i in 0..self.players.len() {
             let h = &mut self.players[i].halo;
-            let mut left: Vec<Wonder> = h.deck.0.into_iter().filter(|w| !h.gifts.has(*w)).collect();
+            let mut left: Vec<Wonder> = h.deck.0.into_iter().filter(|w| APPROVED.contains(w) && !h.gifts.has(*w)).collect();
             if left.is_empty() {
-                // li ha già trasformati tutti e quattro: almeno li riha subito
+                // non ce n'è (più) da trasformare: almeno li riha subito
                 (h.grace, h.wait) = (GRACE, [0.0; SEATS]);
-                out.ev.push(Ev::Label("All four of your miracles are already transformed: they are all ready again".into()));
+                out.ev.push(Ev::Label("None of your miracles has anything left to transform: they are all ready again".into()));
                 continue;
             }
             let mut r = Rng::new(seed as u64 * 7 + 401 + i as u64);

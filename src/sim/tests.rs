@@ -7655,6 +7655,12 @@ fn nido_dorato_trasforma_un_miracolo() {
     use super::plus::Gifts;
     let mut w = chapel(Wonder::Hand);
     let mut out = Out::default();
+    // chi porta solo miracoli non ancora approvati non sceglie, ma li riha pronti
+    w.players[0].halo.deck.0 = [Wonder::Star, Wonder::Wire, Wonder::Shield, Wonder::Rush];
+    w.players[0].halo.wait = [9.0; 4];
+    w.bestow(77, &mut out);
+    assert!(w.players[0].halo.gifts.offer.is_none() && w.players[0].halo.wait == [0.0; 4]);
+    w.players[0].halo.deck.0 = [Wonder::Hand, Wonder::Pillar, Wonder::Ray, Wonder::Dive];
     w.bestow(77, &mut out);
     let offer = w.players[0].halo.gifts.offer.expect("nessuna scelta");
     let deck = w.players[0].halo.deck;

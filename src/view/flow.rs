@@ -612,7 +612,13 @@ pub fn run(
     if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
         let p = &mut view.sim.players[0];
         // al campo prova si possono avere tutti trasformati
-        p.halo.gifts = if flow.stage == Stage::Range && flow.blest || std::env::args().any(|a| a == "--oro") { crate::sim::plus::Gifts::all() } else { flow.ledger.gifts };
+        p.halo.gifts = if std::env::args().any(|a| a == "--oro") {
+            crate::sim::plus::Gifts::all()
+        } else if flow.stage == Stage::Range && flow.blest {
+            crate::sim::plus::Gifts::approved()
+        } else {
+            flow.ledger.gifts
+        };
         (p.halo.deck, p.kit.mods) = (opts.deck, flow.ledger.mods);
     }
     if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyB) {
@@ -621,7 +627,7 @@ pub fn run(
     }
     if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyP) {
         flow.blest = !flow.blest;
-        let say = if flow.blest { "All miracles transformed. P again for the plain ones" } else { "Plain miracles" };
+        let say = if flow.blest { "The Hand, Pillar, Ray and Fall are transformed. P again for the plain ones" } else { "Plain miracles" };
         view.pending.push(Ev::Label(say.into()));
     }
     if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
