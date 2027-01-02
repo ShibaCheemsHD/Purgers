@@ -29,3 +29,9 @@
 - Corvi solo se inquadrati; luci ripartite dal processore di serie (`--luci-scheda` = come prima), immagine uguale.
 - `--quota 0.85` (`tier::share`, `larger.wesl`): mondo con l'85% delle righe riportato a misura con Catmull-Rom. Aspetta il sì di Marco (foto in `project-files/quota-righe`), spento di serie.
 - Sesta misura pronta sul PC in `purgers-misura\Misura120g\Purgers-misura.exe`, argomenti `--prova folla --bioma campagna --righe 1440 --tappa 5 --alterna`: intero e 85% a turno nello stesso combattimento. Solo col via di Marco. Nei conti scartare il primo secondo di ogni tappa.
+
+## 02/01, dopo la sesta misura (16:10, scheda già al 31-45% a riposo per gli altri programmi)
+- 30 nemici: righe intere 105-110 fps, 85% 122-131, 75% 144. 60 nemici: intere 105, 85% 111-114, 75% 114: lì limita il PROCESSORE (gioco 7 ms in media, punte 14), togliere punti non serve. Quiete: intere 105 (93-132), 85% 121 (99-133).
+- L'85% è di serie al grado medio (`Tier.share`), come deciso da Marco ("Sì, se serve ai 120"). `--quota 1.0` lo toglie nelle prove.
+- Facce girate via: già scartate in ogni passata, ombre comprese (`cull_mode` Back di serie; due lati solo per i pezzi rotti, il vetro e poco altro). Il colore solo sui punti visibili (`early`).
+- Prossimo: processore con 60 nemici, poi `skin.wesl` in varianti più corte. Riscrivere la base del disegno: solo col sì di Marco.

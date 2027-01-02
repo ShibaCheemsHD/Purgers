@@ -44,11 +44,14 @@ pub struct Tier {
     /// Prima la sola distanza di tutto (`early.wesl`), poi il colore solo di ciò che si vede davvero, e niente per le cose
     /// tutte nascoste dietro ad altre. Dove i materiali sono già semplici il doppio giro non si ripaga da sé.
     pub early: bool,
+    /// Con che parte delle righe della finestra si disegna il mondo, poi riportato a misura (`larger.wesl`). L'85% al medio:
+    /// accettato da Marco il 2/1 se serviva ai 120, e la sesta misura dice di sì (30 nemici: 108 fps con tutte, 128 così).
+    share: f32,
 }
 const TIERS: [Tier; 3] = [
-    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, trim: false, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6, early: false },
-    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Off, trim: true, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0, early: true },
-    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, trim: false, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0, early: true },
+    Tier { map: 1024, cascades: 2, far: 45.0, smooth: ShadowFilteringMethod::Hardware2x2, msaa: Msaa::Off, trim: false, lean: true, fine: 3.4, hurry: 1.6, grass: 0.6, early: false, share: 1.0 },
+    Tier { map: 2048, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Off, trim: true, lean: false, fine: 2.4, hurry: 1.0, grass: 1.0, early: true, share: 0.85 },
+    Tier { map: 4096, cascades: 3, far: 90.0, smooth: ShadowFilteringMethod::Gaussian, msaa: Msaa::Sample4, trim: false, lean: false, fine: 1.2, hurry: 0.65, grass: 1.0, early: true, share: 1.0 },
 ];
 pub fn tier(opts: &Opts) -> Tier {
     TIERS[opts.detail()]
@@ -156,12 +159,15 @@ impl UiMaterial for Larger {
         "embedded://purgers/view/larger.wesl".into()
     }
 }
-/// In prova: `--quota 0.85` disegna il mondo con l'85% delle righe della finestra.
-fn share() -> f32 {
+/// La quota del grado scelto. `--quota 1.0` la cambia nelle prove.
+fn share(own: f32) -> f32 {
     match SHARE.load(Ordering::Relaxed) {
         0 => {
             static ASKED: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-            *ASKED.get_or_init(|| super::crowd::asked("--quota", 1.0).clamp(0.5, 1.0))
+            match *ASKED.get_or_init(|| super::crowd::asked("--quota", 0.0)) {
+                0.0 => own,
+                q => q.clamp(0.5, 1.0),
+            }
         }
         k => k as f32 / 100.0,
     }
@@ -188,7 +194,7 @@ pub fn weave(
     // su uno schermo piccolo dimezzare ancora renderebbe il gioco illeggibile
     let each = opts.each().min((full.y / 360).max(1));
     // a quadretti interi la quota non vale: lì i punti sono già pochi
-    let share = if each == 1 { share() } else { 1.0 };
+    let share = if each == 1 { share(tier(&opts).share) } else { 1.0 };
     if *now == (full, each, share) {
         return;
     }
