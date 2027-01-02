@@ -1911,6 +1911,7 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     if name == "ballo" {
         // la sala da ballo: si entra dalla porta, si arriva in pista, e gli si gira attorno
         use crate::sim::depot::{CLUB, DOOR};
+        let f = if brisk() { f * 2 } else { f };
         if f == 2 || f == 60 {
             let p = if f == 2 { DOOR + Vec3::X * 7.5 } else { CLUB.0 + Vec3::X * 6.5 };
             let w = &mut v.sim.players[0];

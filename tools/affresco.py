@@ -435,17 +435,34 @@ def war():
     return sky, [("bestie", coil + head)] + put(champion(), 20, 196, 0.70, 4)
 
 
+def pierced():
+    """L'istante della morte: sollevato da terra, inarcato sul pungiglione che gli esce dal petto."""
+    w = wing((-12, -52), (-52, -30), -128, -184, 84, 15) + wing((12, -56), (52, -112), 20, 150, 92, 16)
+    red = cloth(((6, -58), (10, 0), (22, 56), (6, 110), (16, 156)), (22, 28, 27, 20, 6), 5)
+    body = leg((10, 8), (30, 56), (10, 104), (16, 122)) + leg((-10, 8), (-12, 66), (-34, 108), (-36, 126)) + skirt((0, 2), ((26, 46), (-12, 54)), 27) + trunk((4, -68), (0, 8), (26, 17, 21))
+    fore = arm((-24, -58), (-50, -22), (-58, 26)) + arm((28, -58), (56, -86), (42, -130)) + pad((-25, -60)) + pad((30, -60)) + helm((20, -94), 38, 1.1)
+    return [("angeli", w), ("manto", red)], [("angeli", body), ("manto", collar(5, -68)), ("angeli", fore)]
+
+
 def price():
-    sky = box(0, 430, "#4e5f6e") + rays(0, 96, 16, 320, "#5d6f7c") + '<circle cx="0" cy="96" r="40" fill="#cfc7a6"/><circle cx="0" cy="96" r="31" fill="#27303a"/>'
-    sky += wavy(300, "#3f4d58", 7, 3) + wavy(346, "#2c363f", 5, 1)
-    # il cadavere fa una collina: il collo scende a destra, la testa è a terra, gli occhi spenti
-    hill = serpent(((116, 392), (96, 340), (52, 312), (-4, 308), (-56, 326), (-66, 362), (-26, 374)), (14, 24, 30, 32, 30, 27, 24), 1)
-    head = f'<g transform="translate(-22 368) rotate(5) scale(-0.66 0.66)">{maw(30, 1.0, 0)}{"".join(dot(x, y, r, GAP, 0) + line(f"M{x - r} {y}H{x + r}", 3.4, INK) for x, y, r in ((-52, -22, 11), (-26, -26, 9), (-78, -18, 8)))}</g>'
-    tongue = f'<path d="M20 372Q50 374 62 384Q70 392 58 394Q38 388 18 382Z" fill="{FORCE}"/>'
-    flag = cloth(((42, 168), (24, 176), (28, 196), (10, 210)), (10, 13, 10, 3), 2)
-    spear = line("M44 322V152", 6.5, INK, 2.4) + fill("M44 124L53 148L44 160L35 148Z", INK, 2)
-    drift = "".join(plume(p, d, l, 8) for p, d, l in (((-52, 196), 35, 28), ((8, 168), -40, 24), ((62, 246), 60, 24), ((-20, 142), 20, 20)))
-    return sky, [("angeli", spear), ("manto", flag), ("bestie", hill + tongue + head)] + put(fallen(), 2, 266, 0.66, 2) + [("angeli", drift)]
+    sky = box(0, 430, "#4e5f6e") + rays(0, 84, 16, 320, "#5d6f7c") + '<circle cx="0" cy="84" r="34" fill="#cfc7a6"/><circle cx="0" cy="84" r="26" fill="#27303a"/>'
+    sky += wavy(318, "#3f4d58", 7, 3) + wavy(352, "#2c363f", 5, 1)
+    # un corpo solo, da seguire con l'occhio: dalla testa trafitta, su per la coda, dentro la schiena e fuori dal petto
+    tail = serpent(((-4, 384), (34, 378), (68, 366), (80, 326), (76, 278), (62, 236), (36, 214), (0, 208)), (27, 27, 25, 21, 17, 14, 11, 9), -1)
+    head = f'<g transform="translate(8 362) rotate(-4) scale(0.64)">{maw(26, 1.0)}</g>'
+    spear = line("M-74 252L-46 326", 6.5, INK, 2.4) + line("M-60 312L-38 304", 5, INK, 2)
+    gash = fill("M-60 326Q-46 316 -34 322L-36 334L-40 356L-45 338L-50 362L-54 336Z", INK, 1.6)
+    # il pungiglione: esce a sinistra, uncinato, più largo della ferita
+    sting = fill("M4 199L-22 197Q-22 190 -27 182Q-44 192 -63 193Q-44 202 -29 219Q-24 212 -22 208L4 215Z", INK, 2.4) + line("M-8 206L-28 202L-50 195", 2.2, GAP)
+    lips = fill("M2 190L-5 196L-1 201L-7 206L-2 211L-6 219L2 222L7 216L10 207L8 196Z", INK, 1.6)
+    wound = fill("M4 189L12 194L18 207L12 218L8 224L6 252L2 228L-2 240L-5 226L-10 276L-13 222L-15 210L-12 198L-4 192Z", INK, 1.8)
+    drops = "".join(fill(f"M{x} {y - 9}Q{x + 7} {y + 3} {x} {y + 6}Q{x - 7} {y + 3} {x} {y - 9}Z", INK, 1.4) for x, y in ((-50, 214), (-62, 234), (-34, 232)))
+    back, front = pierced()
+    # l'aureola spaccata: due metà che cadono
+    half = lambda k: fill("M0 -27A27 27 0 0 {0} 0 27L{1} 14L{2} 3L{1} -8L0 -19Z".format(1 if k > 0 else 0, k * 7, k * 14), INK, 2) + "".join(fill(f"M{P(way(a * k) * 25 + side(way(a)) * 4)}L{P(way(a * k) * 39)}L{P(way(a * k) * 25 - side(way(a)) * 4)}Z", INK, 1.4) for a in (20, 48, 76, 104, 132, 160))
+    halo = f'<g transform="translate(6 142) rotate(-24) scale(0.66)">{half(-1)}</g><g transform="translate(26 146) rotate(30) scale(0.66)">{half(1)}</g>'
+    drift = "".join(plume(p, d, l, 8) for p, d, l in (((-58, 296), 65, 24), ((-34, 142), 30, 20), ((44, 340), -50, 22)))
+    return sky, put(back, 0, 234, 0.74) + [("oro", halo), ("bestie", tail)] + put(front, 0, 234, 0.74) + [("sangue", wound), ("bestie", sting), ("sangue", lips), ("sangue", drops), ("bestie", head), ("angeli", spear), ("sangue", gash), ("angeli", drift)]
 
 
 def heritage():
@@ -488,7 +505,7 @@ STORY = [("I", "THE MISTAKE", mistake), ("II", "CAST OUT", cast), ("III", "THE B
 # il lato 0 della cupola è a sud, alle spalle di chi entra, e i lati girano verso levante: chi guarda in giro da sinistra a
 # destra li incontra al contrario
 SIDES = [0, 7, 6, 5, 4, 3, 2, 1]
-LOOK = {"bestie": ("191317", "c98a52", 0), "angeli": ("eadfc2", "1a1416", 1), "manto": ("b3291a", "2a0b0c", 1), "oro": ("f2cf7c", "7a4314", 1),
+LOOK = {"bestie": ("191317", "c98a52", 0), "angeli": ("eadfc2", "1a1416", 1), "manto": ("b3291a", "2a0b0c", 1), "sangue": ("e0220f", "4a0808", 1), "oro": ("f2cf7c", "7a4314", 1),
         "argilla": ("a8693f", "2c1712", 1), "pietra": ("9a8f78", "1f1a1a", 1), "avorio": ("eadfc2", "1a1416", 1), "ambra": ("e08a2c", "3a140c", 1), "crepa": ("2a0f0c", "2a0f0c", 1), "uova": ("c9a27c", "2a1014", 1)}
 
 

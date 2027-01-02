@@ -28,6 +28,8 @@ pub enum Part {
     Plate,
     Dj,
     Ball,
+    /// Il faro tondo su chi balla.
+    Follow,
     /// Un faro: quale, e il suo fascio.
     Ray(usize),
     Shine(usize),
@@ -199,7 +201,7 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         let mut all: Option<Mesh> = None;
         for (i, j) in (0..TILES).flat_map(|i| (0..TILES).map(move |j| (i, j))).filter(|(i, j)| (i + j) % 3 == g) {
             let at = CLUB.0 + vec3((i as f32 + 0.5) * step - FLOOR, -0.02, (j as f32 + 0.5) * step - FLOOR);
-            let m = Mesh::from(Cuboid::new(step - 0.05, 0.04, step - 0.05)).translated_by(at);
+            let m = Mesh::from(Cuboid::new(step - 0.10, 0.04, step - 0.10)).translated_by(at);
             match &mut all {
                 Some(a) => _ = a.merge(&m),
                 None => all = Some(m),
@@ -227,6 +229,8 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         let glow = beams.add(Beam { color: Vec4::ZERO });
         cmd.spawn((Scene, Part::Shine(k), Mesh3d(tube.clone()), MeshMaterial3d(glow), NotShadowCaster, Transform::default()));
     }
+    let light = SpotLight { color: Color::linear_rgb(1.0, 0.86, 0.66), intensity: 0.0, range: 20.0, radius: 0.15, inner_angle: 0.13, outer_angle: 0.20, shadow_maps_enabled: true, ..default() };
+    cmd.spawn((Scene, Part::Follow, light, super::lit(), Transform::from_translation(CLUB.0 + vec3(2.0, HIGH - 0.4, 3.0))));
     let warm = |c: Vec3, power: f32, range: f32| PointLight { color: Color::linear_rgb(c.x, c.y, c.z), intensity: power, range, ..default() };
     cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 900_000.0, 9.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, -6.4))));
     cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 900_000.0, 9.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, 6.4))));
@@ -260,8 +264,12 @@ pub fn pulse(
     for (part, mut t, mine, beam, spot) in &mut parts {
         match part {
             Part::Tiles(g) => {
-                let h = HUES[(g + (b / 2.0).max(0.0) as usize) % 3];
-                let k = 0.10 + on * (0.16 + 0.55 * hit);
+                // un gruppo solo acceso per volta, gli altri covano: cambia ogni due battiti, mai di scatto
+                let turn = if on > 0.0 { b.max(0.0) / 2.0 } else { now * 0.4 };
+                let near = ((turn - *g as f32).rem_euclid(3.0) - 1.5).abs() - 0.5;
+                let lit = super::motion::span(near, 0.15, 0.85);
+                let h = HUES[if (turn / 12.0) as usize % 2 == 0 { *g % 2 } else { 1 + g % 2 }];
+                let k = 0.030 + lit * (0.20 + on * (0.12 + 0.16 * hit));
                 if let Some(mut m) = mine.and_then(|m| plain.get_mut(&m.0)) {
                     m.base.base_color = Color::linear_rgb(h.x * k, h.y * k, h.z * k);
                 }
@@ -275,6 +283,14 @@ pub fn pulse(
                 t.rotation = Quat::from_rotation_y(-FRAC_PI_2 + 0.10 * (b * PI).sin() * on) * Quat::from_rotation_x(-0.10 * down);
             }
             Part::Ball => t.rotation = Quat::from_rotation_y(now * 0.5) * Quat::from_rotation_x((now * 0.3).sin() * 0.2),
+            Part::Follow => {
+                // tre quarti davanti alla faccia di chi guarda lui: dall'alto della pista, sempre addosso
+                let p = view.sim.players[0].pos;
+                t.look_at(p + Vec3::Y, Vec3::X);
+                if let Some(mut l) = spot {
+                    l.intensity = 2.6e7 * decks.on;
+                }
+            }
             Part::Ray(k) => {
                 let (from, to) = aim(*k);
                 *t = Transform::from_translation(from).looking_at(to, Vec3::X);
