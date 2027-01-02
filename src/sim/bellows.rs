@@ -305,7 +305,7 @@ impl Bellows {
         }
         self.set(Act::Gasp);
         out.ev.push(Ev::Sound(Snd::Groan, self.gola(), 2.2));
-        out.ev.push(Ev::Label("Il Mantice è senza fiato: un miracolo in gola lo uccide".into()));
+        out.ev.push(Ev::Label("The Bellows is out of breath: a miracle down its throat kills it".into()));
     }
     fn unhinge(&mut self, s: usize, dir: Vec3, rng: &mut Rng, out: &mut Out) {
         self.door[s] = 0.0;
@@ -316,7 +316,7 @@ impl Bellows {
         out.ev.push(Ev::Severed(at));
         out.ev.push(Ev::Sound(Snd::Crack, at, 2.0));
         out.ev.push(Ev::Sound(Snd::Roar, at, 1.6));
-        out.ev.push(Ev::Label("Metà del petto strappata: la gola resta scoperta".into()));
+        out.ev.push(Ev::Label("Half its chest is gone: the throat stays open".into()));
         let ang = vec3(rng.s(), rng.s(), rng.s()) * 1.5;
         out.groups.push(Group { items: vec![(b.grid, b.pose)], links: vec![], vel: dir * 1.5 + self.ahead() * 2.0, ang });
     }
@@ -550,7 +550,7 @@ impl World {
                 if w.t > PLANT {
                     w.set(Act::Suck);
                     out.ev.push(Ev::Sound(Snd::Whoosh, gola, 2.4));
-                    out.ev.push(Ev::Label("Il Mantice inspira: un miracolo in gola, adesso".into()));
+                    out.ev.push(Ev::Label("The Bellows breathes in: a miracle down its throat, now".into()));
                 }
             }
             Act::Suck => {
@@ -601,7 +601,7 @@ impl World {
             }
         }
         if w.act == Act::Dying && w.t > FALL {
-            self.sink(w, out);
+            self.sag_down(w, out);
         }
     }
 
@@ -860,7 +860,7 @@ impl World {
     }
 
     /// Morto: si è già seduto sulle zampe; ora va giù tutto, tenuto insieme dalle sue giunture.
-    fn sink(&mut self, w: &mut Bellows, out: &mut Out) {
+    fn sag_down(&mut self, w: &mut Bellows, out: &mut Out) {
         w.alive = false;
         let full = [w.fill(0), w.fill(1)];
         let mut items = vec![];

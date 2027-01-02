@@ -14,7 +14,7 @@ struct Nib {
     pen: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> nib: Nib;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> dents: Dents;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> dents: Dents;
 
 // ---- la carne che rientra: le stesse righe in skin.wesl e ink.wesl, o il tratto si stacca dalla pelle
 struct Dents {
@@ -91,6 +91,11 @@ const HEAVY: vec2<f32> = vec2<f32>(0.62, -0.785);
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
 fn veiled(d: f32) -> f32 { return 33.0 * d / (d + 115.0) * (1.0 + pow(d / 1050.0, 3.0)); }
 
+// Le proprie braccia (`OWN` in style.rs) stanno davanti a tutto: la loro profondità si schiaccia nel poco spazio accanto agli occhi.
+fn before(clip: vec4<f32>, tag: u32) -> vec4<f32> {
+    return select(clip, vec4<f32>(clip.xy, mix(clip.z, clip.w, 0.35), clip.w), (tag & 32u) != 0u && clip.w > 0.0);
+}
+
 @vertex
 fn vertex(packed: Vertex) -> Out {
     let v = decompress_vertex(packed, packed.instance_index);
@@ -143,7 +148,7 @@ fn vertex(packed: Vertex) -> Out {
     at.z *= ahead / (ahead + 0.035 + 0.004 * away);
     // la creatura enorme esce dalla nebbia, e il tratto con lei: gli stessi numeri di skin.wesl
     let huge = mesh_functions::get_tag(packed.instance_index) == 2u;
-    return Out(at, away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge));
+    return Out(before(at, mesh_functions::get_tag(packed.instance_index)), away, select(away, min(away, 14.0 + max(away - 14.0, 0.0) * 0.045), huge));
 }
 
 @fragment

@@ -742,5 +742,5 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let clear = exp(-x * x);
     let rgb = mix(fog.base_color.rgb * o.a, o.rgb, clear) + glow * clear;
     if (o.a + dot(rgb, vec3<f32>(1.0)) < 0.002) { discard; }
-    return vec4<f32>(rgb, o.a);
+    return vec4<f32>(min(rgb, vec3<f32>(600.0)), o.a);
 }

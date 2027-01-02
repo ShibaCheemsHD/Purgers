@@ -572,7 +572,7 @@ impl Gait {
         // 1 = arma abbassata al fianco, a metà del cambio
         let stow = span(self.swap, 0.0, SWAP * 0.42) * (1.0 - span(self.swap, SWAP * 0.42, SWAP * 1.15));
         let blade = shown == Arm::Scraper;
-        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some();
+        let work = k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.slam.is_some();
         let up = if p.air > 0.09 && !p.grounded { 1.0 } else { 0.0 };
         let fall = self.fall;
         self.air += (up - self.air) * ease(if up > 0.0 { 12.0 } else { 32.0 });

@@ -1,7 +1,7 @@
 //! Il rotolo di sporco: quello che cresce sulla lama mentre si spinge, e quelli lanciati.
 use super::{Look, Mats, View, mesh};
 use crate::sim::model::add;
-use crate::sim::plow::{BLADE_AT, HALF, girth};
+use crate::sim::plow::{BALE, BLADE_AT, girth};
 use crate::sim::voxel::{Grid, mat};
 use bevy::prelude::*;
 
@@ -48,15 +48,15 @@ pub fn update(view: Res<View>, look: Res<Look>, mut rolls: Query<(&Roll, &mut Tr
             p.kit.push.as_ref().filter(|k| k.load > 0.01).map(|k| {
                 let turn = Quat::from_rotation_y(look.yaw);
                 let at = p.prev.lerp(p.pos, view.alpha) + turn * Vec3::NEG_Z * (BLADE_AT + 0.18 + girth(k.load) * 0.8);
-                (sim.soil.on(at), turn, k.load, k.spin)
+                (sim.soil.on(at), turn, k.load, k.spin, k.half() * 0.94)
             })
         } else {
             sim.rolls.get(r.0 - 1).map(|k| {
                 let turn = Quat::from_rotation_y((-k.dir.x).atan2(-k.dir.z));
-                (k.prev.lerp(k.at, view.alpha), turn, k.load, k.spin)
+                (k.prev.lerp(k.at, view.alpha), turn, k.load, k.spin, BALE)
             })
         };
-        let Some((at, turn, load, spin)) = found else {
+        let Some((at, turn, load, spin, wide)) = found else {
             *v = Visibility::Hidden;
             continue;
         };
@@ -64,6 +64,6 @@ pub fn update(view: Res<View>, look: Res<Look>, mut rolls: Query<(&Roll, &mut Tr
         let g = girth(load);
         *t = Transform::from_translation(at + Vec3::Y * g * 0.86)
             .with_rotation(turn * Quat::from_rotation_x(-spin))
-            .with_scale(vec3(HALF * (0.85 + 0.2 * load), g, g));
+            .with_scale(vec3(wide * (0.85 + 0.15 * load), g, g));
     }
 }

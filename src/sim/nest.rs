@@ -19,8 +19,12 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub const CELL: f32 = 0.25;
 /// Caselle per lato di un riquadro: la grafica rifà solo i riquadri cambiati.
 pub const TILE: usize = 20;
-/// Sporco che può restare: sotto questa parte la zona si libera da sola.
-pub const ENOUGH: f32 = 0.40;
+/// Chi sta in pieno sullo sporco: quanto più corre, e quanta parte di ogni colpo gli scivola via.
+pub const FED: (f32, f32) = (0.35, 0.40);
+/// Il colpo che arriva a chi lo sporco nutre.
+pub(super) fn dulled(shot: &super::Shot, fed: f32) -> super::Shot {
+    super::Shot { power: shot.power * (1.0 - FED.1 * fed), ..*shot }
+}
 /// Larghezza di una chiazza, in metri; quanto ne può restare perché il resto salti via; sotto quanto sporco, in metri
 /// quadri, non conta.
 const PATCH: f32 = 2.4;
@@ -49,9 +53,9 @@ pub enum Kind {
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
-            Kind::Womb => "GREMBO",
-            Kind::Ossuary => "OSSARIO",
-            Kind::Crypt => "CRIPTA",
+            Kind::Womb => "WOMB",
+            Kind::Ossuary => "OSSUARY",
+            Kind::Crypt => "CRYPT",
         }
     }
 }
@@ -524,7 +528,7 @@ impl Nest {
     pub fn name(&self) -> &'static str {
         match self.aboard {
             Some(name) => name,
-            None if self.lone() => "Gola isolata",
+            None if self.lone() => "Lone throat",
             None => self.kind.name(),
         }
     }
@@ -1188,7 +1192,26 @@ impl World {
         self.nests.iter().map(|n| n.filth.under(p)).fold(0.0, f32::max)
     }
 
+    /// Lo sporco nutre chi ci sta sopra. Ogni tanto gliene cola di dosso, così si vede chi è più forte.
+    fn feed(&mut self, out: &mut Out) {
+        let me = self.players[0].pos;
+        let t = self.tick as usize;
+        for k in (t % 12..self.pack.len()).step_by(12) {
+            let p = self.pack[k].pos;
+            let fed = self.dirt(p).min(1.0);
+            // la Fornace li corazza un poco, il Fittone li nutre ovunque
+            self.pack[k].fed = fed.max(if self.curse.0 { 0.8 } else if self.curse.1 { 0.45 } else { 0.0 });
+            if self.pack[k].fed > 0.3 && t / 12 % 3 == 0 && p.distance(me) < 30.0 {
+                let cells = (0..6).map(|i| (p + vec3((i as f32 * 2.1).cos() * 0.5, 0.25 + 0.12 * i as f32, (i as f32 * 2.1).sin() * 0.5), mat::FILTH));
+                out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir: Vec3::Y, force: 1.6 });
+            }
+        }
+        for k in (t % 12..self.hoard.len()).step_by(12) {
+            self.hoard[k].fed = self.dirt(self.hoard[k].pos).min(1.0);
+        }
+    }
     pub(super) fn run_nests(&mut self, out: &mut Out) {
+        self.feed(out);
         self.streak.1 -= DT;
         if self.streak.1 <= 0.0 {
             self.streak.0 = 0;
@@ -1213,10 +1236,10 @@ impl World {
             out.ev.push(Ev::Sound(Snd::Roar, n.at, 1.0));
             let k = n.throats.len();
             out.ev.push(Ev::Label(match k {
-                1 if n.aboard.is_none() => "Una gola cresciuta da sola: chiudila".into(),
+                1 if n.aboard.is_none() => "A throat grown on its own: close it".into(),
                 1 => format!("{}: one throat to close", n.name()),
                 _ if n.aboard.is_some() => format!("{}: {k} throats to close", n.name()),
-                _ => format!("{}: il nido si è svegliato, chiudi le {k} gole", n.name()),
+                _ => format!("{}: the nest is awake, close all {k} throats", n.name()),
             }));
         }
         let tick = self.tick as usize;
@@ -1258,22 +1281,27 @@ impl World {
         let (at, size) = (n.throats[k].at, n.throats[k].size);
         out.ev.push(Ev::Label(match n.alive() {
             0 if n.aboard.is_some() => format!("{}: chamber clear", n.name()),
-            0 => "Ultima gola chiusa: ora ripulisci".into(),
-            1 => "Gola chiusa: ne resta una".to_string(),
-            n => format!("Gola chiusa: ne restano {n}"),
+            0 => "Last throat closed".into(),
+            1 => "Throat closed: one left".to_string(),
+            n => format!("Throat closed: {n} left"),
         }));
         self.scour(at, 3.2 * size, Vec3::Y, 4.0, |p| 1.0 - 0.25 * flat(p - at).length(), out);
     }
 
-    /// La purificazione, quando le gole sono morte e lo sporco è poco.
+    /// La purificazione, quando le gole sono morte. Lo sporco se ne va con l'onda: raschiarlo serve a combatterci sopra.
     fn run_nest(&mut self, i: usize, out: &mut Out) {
-        let n = &mut self.nests[i];
-        if n.pure.is_none() && n.alive() == 0 && self.tick % 10 == 0 && n.filth.left() < ENOUGH {
+        let mut n = &mut self.nests[i];
+        if n.pure.is_none() && n.alive() == 0 && !n.throats.is_empty() {
             n.pure = Some(0.0);
             out.ev.push(Ev::Purified(n.at));
             out.ev.push(Ev::Sound(Snd::Bell, n.at, 1.0));
-            out.ev.push(Ev::Label(if n.lone() { "Gole estirpate" } else { "ZONA PURIFICATA" }.into()));
+            out.ev.push(Ev::Label(if n.lone() { "Throat uprooted" } else { "NEST PURIFIED" }.into()));
+            let seed = (n.kind == Kind::Womb && n.aboard.is_none() && !n.lone()).then(|| (n.at.x * 31.0 + n.at.z) as i32 as u32);
             self.players.iter_mut().for_each(|p| p.hp = 100.0);
+            if let Some(seed) = seed {
+                self.lend(seed, out);
+            }
+            n = &mut self.nests[i];
         }
         // l'onda attraversa tutto il nido in cinque secondi
         const SWEEP: f32 = 5.0;

@@ -24,8 +24,34 @@ pub fn start() {
     }));
 }
 
+/// Righe per `purgers-prestazioni.txt`, da qualunque filo: durate del caricamento, scatti, materiali preparati in ritardo.
+static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+pub fn note(s: String) {
+    NOTES.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+}
+pub fn notes() -> Vec<String> {
+    std::mem::take(&mut *NOTES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+/// Un cronometro a tappe.
+pub struct Laps(&'static str, std::time::Instant, String);
+impl Laps {
+    pub fn new(what: &'static str) -> Laps {
+        Laps(what, std::time::Instant::now(), String::new())
+    }
+    pub fn lap(&mut self, name: &str) {
+        let s = self.1.elapsed().as_secs_f32();
+        self.1 = std::time::Instant::now();
+        self.2 += &format!(" {name} {s:.1}");
+    }
+}
+impl Drop for Laps {
+    fn drop(&mut self) {
+        note(format!("{}:{} (secondi)", self.0, self.2));
+    }
+}
+
 fn complain(path: &PathBuf, what: &str) {
-    os::message(&format!("Purgers si è fermato per un errore.\n\n{what}\n\nI dettagli sono in:\n{}", path.display()));
+    os::message(&format!("Purgers stopped because of an error.\n\n{what}\n\nDetails are in:\n{}", path.display()));
 }
 
 #[cfg(windows)]

@@ -356,11 +356,7 @@ fn n_off(n: Vec3) -> Vec3 {
 
 /// Punto della bocca dell'arma disegnata, che può differire di poco da quella simulata.
 fn muzzle(look: &Look, sim: &Sim, player: usize) -> Vec3 {
-    if look.aim_t > 0.72 {
-        look.cam.translation + look.cam.rotation * vec3(0.19, -0.19, -1.1)
-    } else {
-        look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
-    }
+    look.muzzle.filter(|_| player == 0).unwrap_or_else(|| Sim::muzzle(&sim.players[player]))
 }
 
 pub fn spawn(
@@ -431,14 +427,16 @@ pub fn spawn(
                 // la Caldaia cresce con la pressione, il Punzone è una botta sola
                 let p = &view.sim.players[*player];
                 let q = if p.arm == Arm::Boiler { p.kit.press } else { 0.0 };
+                // a mezzo metro dagli occhi la vampa coprirebbe tutto
+                let near = if *player == 0 && look.first { 0.45 } else { 1.0 };
                 if *heavy {
                     let half = from + d * (len * 0.5).min(5.0);
                     spray.c.trace(Kind::Beam, from, *to, 0.17, 0.13, vec4(4.6, 2.2, 0.7, 1.0));
-                    spray.c.star(from + d * 0.12, 0.62, 0.075, muzzle_hue());
+                    spray.c.star(from + d * 0.12, 0.62 * near, 0.075, muzzle_hue());
                     // gli anelli d'aria che il colpo lascia dietro di sé
                     for k in 0..3 {
                         let at = from + d * (0.35 + 0.75 * k as f32).min(len);
-                        spray.c.ring(at, d, 0.46 - 0.10 * k as f32, 0.17 + 0.04 * k as f32, vec4(1.3, 1.1, 0.85, 0.9));
+                        spray.c.ring(at, d, (0.46 - 0.10 * k as f32) * near.sqrt(), 0.17 + 0.04 * k as f32, vec4(1.3, 1.1, 0.85, 0.9));
                     }
                     for k in 0..10 {
                         let v = d * (1.0 + 5.0 * spray.r()) + spray.s() * 1.3;
@@ -682,17 +680,34 @@ pub fn spawn(
                 spray.c.sparks(*at, *dir, 6, 5.0, 4.0, spark());
                 look.shake_at(*at, 0.16);
             }
-            Ev::Peel { at, dir, load } => {
+            Ev::Peel { at, dir, load, half } => {
                 // i lembi si alzano ai due lati e ricadono, davanti schizza il bagnato
                 let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
-                for s in [-1.0, 1.0] {
-                    let v = side * s * (1.2 + 1.4 * spray.r()) + Vec3::Y * (1.2 + 1.8 * load) + *dir * 1.2;
-                    let (size, life) = (0.05 + 0.07 * load * spray.r(), 0.5 + 0.5 * spray.r());
-                    spray.bit(*at + side * s * 0.35, mat::FILTH, v, size, life);
+                for s in [-1.0, -0.6, -0.2, 0.2, 0.6, 1.0] {
+                    let v = side * s * (1.2 + 1.4 * spray.r()) + Vec3::Y * (2.2 + 2.6 * load) + *dir * 3.0;
+                    let (size, life) = (0.05 + 0.09 * load.max(0.4) * spray.r(), 0.5 + 0.5 * spray.r());
+                    spray.bit(*at + side * s * *half * 0.95, mat::FILTH, v, size, life);
+                }
+                for s in [-0.7, 0.7] {
+                    let d = (*dir + Vec3::Y).normalize_or(Vec3::Y);
+                    spray.c.blood(*at + side * s * *half, d, 5, 4.0, rgb(BILE, 1.0));
                 }
                 let d = (*dir + Vec3::Y * 0.7).normalize_or(Vec3::Y);
                 spray.c.blood(*at, d, 4 + (6.0 * load) as usize, 2.0 + 1.6 * load, rgb(BILE, 1.0));
                 look.shake_at(*at, 0.03 + 0.05 * load);
+            }
+            Ev::Slam { at, dir } => {
+                let (n, gold) = (view.sim.soil.normal(*at), vec4(3.4, 2.7, 1.3, 1.0));
+                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                spray.c.flare(*at + Vec3::Y * 0.5, 1.5, 0.14, gold);
+                spray.c.ring(*at + n * 0.12, n, 3.0, 0.30, gold * 0.8);
+                spray.c.ring(*at + n * 0.10, n, 1.7, 0.18, vec4(3.0, 2.9, 2.6, 1.0));
+                spray.c.trace(Kind::Beam, *at + Vec3::Y * 0.2 - side * 1.3, *at + Vec3::Y * 0.2 + side * 1.3, 0.16, 0.14, gold);
+                spray.skirt(*at, 18, 7.0, 0.6, dust());
+                spray.c.sparks(*at + n * 0.1, (n + *dir * 0.4).normalize_or(Vec3::Y), 34, 8.0, 7.0, spark());
+                spray.light(*at + Vec3::Y, Color::srgb(1.0, 0.86, 0.5), 700_000.0, 0.22);
+                look.shake_at(*at, 0.75);
+                look.kick(0.05, 0.5);
             }
             Ev::Hurl { at, dir, load } => {
                 spray.c.blood(*at, *dir, 24, 5.0 + 3.0 * load, rgb(BILE, 1.0));
@@ -778,6 +793,22 @@ pub fn spawn(
                 spray.skirt(*p + Vec3::Y * 0.1, 11, 5.5, 0.55, dust());
                 spray.c.ring(*p + Vec3::Y * 0.10, Vec3::Y, 1.9, 0.24, vec4(1.2, 1.1, 0.9, 0.7));
                 look.shake(0.12);
+            }
+            Ev::Dash { at, way, clean } => {
+                // l'aria si apre dietro: un anello di traverso alla strada e la polvere che resta indietro
+                spray.c.ring(*at + Vec3::Y * 1.0 + *way * 0.6, *way, 1.7, 0.20, vec4(1.5, 1.4, 1.2, 0.6));
+                for _ in 0..5 {
+                    let side = vec3(spray.r() - 0.5, 0.2 * spray.r(), spray.r() - 0.5);
+                    let (v, size) = (-*way * (3.0 + 4.0 * spray.r()) + side * 3.0, 0.5 + 0.4 * spray.r());
+                    spray.c.smoke(*at + Vec3::Y * 0.3 + side, v, size, 0.40, dust().with_w(0.45));
+                }
+                look.lunge(0.30);
+                if *clean {
+                    // schivata all'ultimo: un lampo d'oro, che si riconosce anche con la coda dell'occhio
+                    spray.c.ring(*at + Vec3::Y * 1.0, Vec3::Y, 3.6, 0.34, vec4(3.2, 2.3, 0.7, 0.9));
+                    spray.c.sparks(*at + Vec3::Y, Vec3::Y, 14, 6.0, 5.0, spark());
+                    look.lunge(0.18);
+                }
             }
             Ev::Unfurl { at, dir } => {
                 // il primo battito schiaccia l'aria a terra
@@ -916,11 +947,9 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
                 let (long, wide, life) = (13.0 + 8.0 * spray.r(), 1.1 + 0.7 * spray.r(), 0.40 + 0.35 * spray.r());
                 spray.c.trace(Kind::Shaft, at + out * 3.0, at + out * long, wide, life, gold * 0.9);
             }
-            for (r, life) in [(HARM, 0.26), (WAVE, 0.45)] {
-                spray.c.ring(at + up * 0.4, up, r, life, vec4(1.3, 0.95, 0.55, 1.0));
-            }
-            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra
-            spray.skirt(at, 16, 24.0, 1.8, earth);
+            // corona di terra che si alza attorno alle dita, e la polvere che corre via rasoterra. Solo sbuffi: un disco piatto
+            // steso a terra, visto dagli occhi, sembrava una lastra
+            spray.skirt(at, 26, 24.0, 1.8, earth);
             spray.c.eject(at, 21.0, 0.75, 1.9, earth.with_w(1.5));
             for k in 0..5 {
                 // uno sbuffo fra un dito e l'altro
@@ -929,7 +958,6 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
                 let r = 2.4 + 0.8 * spray.r();
                 spray.c.dustball(at + out * 6.0 + up, out * 6.0 + up * 5.0, r, 1.8, earth.with_w(0.9));
             }
-            spray.c.surge(at, WAVE * 1.2, 2.2, 1.8, earth.with_w(0.8));
             spray.c.shock(at + up, WAVE * 1.5, 0.42, 1.2);
             for _ in 0..60 {
                 let out = spray.s().with_y(0.0).normalize_or(dir);

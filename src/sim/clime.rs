@@ -189,9 +189,9 @@ impl Clime {
         let storm = first.weather != Storm && soon.iter().any(|k| k.weather == Storm);
         let night = first.hour != Night && soon.iter().any(|k| k.hour == Night);
         match (storm, night) {
-            (true, true) => Some("poi temporale, e scende la notte"),
-            (true, _) => Some("poi temporale"),
-            (_, true) => Some("poi scende la notte"),
+            (true, true) => Some("then a storm, and nightfall"),
+            (true, _) => Some("then a storm"),
+            (_, true) => Some("then nightfall"),
             _ => None,
         }
     }

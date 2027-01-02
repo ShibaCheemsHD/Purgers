@@ -4,6 +4,7 @@ use super::motion::{blend, span};
 use super::{Look, View};
 use crate::sim::Arm;
 use crate::sim::arms::{ARC, BLOW, DRUM, Kit, REFILL, RELOAD, Swing};
+use crate::sim::plow::{self, DONE, HIT};
 use crate::sim::model::{add, both, bx, cap, disc, groove, hoop, tube};
 use crate::sim::voxel::{Grid, mat};
 use bevy::prelude::*;
@@ -367,7 +368,7 @@ pub struct Moves {
     pub load: f32,
 }
 /// Quando il tamburo aperto si svuota.
-pub const SPILL: f32 = 0.20;
+pub const SPILL: f32 = 0.22;
 
 /// Un giro attorno a un punto.
 fn about(c: Vec3, q: Quat) -> Transform {
@@ -376,6 +377,62 @@ fn about(c: Vec3, q: Quat) -> Transform {
 /// Su e poi giù: sale da `a` a `b`, scende da `c` a `d`.
 fn hill(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     span(x, a, b) * (1.0 - span(x, c, d))
+}
+
+/// In prima persona chi ricarica gira l'arma davanti agli occhi: le pose dei suoi tempi (dove; giro, alzata, inclinazione) e
+/// quanto conta ognuna adesso. Gli istanti sono quelli di `moves`.
+pub fn nurse(arm: Arm, k: &Kit) -> Vec<([Vec3; 2], f32)> {
+    if k.reload <= 0.0 {
+        return vec![];
+    }
+    match arm {
+        Arm::Punch => {
+            let u = 1.0 - (k.reload / RELOAD).clamp(0.0, 1.0);
+            vec![
+                // canna al cielo, tamburo fuori: i bossoli cadono davanti
+                ([vec3(0.12, -0.15, -0.58), vec3(0.42, 0.95, 0.42)], hill(u, 0.00, 0.17, 0.27, 0.44)),
+                // di piatto, col tamburo verso chi guarda
+                ([vec3(0.12, -0.115, -0.60), vec3(0.62, 0.10, 0.34)], hill(u, 0.27, 0.45, 0.74, 0.86)),
+                // la spinta del caricatore la abbassa
+                ([vec3(0.11, -0.165, -0.64), vec3(0.62, -0.06, 0.40)], hill(u, 0.48, 0.58, 0.62, 0.74)),
+                // il colpo di polso che lo chiude
+                ([vec3(0.19, -0.11, -0.60), vec3(0.15, 0.30, -0.50)], hill(u, 0.74, 0.84, 0.87, 1.0)),
+            ]
+        }
+        Arm::Boiler => {
+            let u = 1.0 - (k.reload / REFILL).clamp(0.0, 1.0);
+            let yank = |a: f32| hill(u, a, a + 0.10, a + 0.12, a + 0.19);
+            let pump = hill(u, 0.70, 0.81, 0.84, 0.95);
+            vec![
+                ([vec3(0.12, -0.20, -0.70), vec3(0.42, 0.14, -0.10)], hill(u, 0.00, 0.17, 0.54, 0.70)),
+                // due strappi al volantino: ognuno la torce e la tira giù
+                ([vec3(0.08, -0.28, -0.62), vec3(0.50, 0.02, 0.34)], 0.75 * (yank(0.20) + yank(0.38))),
+                // una pompata sola, lunga, col peso addosso
+                ([vec3(0.22, -0.26, -0.74), vec3(0.16, 0.34, 0.12)], hill(u, 0.57, 0.70, 0.88, 1.0)),
+                ([vec3(0.24, -0.38, -0.64), vec3(0.12, -0.05, 0.05)], 0.90 * pump),
+            ]
+        }
+        _ => vec![],
+    }
+}
+
+/// I colpi secchi della ricarica già avvenuti: quanto alzano la canna, quanto la spingono indietro, quanto li sente lo sguardo.
+pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
+    let (u, all): (f32, &[(f32, (f32, f32, f32))]) = match arm {
+        _ if k.reload <= 0.0 => return vec![],
+        // il tamburo che si apre, i bossoli fuori, il caricatore a fondo, il giro di dita, il tamburo che batte chiuso
+        Arm::Punch => (
+            1.0 - k.reload / RELOAD,
+            &[(0.10, (1.6, 0.3, 0.003)), (SPILL, (1.6, -0.4, 0.005)), (0.58, (-2.2, 0.7, -0.009)), (0.87, (2.4, 0.9, 0.013))],
+        ),
+        // la mano sul volantino, due strappi, una pompata fino in fondo
+        Arm::Boiler => (
+            1.0 - k.reload / REFILL,
+            &[(0.18, (-0.6, 0.2, -0.002)), (0.31, (-1.5, 0.5, -0.007)), (0.49, (-1.8, 0.6, -0.009)), (0.81, (-1.9, 1.3, -0.014))],
+        ),
+        _ => return vec![],
+    };
+    all.iter().filter(|b| u >= b.0).map(|b| b.1).collect()
 }
 
 pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
@@ -387,7 +444,22 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     let still =
         Moves { gun: Transform::IDENTITY, rest: (Transform::IDENTITY, 0.0), left: (grip, 0.0), belt: 0.0, heave: Vec3::ZERO, fed: false, look: 0.0, parts, load: 0.0 };
     match arm {
-        Arm::Scraper => still,
+        Arm::Scraper => {
+            // cresce dal filo, che resta dov'è: di lato diventa larga quanto pulisce davvero
+            let (wide, big) = match (&k.push, &k.slam) {
+                (Some(p), _) => (p.half() / 0.49, 1.0 + 0.9 * p.grown()),
+                (_, Some(s)) => {
+                    let g = 1.0 + 1.2 * hill(s.t, 0.10, 0.28, DONE - 0.18, DONE);
+                    (g, g)
+                }
+                _ => (1.0, 1.0),
+            };
+            const EDGE: Vec3 = vec3(0.0, 0.0, -1.73);
+            let size = vec3(wide.max(1.0), big, big);
+            let size = size * vec3(1.0, 1.0 + 1.4 * (big - 1.0), 1.0);
+            parts[1] = Transform::from_translation(EDGE - EDGE * size).with_scale(size);
+            Moves { parts, ..still }
+        }
         Arm::Punch => {
             let u = if k.reload > 0.0 { 1.0 - (k.reload / RELOAD).clamp(0.0, 1.0) } else { 0.0 };
             // il pistone batte in avanti e rientra piano, il carrello scatta indietro
@@ -396,35 +468,35 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             parts[3].translation.z = -out;
             parts[1].translation.z = back.max(0.050 * hill(u, 0.02, 0.07, 0.84, 0.88));
             // il tamburo avanza di una camera per colpo; aperto, la mano lo fa girare
-            let shut = hill(u, 0.08, 0.17, 0.80, 0.85);
+            let shut = hill(u, 0.06, 0.18, 0.80, 0.87);
             let used = if u > 0.0 { DRUM as f32 } else { (DRUM - k.drum) as f32 - 1.0 + span(since, 0.04, 0.15) };
-            let whirl = 1.0 - (1.0 - ((u - 0.62) / 0.24).clamp(0.0, 1.0)).powi(2);
+            let whirl = 1.0 - (1.0 - ((u - 0.70) / 0.26).clamp(0.0, 1.0)).powi(2);
             let turn =
-                about(DRUMS, Quat::from_rotation_z(-used.max(0.0) * NOTCH - whirl * std::f32::consts::TAU * 2.0));
+                about(DRUMS, Quat::from_rotation_z(-used.max(0.0) * NOTCH - whirl * std::f32::consts::TAU * 0.5));
             parts[2] = about(HINGE, Quat::from_rotation_z(shut * 1.95)) * turn;
             // la canna si alza e i bossoli cadono; poi giù, la mano porta il caricatore dalla cintura
             let up = hill(u, 0.03, 0.17, 0.30, 0.42);
             let flat = hill(u, 0.30, 0.44, 0.74, 0.88);
-            let flick = hill(u, 0.76, 0.81, 0.84, 0.92);
+            let flick = hill(u, 0.75, 0.85, 0.87, 0.98);
             let belt = hill(u, 0.12, 0.27, 0.33, 0.44);
             let feed = hill(u, 0.33, 0.44, 0.74, 0.92);
-            let push = span(u, 0.47, 0.55) * (1.0 - span(u, 0.60, 0.66));
+            let push = span(u, 0.47, 0.58) * (1.0 - span(u, 0.64, 0.73));
             // il fondello del tamburo aperto, dove si preme
             let seat = parts[2].transform_point(DRUMS + Vec3::Z * 0.085);
             let y = vec3(-0.55, -0.50, 0.67).normalize();
             let x = y.cross(Vec3::Z).normalize();
             let hand = Transform::from_translation(
-                seat + vec3(0.0, 0.0, 0.095 * (1.0 - push)) + vec3(-0.03, -0.02, 0.0) * span(u, 0.60, 0.66),
+                seat + vec3(0.0, 0.0, 0.095 * (1.0 - push)) + vec3(-0.03, -0.02, 0.0) * span(u, 0.64, 0.73),
             )
             .with_rotation(Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))));
-            let shown = u > 0.24 && u < 0.60;
+            let shown = u > 0.24 && u < 0.64;
             parts[4] = Transform::from_translation(seat + Vec3::Z * 0.095 * (1.0 - push)).with_scale(if shown {
                 Vec3::ONE
             } else {
                 Vec3::ZERO
             });
             Moves {
-                gun: Transform::from_translation(Vec3::NEG_Y * 0.02 * flick).with_rotation(Quat::from_rotation_z(-0.75 * flick)),
+                gun: Transform::from_translation(Vec3::NEG_Y * 0.02 * flick).with_rotation(Quat::from_rotation_z(-0.45 * flick)),
                 rest: (
                     blend(
                         hold(vec3(0.36, 0.26, -0.62), 0.25, 0.89, 0.65),
@@ -451,20 +523,21 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             parts[1].translation.z = back;
             // la mano lascia la pompa, afferra il volantino, lo apre a strappi, torna e pompa due volte
             let grab = hill(u, 0.06, 0.20, 0.54, 0.64);
-            let yank = |a: f32| span(u, a, a + 0.09);
-            let open = yank(0.22) + yank(0.33) + yank(0.44);
+            let yank = |a: f32| span(u, a, a + 0.12);
+            let open = yank(0.20) + yank(0.38);
             // tra uno strappo e l'altro la mano torna indietro
-            let wrist = open - span(u, 0.29, 0.33) - span(u, 0.40, 0.44);
-            parts[2] = about(VALVE, Quat::from_axis_angle(SPOKE, open * 1.9));
+            let wrist = open - span(u, 0.32, 0.38);
+            parts[2] = about(VALVE, Quat::from_axis_angle(SPOKE, open * 2.6));
             let side = Mat3::from_cols(SPOKE.cross(Vec3::Z), SPOKE, Vec3::Z);
             let hand = Transform::from_translation(VALVE)
                 .with_rotation(Quat::from_axis_angle(SPOKE, -0.7 + wrist * 1.4) * Quat::from_mat3(&side));
             // l'ago sale con la pressione, in rosso trema, e cade quando la valvola si apre
-            let press = k.press * (1.0 - span(u, 0.22, 0.42));
+            let press = k.press * (1.0 - span(u, 0.22, 0.50));
             let shiver = (press - 0.7).max(0.0) * (now * 61.0).sin() * 0.5 + back * 4.0 * (now * 90.0).sin();
             parts[3] = about(DIAL, Quat::from_rotation_z(2.2 - 4.4 * press.min(1.0) + shiver));
-            let stroke = hill(u, 0.66, 0.72, 0.74, 0.80) + hill(u, 0.80, 0.86, 0.88, 0.95);
-            parts[4].translation.z = stroke * 0.075;
+            let stroke = hill(u, 0.70, 0.81, 0.84, 0.95);
+            // e a ogni colpo la botta spinge indietro anche la maniglia, con la mano che la tiene
+            parts[4].translation.z = stroke * 0.075 + back * 0.9;
             let pumped =
                 Transform::from_translation(grip.translation + parts[4].translation).with_rotation(grip.rotation);
             let steam = open.min(1.0) * grab * (now * 47.0).sin() * 0.008;
@@ -526,9 +599,13 @@ pub enum Deed {
     /// Lato del colpo: vero se la lama va da destra a sinistra.
     Blow(bool),
     Push,
+    Slam,
 }
 impl Deed {
     pub fn of(k: &Kit) -> Deed {
+        if k.slam.is_some() {
+            return Deed::Slam;
+        }
         match (&k.swing, &k.push) {
             (Some(s), _) => Deed::Blow(s.side > 0.0),
             (_, Some(_)) => Deed::Push,
@@ -541,6 +618,7 @@ impl Deed {
             Deed::Guard => 0.34,
             Deed::Blow(_) => BLOW.edge.0,
             Deed::Push => 0.13,
+            Deed::Slam => 0.24,
         }
     }
 }
@@ -558,6 +636,38 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
         bow: 0.03,
         ..default()
     };
+    if let Some(s) = &k.slam {
+        // tutta sopra la testa, coi reni indietro; poi giù con tutto il corpo, e ci resta piantata
+        let up = Stance {
+            at: vec3(0.02, 0.62, -0.38),
+            yaw: 0.45,
+            lift: 1.30,
+            roll: 0.0,
+            twist: -0.45,
+            dip: -0.02,
+            bow: -0.20,
+            lunge: -0.35,
+            floor: 0.0,
+        };
+        let down = Stance {
+            at: vec3(0.02, 0.10, -0.66),
+            yaw: 0.78,
+            lift: -0.42,
+            roll: 0.0,
+            twist: -0.50,
+            dip: 0.20,
+            bow: 0.42,
+            lunge: 0.95,
+            floor: 1.0,
+        };
+        let t = s.t + early;
+        // l'ultimo tratto cade sempre più in fretta
+        let fall = ((t - HIT + 0.09) / 0.09).clamp(0.0, 1.0).powi(2);
+        let mut c = up.to(down, fall);
+        let back = span(t, HIT, HIT + 0.05) * (1.0 - span(t, HIT + 0.05, HIT + 0.20));
+        c.lift += 0.07 * back;
+        return c;
+    }
     match (&k.swing, &k.push) {
         (Some(s), _) => {
             // caricata a destra, la lama alta dietro la spalla; finita a sinistra, bassa, col peso sul piede davanti
@@ -612,12 +722,11 @@ pub fn stance(k: &Kit, pitch: f32, early: f32) -> Stance {
             let burst = span(t, 0.0, 0.05) * (1.0 - span(t, 0.10, 0.34));
             Stance {
                 at: vec3(0.02, 0.19 + 0.05 * burst, -0.64 - 0.12 * burst),
-                // un poco a destra: da dietro il corpo la coprirebbe tutta
-                yaw: 0.62 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
+                yaw: 0.80 - 0.10 * burst + (p.t * 47.0).sin() * 0.006,
                 lift: -0.30 + (p.t * 61.0).sin() * 0.008,
                 roll: 0.0,
                 twist: -0.80 + 0.24 * burst,
-                dip: 0.14 + 0.05 * p.load + 0.04 * burst,
+                dip: 0.14 + 0.05 * p.load + 0.04 * burst + 0.07 * p.grown(),
                 bow: 0.22 + 0.13 * p.load + 0.16 * burst,
                 lunge: 0.45 + 0.55 * burst,
                 floor: 1.0 - 0.6 * burst,
@@ -641,6 +750,12 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
         * Quat::from_rotation_x((look.pitch - 0.05).max(-0.28))
         * Quat::from_rotation_z(0.17)
         * Quat::from_rotation_y(-s.side * ARC * (1.0 - 2.0 * u));
+    // in prima persona segue la lama che si vede: parte dalle mani e resta dentro il quadro
+    let mine = look.edge.is_some();
+    if mine {
+        t.translation = look.cam.transform_point(vec3(0.0, -0.36, 0.0));
+        t.rotation = look.cam.rotation * Quat::from_rotation_z(0.10 * s.side) * Quat::from_rotation_y(-s.side * 0.86 * (1.0 - 2.0 * u));
+    }
     t.scale.x = s.side;
     const N: usize = 16;
     // quanto è lunga la coda, e un punto lungo il giro
@@ -649,7 +764,7 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
     let color = vec4(2.6, 2.2, 1.6, left);
     for k in 0..N {
         let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
-        let (inner, outer) = (1.35, 2.58);
+        let (inner, outer) = if mine { (0.95, 1.95) } else { (1.35, 2.58) };
         let (p, q) = ((on(a, outer) + on(b, outer)) * 0.5, (on(a, inner) + on(b, inner)) * 0.5);
         cloud.cards.push(Card {
             kind: Kind::Slash,
@@ -662,6 +777,73 @@ pub fn trail(view: Res<View>, look: Res<Look>, mut cloud: ResMut<Cloud>) {
             heat: b,
             seed: 0.35 + 0.1 * s.side,
         });
+    }
+}
+
+/// La lama che brilla mentre cresce, e la scia di quella che cade dall'alto.
+pub fn shine(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMut<Cloud>) {
+    let sim = &view.sim;
+    let p = &sim.players[0];
+    let turn = Quat::from_rotation_y(look.yaw);
+    let me = p.prev.lerp(p.pos, view.alpha);
+    let life = time.delta_secs().clamp(0.008, 0.05) * 1.3;
+    // le mani accese di chi chiama un miracolo: un alone dietro le dita, e qualche brace che se ne va
+    for (at, k) in look.palms {
+        if k > 0.04 {
+            let gold = vec4(3.2, 2.0, 0.7, 1.0) * k;
+            cloud.glow(at, 0.20 + 0.12 * k, life, gold);
+            if cloud.r() < k * 0.55 {
+                cloud.motes(at, gold * 1.6);
+            }
+        }
+    }
+    if let Some(k) = &p.kit.push {
+        let g = k.grown();
+        let fade = 1.0 - span(k.t, plow::LONG - 0.10, plow::LONG);
+        let c = sim.soil.on(me + turn * Vec3::NEG_Z * (plow::BLADE_AT + 0.05));
+        let x = turn * Vec3::X * k.half();
+        // il lampo della crescita, poi il filo d'oro a terra e un velo che si alza dalla lama
+        let hot = 1.0 + 2.2 * (1.0 - span(k.t, plow::GROW, plow::GROW + 0.22)) * g;
+        let gold = vec4(3.4, 2.4, 0.9, 1.0) * (hot * fade);
+        for (y, r, dim) in [(0.10, 0.26, 1.4), (0.50, 0.34, 0.5)] {
+            cloud.trace(Kind::Beam, c + Vec3::Y * y - x, c + Vec3::Y * y + x, r, life, gold * dim);
+        }
+        // la parete di luce: aloni che si sovrappongono, più bassi e forti vicino a terra
+        const N: i32 = 8;
+        for k in -N..=N {
+            let at = c + x * (k as f32 / N as f32);
+            cloud.glow(at + Vec3::Y * 0.30, 1.0 * g, life, gold * 1.0);
+            cloud.glow(at + Vec3::Y * 0.95, 1.3 * g, life, gold * 0.42);
+        }
+        let n = (g * 3.0) as usize;
+        for _ in 0..n {
+            let at = c + x * (cloud.r() * 2.0 - 1.0) + Vec3::Y * 0.2;
+            cloud.embers(at, 0.2, 1, 3.0, gold);
+        }
+    }
+    if let Some(s) = p.kit.slam.as_ref().filter(|s| s.t > 0.12 && s.t < plow::HIT + 0.10) {
+        // un arco nel piano di chi guarda: da sopra la testa a terra davanti
+        let u = ((s.t - plow::HIT + 0.09) / 0.09).clamp(0.0, 1.0).powi(2);
+        let left = 1.0 - span(s.t, plow::HIT, plow::HIT + 0.10);
+        let at = |a: f32| me + Vec3::Y * 1.25 + turn * vec3(0.0, a.sin(), -a.cos()) * 2.35;
+        let (from, to) = (1.75, 1.75 - 2.25 * u);
+        const N: usize = 12;
+        if let Some([a, b]) = look.edge {
+            // da questi occhi l'arco si vedrebbe di taglio: brilla il filo
+            let hot = span(s.t, 0.12, 0.30) * left;
+            cloud.trace(Kind::Beam, a, b, 0.10 + 0.14 * u, life, vec4(3.0, 2.2, 0.9, 1.0) * hot);
+            return;
+        }
+        for k in 0..N {
+            let (a, b) = (from + (to - from) * k as f32 / N as f32, from + (to - from) * (k + 1) as f32 / N as f32);
+            let much = (k + 1) as f32 / N as f32;
+            if u > 0.02 {
+                cloud.trace(Kind::Beam, at(a), at(b), 0.30 * much, life, vec4(3.0, 2.4, 1.2, 1.0) * (left * much));
+            }
+        }
+        if u < 0.5 {
+            cloud.glow(at(from), 0.6, life, vec4(2.6, 2.0, 0.9, 1.0) * span(s.t, 0.12, 0.26));
+        }
     }
 }
 

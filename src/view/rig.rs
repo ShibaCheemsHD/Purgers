@@ -80,7 +80,7 @@ pub struct Rig {
 /// Ha l'arma in uso: il corpo deve guardare dove si mira.
 fn busy(p: &Player) -> bool {
     let k = &p.kit;
-    p.aim || p.since_shot < 1.5 || k.press > 0.5 || k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || p.halo.open.is_some()
+    p.aim || p.since_shot < 1.5 || k.press > 0.5 || k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.slam.is_some() || p.halo.open.is_some()
 }
 
 impl Rig {
@@ -126,7 +126,7 @@ impl Rig {
         // ---- l'inquadratura
         let toward = |x: &mut f32, on: bool, up: f32, down: f32| *x += (on as i32 as f32 - *x) * ease(if on { up } else { down });
         let blade = p.arm == Arm::Scraper;
-        self.cut = if p.kit.swing.is_some() || p.kit.push.is_some() { 0.0 } else { self.cut + dt };
+        self.cut = if p.kit.swing.is_some() || p.kit.push.is_some() || p.kit.slam.is_some() { 0.0 } else { self.cut + dt };
         toward(&mut self.run, sp > (WALK + RUN) * 0.5 && !busy, 3.0, 4.0);
         toward(&mut self.fight, !blade && (busy || p.since_shot < LINGER), 8.0, 2.2);
         toward(&mut self.blade, blade && self.cut < LINGER, 5.0, 2.2);

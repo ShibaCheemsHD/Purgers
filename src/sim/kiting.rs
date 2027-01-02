@@ -1086,7 +1086,7 @@ impl World {
                     } else if k.grown >= 1.0 && far > 8.0 && !matches!(k.air, Air::Stoop | Air::Veer) {
                         k.set(Act::Aim);
                         out.ev.push(Ev::Sound(Snd::Steam, k.pos, 1.3));
-                        out.ev.push(Ev::Label("L'aquilone prende la mira".into()));
+                        out.ev.push(Ev::Label("The Kite takes aim".into()));
                     }
                 }
             }
@@ -1140,7 +1140,7 @@ impl World {
                         k.set(Act::Hook(i));
                         k.rope = p.pos.distance(k.pos);
                         out.ev.push(Ev::Sound(Snd::Flesh, p.pos, 1.5));
-                        out.ev.push(Ev::Label("Agganciato: spara al tendine o taglialo".into()));
+                        out.ev.push(Ev::Label("Hooked: shoot the tendon or cut it".into()));
                     } else {
                         // lo scudo lo ha respinto
                         k.set(Act::Wind);

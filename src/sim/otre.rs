@@ -20,8 +20,8 @@ const VOX: f32 = model::VOX;
 /// Attivi insieme oltre i quali gli altri restano a galleggiare.
 pub const BUSY: usize = 2;
 /// L'orda che parte dal nido: scorticati e pulci. E i nemici svegli oltre i quali se ne tagliano.
-pub const HORDE: (usize, usize) = (18, 66);
-pub const FULL: usize = 100;
+pub const HORDE: (usize, usize) = (24, 18);
+pub const FULL: usize = 150;
 /// Da che distanza vede chi gioca, o sente un compagno che lo ha già visto.
 const SIGHT: f32 = 24.0;
 const NEAR: f32 = 15.0;
@@ -455,7 +455,7 @@ impl World {
                             busy += 1;
                             o.set(Act::Buzz(0.0));
                             out.ev.push(Ev::Sound(Snd::Trill, o.pos, 1.6));
-                            out.ev.push(Ev::Label("Un otre ti ha visto: scoppialo prima che voli via".into()));
+                            out.ev.push(Ev::Label("A bloat has seen you: pop it before it flies off".into()));
                         }
                     }
                 }
@@ -488,8 +488,8 @@ impl World {
                         o.live = self.hive(o.pos).is_none();
                         o.set(Act::Swell);
                         out.ev.push(Ev::Sound(Snd::Steam, o.pos, 1.0));
-                        let what = if o.live { "si butta su di te" } else { "vola verso il nido" };
-                        out.ev.push(Ev::Label(format!("L'otre si gonfia: tra poco {what}")));
+                        let what = if o.live { "it dives at you" } else { "it flies to the nest" };
+                        out.ev.push(Ev::Label(format!("The bloat is swelling: soon {what}")));
                     }
                 }
                 Act::Swell => {
@@ -596,7 +596,7 @@ impl World {
         self.stirred += 1;
         out.ev.push(Ev::Blast(self.soil.on(hive) + Vec3::Y * 4.0));
         out.ev.push(Ev::Sound(Snd::Roar, hive, 2.0));
-        out.ev.push(Ev::Label("L'otre ha raggiunto il nido: arriva un'orda".into()));
+        out.ev.push(Ev::Label("The bloat reached the nest: a horde is coming".into()));
         let Some(k) = self.nests.iter().position(|n| n.at == hive) else { return };
         let me = self.players[self.nearest(hive)].pos;
         let to = flat(me - hive).normalize_or(Vec3::X);
@@ -617,7 +617,7 @@ impl World {
         self.close = until;
         self.dread(hive, me);
         for i in 0..all.min(room) {
-            // mescolati: ogni quattro o cinque pulci uno scorticato
+            // mescolati, scorticati e pulci
             let big = i * HORDE.0 / all != (i + 1) * HORDE.0 / all;
             let at = self.berth(mouths[i % mouths.len()], i / mouths.len());
             let mind = part(i, to, until);
@@ -628,6 +628,9 @@ impl World {
 
     /// Mette in arrivo un gruppo attorno ad `at`.
     pub(super) fn gather_at(&mut self, at: Vec3, big: usize, small: usize, mind: Mind) {
+        // le pulci chiamano i portali e basta: ne bastano poche per gruppo, e chi manca lo rimpiazza qualche scorticato
+        let few = small.min(6 + big / 2);
+        let (big, small) = (big + (small - few) / 6, few);
         for i in 0..big + small {
             let p = self.berth(at, i);
             self.due.push((p, i < big, mind.clone(), None));

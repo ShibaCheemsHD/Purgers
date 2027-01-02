@@ -181,7 +181,7 @@ fn cut(b: &mut Buf, t: [Tip; 3], fine: u8, gone: &impl Fn(Vec3) -> f32) {
 /// I triangoli scelti, coi loro vertici rinumerati.
 struct Pick<'a> {
     from: &'a Raw,
-    to: std::collections::HashMap<(u32, u8, bool), u32>,
+    to: bevy::platform::collections::HashMap<(u32, u8, bool), u32>,
 }
 impl<'a> Pick<'a> {
     fn new(from: &'a Raw) -> Pick<'a> {
@@ -808,7 +808,7 @@ mod tests {
     fn black(r: &Raw, half: Vec3) -> (f32, usize) {
         // i triangoli per caselle di mezzo metro
         const C: f32 = 0.5;
-        let mut near: std::collections::HashMap<IVec3, Vec<u32>> = default();
+        let mut near: bevy::platform::collections::HashMap<IVec3, Vec<u32>> = default();
         for (k, t) in r.idx.iter().enumerate() {
             let p = t.map(|i| r.pos[i as usize]);
             let (lo, hi) = ((p[0].min(p[1]).min(p[2]) / C).floor().as_ivec3(), (p[0].max(p[1]).max(p[2]) / C).floor().as_ivec3());

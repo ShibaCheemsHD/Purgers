@@ -155,13 +155,13 @@ impl World {
             let (first, left) = (was < HOLD, PEACE - p.since_hurt);
             if left > 0.0 {
                 if first {
-                    out.ev.push(Ev::Label(format!("Ali chiuse: ancora {} s senza farti colpire", left.ceil())));
+                    out.ev.push(Ev::Label(format!("Wings closed: {} s more without being hit", left.ceil())));
                 }
                 return false;
             }
             if self.grounded_here(here) {
                 if first && self.fence.is_none() {
-                    out.ev.push(Ev::Label("Qui non c'è spazio per volare".into()));
+                    out.ev.push(Ev::Label("No room to fly here".into()));
                 }
                 return false;
             }
@@ -198,7 +198,7 @@ impl World {
         let go = flat(p.vel);
         let way = if go.length() > 3.0 { (-go.x).atan2(-go.z) } else { inp.yaw };
         p.fly = Some(Fly { t: 0.0, way, speed: go.length().max(TAKEOFF), bank: 0.0, since: 9.0, twirl: (0.0, 9.0), swath: SWATH, hit: vec![] });
-        (p.kit.swing, p.kit.push) = (None, None);
+        (p.kit.swing, p.kit.push, p.kit.slam, p.rush) = (None, None, None, None);
         (p.grounded, p.air, p.aim) = (false, 1.0, false);
         out.ev.push(Ev::Unfurl { at: p.pos, dir: ahead(way) });
     }

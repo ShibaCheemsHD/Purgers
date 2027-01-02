@@ -4,8 +4,7 @@ use super::smith::{Smith, cut};
 use super::tools::{DIAL, DRUMS, HINGE, LEVER, SPOKE, VALVE};
 use crate::sim::Arm;
 use crate::sim::arms::DRUM;
-use crate::sim::model::{add, both, bx, cap, groove};
-use crate::sim::voxel::{Grid, mat};
+use crate::sim::voxel::mat;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -369,39 +368,68 @@ fn loader(s: &mut Smith) {
     }
 }
 
-/// La lama del Raschiatoio e il suo attacco: ferro battuto, con le ammaccature. Il resto è tornito.
-fn blade(p: Vec3) -> (u8, f32) {
-    let q = vec3(p.x.abs(), p.y, p.z);
-    let mut o = (mat::AIR, 9.0);
-    // colpi di martello
-    let beat = 0.0012 * ((p.x * 47.0 + (p.z * 31.0).sin()).sin() * (p.z * 53.0 + (p.x * 23.0).sin()).sin());
-    o = add(o, mat::CAST, bx(p, vec3(0.0, 0.0, -1.262), vec3(0.064, 0.034, 0.074), 0.012) - beat);
-    // le due branche forgiate che reggono la traversa
-    for (a, m, b, w) in [
-        (vec3(0.030, 0.0, -1.205), vec3(0.16, 0.0, -1.235), vec3(0.335, 0.0, -1.372), 0.0165),
-        (vec3(0.030, 0.0, -1.300), vec3(0.10, 0.0, -1.310), vec3(0.185, 0.0, -1.372), 0.0125),
-    ] {
-        o = add(o, mat::CAST, cap(q, a, m, w * 1.15, w).min(cap(q, m, b, w, w * 0.8)) - beat);
+/// La lama del Raschiatoio e il suo attacco, pezzo per pezzo: piastra, tagliente avvitato, traversa, bracci.
+fn blade(s: &mut Smith) {
+    // di piatto: x di lato, v in avanti
+    let flat = (Vec3::X, Vec3::NEG_Z);
+    let wide = |v: f32| 0.405 + (v - 1.39) * 0.26;
+    // la piastra si apre dritta verso il filo
+    let slab = |s: &mut Smith, (a, b): (f32, f32), left: Option<f32>, right: Option<f32>| {
+        let side = |x: Option<f32>, v: f32, k: f32| x.unwrap_or(k * wide(v));
+        let p = [vec2(side(left, a, -1.0), a), vec2(side(right, a, 1.0), a), vec2(side(right, b, 1.0), b), vec2(side(left, b, -1.0), b)];
+        s.pull(Vec3::ZERO, flat, &p, (-0.0125, 0.0125), Vec2::ZERO, mat::STEEL);
+    };
+    // due fori per appenderla: attorno a loro un riquadro a parte
+    let (near, far) = (1.435, 1.545);
+    slab(s, (1.400, near), None, None);
+    slab(s, (near, far), None, Some(-0.110));
+    slab(s, (near, far), Some(0.110), None);
+    for a in [-FRAC_PI_2, FRAC_PI_2] {
+        let t = Transform::from_translation(vec3(0.0, 0.0, -1.490)).with_rotation(Quat::from_rotation_x(a));
+        s.within(t, |s| s.holed(Vec3::Z * 0.0125, IVec2::new(2, 1), 0.110, 0.0135, 0.0125, mat::STEEL));
     }
-    let bar = bx(p, vec3(0.0, 0.0, -1.388), vec3(0.425, 0.024, 0.027), 0.006);
-    // vernice di sicurezza, ormai quasi via
-    let band = ((p.x + p.z) * 9.0).rem_euclid(1.0) < 0.5;
-    let left = (p.x * 41.0).sin() + (p.x * 17.0 + p.y * 60.0).sin() + (p.z * 90.0).sin() * 0.5 > -0.5;
-    o = add(o, if band && left { mat::STRIPE } else { mat::CAST }, bar - beat);
-    let u = ((-p.z - 1.40) / 0.34).clamp(0.0, 1.0);
-    let wide = 0.395 + 0.095 * u.powf(1.6);
-    // corpo spesso, poi il bisello lungo fino al filo
-    let thick = 0.0125 * (1.0 - ((u - 0.60) / 0.40).max(0.0)) + 0.0022;
-    let nick = 0.006 * (p.x * 31.0).sin().max(0.4) + 0.012 * (p.x * 9.0 + 1.0).sin().max(0.7) + 0.004 * (p.x * 83.0).sin().max(0.5);
-    let chip = 0.036 - vec2(p.x - 0.23, p.z + 1.752).length();
-    let chip2 = 0.018 - vec2(p.x + 0.31, p.z + 1.738).length();
-    let edge = both(q.x - wide, (p.z + 1.55).abs() - 0.18 + nick);
-    let form = both(both(edge, p.y.abs() - thick), chip.max(chip2));
-    // due scarichi stampati, e i fori per appenderla
-    let press = 0.0035 * (1.0 - (vec2((q.x - 0.21).abs() - 0.13, (p.z + 1.505).abs() - 0.040).max(Vec2::ZERO).length() / 0.012)).clamp(0.0, 1.0);
-    let hole = 0.013 - vec2(q.x - 0.055, p.z + 1.490).length();
-    let form = both(form + press - beat * 0.7, hole) + groove(q.x - 0.375, 0.004, 0.002);
-    add(o, if u > 0.70 { mat::ARMOR } else { mat::STEEL }, form)
+    slab(s, (far, 1.640), None, None);
+    // il tagliente: un ferro da cambiare, tenuto da una fila di dadi, con poche tacche nette
+    let nicks = [(-0.365f32, 0.010f32, 0.008f32), (-0.130, 0.013, 0.012), (0.068, 0.006, 0.005), (0.272, 0.017, 0.014), (0.405, 0.007, 0.006)];
+    let (heel, start, edge) = (1.622, 1.662, 1.738);
+    let strap = [(-1.0, heel), (1.0, heel), (1.0, start), (-1.0, start)].map(|(k, v): (f32, f32)| vec2(k * wide(v), v));
+    s.pull(Vec3::ZERO, flat, &strap, (-0.0160, 0.0160), Vec2::ZERO, mat::ARMOR);
+    let mut line = vec![(-wide(start), -wide(edge), edge)];
+    for (x, w, deep) in nicks {
+        line.extend([(x - w, x - w, edge), (x, x, edge - deep), (x + w, x + w, edge)]);
+    }
+    line.push((wide(start), wide(edge), edge));
+    s.honed(&line, start, (0.0160, 0.0018), mat::ARMOR);
+    // la traversa, con le strisce di vernice tagliate a squadra e girate verso il centro
+    s.bx(vec3(0.0, 0.0, -1.388), vec3(0.425, 0.024, 0.027), 0.006, mat::CAST);
+    for k in 0..3 {
+        for x in [-1.0f32, 1.0] {
+            let c = x * (0.0625 + 0.125 * k as f32);
+            let slant = |lo: f32, hi: f32| [vec2(c - 0.026 - x * 0.021, lo), vec2(c + 0.026 - x * 0.021, lo), vec2(c + 0.026 + x * 0.021, hi), vec2(c - 0.026 + x * 0.021, hi)];
+            for y in [(0.0232, 0.0252), (-0.0252, -0.0232)] {
+                s.pull(Vec3::ZERO, flat, &slant(1.3675, 1.4085), y, Vec2::ZERO, mat::STRIPE);
+            }
+            s.pull(Vec3::ZERO, (Vec3::X, Vec3::Y), &slant(-0.0175, 0.0175), (-1.3618, -1.3598), Vec2::ZERO, mat::STRIPE);
+        }
+    }
+    s.bx(vec3(0.0, 0.0, -1.262), vec3(0.064, 0.034, 0.074), 0.009, mat::CAST);
+    s.bx(vec3(0.0, 0.0, -1.262), vec3(0.024, 0.0365, 0.050), 0.003, mat::BRASS);
+    for x in [-1.0f32, 1.0] {
+        // due bracci di ferro piatto, dritti, col perno dove piegano
+        let (a, m, b) = (vec3(0.050 * x, 0.0, -1.216), vec3(0.172 * x, 0.0, -1.222), vec3(0.338 * x, 0.0, -1.372));
+        s.bx_from(a, m, vec2(0.0150, 0.0115), mat::CAST);
+        s.bx_from(m, b, vec2(0.0150, 0.0115), mat::CAST);
+        s.rod(m - Vec3::Y * 0.0165, m + Vec3::Y * 0.0165, 0.0215, 12, mat::CAST);
+        s.rod(m - Vec3::Y * 0.0205, m + Vec3::Y * 0.0205, 0.0100, 6, mat::STEEL);
+        s.bx_from(vec3(0.050 * x, 0.0, -1.306), vec3(0.186 * x, 0.0, -1.372), vec2(0.0115, 0.0095), mat::CAST);
+        for y in [-1.0f32, 1.0] {
+            // le nervature stampate e i dadi del tagliente
+            s.bx(vec3(0.205 * x, y * 0.0125, -1.570), vec3(0.165, 0.0042, 0.0085), 0.0030, mat::STEEL);
+            for k in 0..4 {
+                nut(s, vec3(x * (0.058 + 0.118 * k as f32), y * 0.0155, -1.642), Vec3::Y * y, 0.0090, 0.0050, mat::STEEL);
+            }
+        }
+    }
 }
 fn scraper(s: &mut Smith) {
     let t = ahead(Vec3::ZERO);
@@ -440,10 +468,12 @@ pub fn made(arm: Arm, part: usize) -> Option<Mesh> {
     match (arm, part) {
         (Arm::Scraper, 0) => {
             scraper(&mut s);
-            let g = Grid::sculpt(vec3(-0.52, -0.06, -1.77), vec3(0.52, 0.06, -1.17), 0.0078, blade);
-            let mut m = super::lighten::lighten(super::mesh::forged(&g, &|p| blade(p).1)?, 0.0009);
-            m.merge(&s.done()).ok()?;
-            return Some(m);
+            return Some(s.done());
+        }
+        // la lama sta per conto suo: è lei che cresce
+        (Arm::Scraper, 1) => {
+            blade(&mut s);
+            return Some(s.done());
         }
         (Arm::Scraper, _) => return None,
         (Arm::Punch, 0) => punch(&mut s),

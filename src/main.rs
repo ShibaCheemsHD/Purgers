@@ -18,6 +18,8 @@ fn main() {
         present_mode: PresentMode::AutoVsync,
         resolution: view::prova::size(),
         mode: WindowMode::Windowed,
+        // appare quando ha qualcosa da mostrare: vedi `view/dawn.rs`
+        visible: script.is_some(),
         ..default()
     };
     let mut app = App::new();

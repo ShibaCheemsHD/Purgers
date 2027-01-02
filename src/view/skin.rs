@@ -1,5 +1,5 @@
 //! Materiali: un solo materiale di Bevy, con tabella dei colori e trame calcolate all'avvio.
-use super::dent::Dents;
+use bevy::render::storage::ShaderBuffer;
 use crate::sim::voxel::mat;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::MeshVertexBufferLayoutRef;
@@ -51,7 +51,10 @@ impl Ways {
     pub const AFAR: u8 = 16;
     /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
     pub const LONG: u8 = 32;
-    const DEFS: [(u8, &str); 6] = [(Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    /// Per la scena `pesi`: il terreno e la luce coi conti di prima, per vedere quanto si è guadagnato.
+    pub const OLD_SOIL: u8 = 64;
+    pub const OLD_LIGHT: u8 = 128;
+    const DEFS: [(u8, &str); 8] = [(Self::OLD_SOIL, "TERRA_PRIMA"), (Self::OLD_LIGHT, "LUCE_PRIMA"), (Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -69,8 +72,8 @@ pub struct Surface {
     grain: Handle<Image>,
     #[uniform(103)]
     pub mood: Mood,
-    #[uniform(104)]
-    pub dents: Dents,
+    #[storage(104, read_only, visibility(vertex, fragment))]
+    pub dents: Handle<ShaderBuffer>,
     /// Di che cosa è fatto il terreno, casella per casella: solo per le zone.
     #[texture(105)]
     pub paint: Option<Handle<Image>>,
@@ -198,6 +201,9 @@ impl Surface {
     }
 }
 impl MaterialExtension for Surface {
+    fn prepass_vertex_shader() -> ShaderRef {
+        "embedded://purgers/view/early.wesl".into()
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://purgers/view/skin.wesl".into()
     }
@@ -422,7 +428,7 @@ pub fn material(images: &mut Assets<Image>) -> Skin {
             table: std::array::from_fn(|m| row(m as u8, 0)),
             grain: images.add(textures()),
             mood: default(),
-            dents: default(),
+            dents: super::dent::NONE,
             paint: None,
             cause: None,
             land: None,
@@ -452,6 +458,9 @@ pub struct Sky {
     pub sunlit: Option<Handle<Image>>,
 }
 impl Material for Sky {
+    fn enable_prepass() -> bool {
+        false
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://purgers/view/sky.wesl".into()
     }
@@ -484,10 +493,13 @@ pub struct Ink {
     /// Pixel a 900 righe sul lato in ombra e su quello in luce; quanto varia la pressione.
     #[uniform(0)]
     pub pen: Vec4,
-    #[uniform(1)]
-    pub dents: Dents,
+    #[storage(1, read_only, visibility(vertex, fragment))]
+    pub dents: Handle<ShaderBuffer>,
 }
 impl Material for Ink {
+    fn enable_prepass() -> bool {
+        false
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://purgers/view/ink.wesl".into()
     }

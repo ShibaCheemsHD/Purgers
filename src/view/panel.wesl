@@ -196,42 +196,71 @@ fn arc(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     return tube((t - k - 0.5) * long, r - l, long, 6.5, lit, u);
 }
 
-// ---- la vita: un'ala chiusa di dieci penne, dieci punti l'una. dial.y quanta ne resta, dial.z com'era un attimo fa,
-// more.x secondi dall'ultima ferita, more.y quanto è bassa
-const QUILLS: i32 = 10;
-fn quills(p: vec2<f32>, u: f32) -> vec4<f32> {
-    var out = vec4<f32>(0.0);
-    // la più vicina alla spalla sta sopra a tutte
-    for (var i = QUILLS - 1; i >= 0; i--) {
-        let t = f32(i) / f32(QUILLS - 1);
-        let have = clamp(panel.dial.y * f32(QUILLS) - f32(i), 0.0, 1.0);
-        let had = clamp(panel.dial.z * f32(QUILLS) - f32(i), 0.0, 1.0);
-        let long = 74.0 + 14.0 * t;
-        let wide = 34.0 - 6.0 * t;
-        let root = vec2<f32>(4.0 + t * 236.0, 14.0 + 6.0 * t);
-        let a = radians(103.0 - 9.0 * t);
-        let which = vec4<f32>(PENNA.x + f32(i % 4) * PENNA.z, PENNA.yzw);
-        // sotto c'è l'ombra di quella che manca
-        for (var k = 0; k < 2; k++) {
-            let fall = k == 1;
-            if fall && had - have < 0.02 { continue; }
-            // quella persa si stacca, gira e cade come brace
-            let s = select(0.0, panel.more.x, fall);
-            let b = a + s * (1.6 + 0.5 * hash(vec2<f32>(f32(i), 7.0)));
-            let q = p / u - root - vec2<f32>(16.0 * s, 95.0 * s * s);
-            let along = dot(q, vec2<f32>(sin(b), -cos(b))) / long;
-            let across = dot(q, vec2<f32>(cos(b), sin(b))) / wide + 0.5;
-            if along <= 0.0 || along >= 1.0 || across <= 0.0 || across >= 1.0 { continue; }
-            let c = take(which, vec2<f32>(across, 1.0 - along) * PENNA.zw);
-            // la vita entra dal calamo, che da solo si vede poco
-            let lit = select(step(along, 0.12 + 0.88 * have) * step(0.001, have), 1.0, fall);
-            let pulse = 0.75 + 0.25 * sin(globals.time * 7.0);
-            let alive = mix(panel.base.rgb, vec3<f32>(1.0, 0.075, 0.03) * pulse, panel.more.y);
-            let ink = mix(vec3<f32>(0.022, 0.024, 0.021), select(alive, vec3<f32>(1.0, 0.22, 0.04), fall), lit);
-            out = over(out, vec4<f32>(mix(INK, ink, c.r), c.a * select(mix(0.72, 1.0, lit), max(1.0 - s * 1.7, 0.0), fall)));
+// ---- il corpo di chi gioca: quattro parti (more: gambe, braccia, torso, testa; a uno sono rotte) e a fianco le garze
+// (dial.z quante, dial.w a che punto è quella che si sta avvolgendo). dial.y = la botta appena presa
+fn limb(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, ra: f32, rb: f32) -> f32 {
+    let d = b - a;
+    let t = clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0);
+    return length(p - a - d * t) - mix(ra, rb, t);
+}
+fn flesh(k: f32, p: vec2<f32>) -> vec3<f32> {
+    let pulse = 0.72 + 0.28 * sin(globals.time * 7.0);
+    let sore = mix(panel.base.rgb, vec3<f32>(1.0, 0.42, 0.05), smoothstep(0.10, 0.65, k));
+    if k < 0.995 {
+        // la ferita sale dal basso a tratteggio, come in una xilografia
+        let line = abs(fract((p.x + p.y) / 5.0) - 0.5) * 2.0;
+        return mix(sore, sore * 0.25, step(line, k * 0.75) * step(0.12, k));
+    }
+    // rotta: brace con le crepe nere
+    let crack = abs(p.x + 5.0 * sin(p.y * 0.42) + 3.0 * sin(p.y * 1.1) - 44.0);
+    return vec3<f32>(1.0, 0.075, 0.03) * pulse * step(1.3, crack);
+}
+fn quills(q: vec2<f32>, u: f32) -> vec4<f32> {
+    let p = q / u;
+    let m = vec2<f32>(44.0 + abs(p.x - 44.0), p.y);
+    // elmo, busto largo in alto, spallacci e braccia, falde e stivali: un'armatura, non un omino
+    let head = max(slab(m, vec2<f32>(44.0, 14.0), vec2<f32>(7.5, 9.0), 6.0), -slab(m, vec2<f32>(44.0, 13.5), vec2<f32>(5.0, 1.2), 0.5));
+    let torso = max(slab(m, vec2<f32>(44.0, 38.0), vec2<f32>(15.0, 13.0), 4.0), (m.x - 44.0) * 0.93 + (m.y - 25.0) * 0.36 - 15.0);
+    let arms = min(limb(m, vec2<f32>(64.0, 30.0), vec2<f32>(65.0, 32.0), 6.5, 6.0), limb(m, vec2<f32>(66.0, 40.0), vec2<f32>(69.0, 58.0), 4.4, 4.8));
+    let legs = min(limb(m, vec2<f32>(51.0, 56.0), vec2<f32>(53.0, 82.0), 6.2, 4.6), slab(m, vec2<f32>(54.5, 87.0), vec2<f32>(6.5, 3.5), 2.0));
+    var o = vec4<f32>(0.0);
+    // l'aureola e le ali chiuse dietro le spalle dicono che è lui; non si feriscono
+    let ring = abs(length(p - vec2<f32>(44.0, 16.8)) - 12.4) - 1.5;
+    var wing = 99.0;
+    for (var k = 0; k < 3; k++) {
+        let f = f32(k);
+        wing = min(wing, limb(m, vec2<f32>(60.0, 22.0), vec2<f32>(83.0 - 3.0 * f, 28.0 + 17.0 * f), 3.4, 2.6));
+    }
+    o = over(o, vec4<f32>(INK, 0.88 * on((min(ring, wing) - 2.4) * u)));
+    o = over(o, vec4<f32>(panel.glow.rgb, on(ring * u)));
+    o = over(o, vec4<f32>(panel.base.rgb * 0.62, on(wing * u)));
+    // inchiostro attorno
+    let all = min(min(head, torso), min(arms, legs));
+    o = over(o, vec4<f32>(INK, 0.88 * on((all - 2.8) * u)));
+    o = over(o, vec4<f32>(flesh(panel.more.x, p), on(legs * u)));
+    o = over(o, vec4<f32>(flesh(panel.more.y, p), on(arms * u)));
+    o = over(o, vec4<f32>(flesh(panel.more.z, p), on(torso * u)));
+    o = over(o, vec4<f32>(flesh(panel.more.w, p), on(head * u)));
+    o = vec4<f32>(mix(o.rgb, vec3<f32>(1.0, 0.3, 0.12), panel.dial.y * 0.7), o.a);
+    // cinque rotoli
+    for (var k = 0; k < 5; k++) {
+        let c = vec2<f32>(104.0 + 23.0 * f32(k), 78.0);
+        let r = length(p - c);
+        let have = f32(k) < panel.dial.z - 0.5;
+        let wound = r - 8.5;
+        o = over(o, vec4<f32>(INK, 0.80 * on((wound - 2.6) * u)));
+        if have {
+            let a = atan2(p.y - c.y, p.x - c.x) / TAU;
+            let coil = abs(fract(r / 3.6 - a) - 0.5) * 2.0;
+            o = over(o, vec4<f32>(mix(panel.base.rgb, INK, step(coil, 0.26)), on(wound * u)));
+            // quello che si sta usando si srotola
+            if f32(k) > panel.dial.z - 1.5 && panel.dial.w > 0.0 {
+                let gone = step(fract(a + 0.25), panel.dial.w);
+                o = over(o, vec4<f32>(panel.glow.rgb, gone * on(wound * u)));
+            }
         }
     }
-    return out;
+    return o;
 }
 
 // ---- due archi attorno al mirino, che si vedono quando cambiano: a sinistra la vita (dial.z, visibile more.y), a destra
@@ -293,15 +322,17 @@ fn edges(p: vec2<f32>, size: vec2<f32>, u: f32) -> vec4<f32> {
     let lick = soft(vec2<f32>(p.x + p.y, p.y - p.x) / (60.0 * u) + vec2<f32>(0.0, globals.time * 0.9));
     let pulse = 0.72 + 0.28 * sin(globals.time * 5.0);
     let low = smoothstep(0.86, 1.26, far + 0.12 * (lick - 0.5)) * panel.dial.z * pulse;
-    let hurt = smoothstep(0.80, 1.26, far) * panel.dial.y;
+    // il rosso viene dal lato del colpo, e ci arriva più dentro
+    let lean = dot(q / max(length(q), 0.01), panel.more.xy);
+    let hurt = smoothstep(0.86 - 0.42 * max(lean, 0.0), 1.30, far) * panel.dial.y * (0.65 + 0.35 * lean);
     // uno spicchio di anello attorno al mirino, dal lato giusto
     let c = p - size * 0.5;
     let l = length(c);
     let side = dot(c / max(l, 1.0), panel.more.xy);
-    let wide = 6.5 * u * smoothstep(0.80, 1.0, side);
+    let wide = (6.0 + 9.0 * panel.more.w) * u * smoothstep(0.80, 1.0, side);
     let arc = on(abs(l - 112.0 * u) - wide) * step(0.80, side) * panel.more.z;
     let halo = on(abs(l - 112.0 * u) - wide - 2.0 * u) * step(0.79, side) * panel.more.z;
-    let red = vec4<f32>(0.42, 0.012, 0.010, clamp(low * 0.80 + hurt * 0.75, 0.0, 0.85));
+    let red = vec4<f32>(0.42, 0.012, 0.010, clamp(low * 0.80 + hurt * 0.95, 0.0, 0.88));
     return over(over(red, vec4<f32>(INK, halo * 0.7)), vec4<f32>(1.0, 0.22, 0.08, arc));
 }
 

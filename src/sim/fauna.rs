@@ -16,9 +16,9 @@ use std::f32::consts::TAU;
 
 /// Uccelli di uno stormo, stormi posati per zona, e quelli che fanno la guardia sopra i nemici lontani.
 pub const BIRDS: u32 = 13;
-const FLOCKS: usize = 44;
+const FLOCKS: usize = 64;
 const WATCH: usize = 4;
-const HERDS: usize = 13;
+const HERDS: usize = 18;
 /// Oltre questa distanza da chi gioca un branco non si muove.
 pub const LIVELY: f32 = 210.0;
 /// Quanto corre il fronte di paura davanti a un'orda: molto più dell'orda, se no non avviserebbe.
@@ -120,9 +120,9 @@ impl Breed {
     /// Che cosa si legge quando se ne ha una davanti.
     pub fn stroke(self) -> &'static str {
         match self {
-            Breed::Sheep => "Accarezza la pecora",
-            Breed::Goat => "Accarezza la capra",
-            Breed::Deer => "Accarezza il cervo",
+            Breed::Sheep => "Pet the sheep",
+            Breed::Goat => "Pet the goat",
+            Breed::Deer => "Pet the deer",
         }
     }
     /// A che distanza si mette da chi la accarezza, perché la testa gli arrivi sotto la mano.
@@ -227,7 +227,7 @@ impl World {
             let q = w.soil.on(vec3(p.x, 0.0, p.y));
             depth(p) < -26.0 && !foul(p) && w.soil.slope(q).length() < 0.45 && w.props.touched(q + Vec3::Y, r).is_empty()
         };
-        let any = |k: i32| (vec2(h(k, 1), h(k, 2)) * 2.0 - 1.0) * 490.0;
+        let any = |k: i32| (vec2(h(k, 1), h(k, 2)) * 2.0 - 1.0) * (super::gloom::LINE - 16.0);
         for k in 0..4000 {
             // un terzo sta attorno ai posti dove è successo qualcosa
             let p = if k % 3 == 0 {

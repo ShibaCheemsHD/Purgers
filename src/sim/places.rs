@@ -32,6 +32,24 @@ impl Place {
             Biome::Wood => [Sawmill, Henge, Hollow],
         }
     }
+    /// Il paese a cui appartiene.
+    pub fn home(self) -> Biome {
+        match self {
+            Mill | Silos | Harvester => Biome::Fields,
+            Graves | Market | Aqueduct => Biome::Town,
+            Sawmill | Henge | Hollow => Biome::Wood,
+        }
+    }
+    /// I sette di una zona: tutti quelli del paese che pesa di più, e due su tre di ognuno degli altri.
+    pub fn pick(lean: Biome, seed: u32) -> Vec<Place> {
+        let mut all: Vec<Place> = Place::of(lean).to_vec();
+        for (k, b) in Biome::ALL.into_iter().filter(|b| *b != lean).enumerate() {
+            let out = (hash3(IVec3::new(k as i32, 5, 21), seed % 9000 + 7) * 3.0) as usize % 3;
+            all.extend(Place::of(b).into_iter().enumerate().filter(|(i, _)| *i != out).map(|(_, p)| p));
+        }
+        all.sort_by(|a, b| b.room().total_cmp(&a.room()));
+        all
+    }
     /// Raggio del posto che occupa.
     pub fn room(self) -> f32 {
         match self {
@@ -47,10 +65,10 @@ impl Place {
         }
     }
     /// Quanto può stare dal centro del borgo: il mercato in mezzo alle case, il cimitero appena fuori.
-    pub fn off(self) -> (f32, f32) {
+    pub fn off(self, span: f32) -> (f32, f32) {
         match self {
-            Market => (100.0, 128.0),
-            Graves => (168.0, 230.0),
+            Market => (span - 50.0, span - 22.0),
+            Graves => (span + 18.0, span + 90.0),
             _ => (0.0, f32::MAX),
         }
     }
@@ -70,28 +88,28 @@ impl Place {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Mill => "Il mulino: dal ballatoio si vede tutta la piana",
-            Silos => "I silos",
-            Harvester => "Mietitrebbia abbandonata",
-            Graves => "Il cimitero: la cappella è sbarrata",
-            Market => "Il mercato coperto: c'è ancora la riserva",
-            Aqueduct => "Il vecchio acquedotto",
-            Sawmill => "La segheria",
-            Henge => "Il cerchio di pietre: l'ara è spenta",
-            Hollow => "L'albero cavo: dentro cola ancora la linfa",
+            Mill => "The windmill: you can see the whole plain from the gallery",
+            Silos => "The silos",
+            Harvester => "Abandoned harvester",
+            Graves => "The graveyard: the chapel is barred",
+            Market => "The market hall: the stockroom is still full",
+            Aqueduct => "The old aqueduct",
+            Sawmill => "The sawmill",
+            Henge => "The stone circle: the altar is cold",
+            Hollow => "The hollow tree: sap still runs inside",
         }
     }
     pub fn short(self) -> &'static str {
         match self {
-            Mill => "Mulino",
+            Mill => "Windmill",
             Silos => "Silos",
-            Harvester => "Mietitrebbia",
-            Graves => "Cimitero",
-            Market => "Mercato",
-            Aqueduct => "Acquedotto",
-            Sawmill => "Segheria",
-            Henge => "Pietre",
-            Hollow => "Albero cavo",
+            Harvester => "Harvester",
+            Graves => "Graveyard",
+            Market => "Market",
+            Aqueduct => "Aqueduct",
+            Sawmill => "Sawmill",
+            Henge => "Stones",
+            Hollow => "Hollow tree",
         }
     }
     /// Di che cosa è fatta la terra sotto, se non è quella del bioma, e per che raggio.
@@ -296,6 +314,7 @@ pub fn sample(name: &str, seed: u32) -> Option<Grid> {
         "cassa" => super::prop::container(),
         "muro" => super::prop::brick_wall(8.0, 3.4, &[(1.6, 2.9, -1.0, 2.3), (5.0, 6.2, 1.2, 2.3)], seed),
         "riserva" => super::boon::hoard(seed == 1).clone(),
+        "cantina" => super::town::hatch().clone(),
         "linfa" => super::boon::sap(seed == 1).clone(),
         "porta" => super::boon::door().clone(),
         "aureola" => super::boon::relic().clone(),

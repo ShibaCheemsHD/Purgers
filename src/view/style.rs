@@ -72,8 +72,20 @@ pub fn halo(view: Res<View>, now: Res<Skies>, halo: Single<(&mut Transform, &mut
     t.translation = p.prev.lerp(p.pos, view.alpha) + vec3(0.0, 3.15, 0.0);
 }
 
+/// Quanto si vedono i quadretti: a ogni cambio di colore, solo sulle sagome, mai.
+#[derive(Resource, Clone, Copy, PartialEq, Default)]
+pub enum Pixels {
+    Full,
+    /// Scelto da Marco il 30/12.
+    #[default]
+    Edges,
+    /// Sulle sagome e dove un pezzo del modello finisce sopra un altro.
+    Parts,
+    Off,
+}
+
 /// La passata finale deve sapere da dove si guarda, per i riflessi a terra.
-pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, mut was: Local<Option<(Transform, Mat4)>>) {
+pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: Res<Tints>, style: Res<Style>, pixels: Res<Pixels>, mut was: Local<Option<(Transform, Mat4)>>) {
     let (cam, t, mut f) = cam.into_inner();
     f.clip_from_world = cam.clip_from_view() * t.to_matrix().inverse();
     f.world_from_clip = f.clip_from_world.inverse();
@@ -84,7 +96,17 @@ pub fn lens(cam: Single<(&Camera, &Transform, &mut Finish), With<Cam>>, tints: R
         return;
     }
     let real = crate::sim::model::real();
-    let cell = if tints.0 && style.0 == INKED && real < 3 { (high / ROWS).round().clamp(1.0, 6.0) } else { 0.0 };
+    let cell = if tints.0 && style.0 == INKED && real < 3 {
+        let full = (high / ROWS).round().clamp(1.0, 6.0);
+        match *pixels {
+            Pixels::Full => full,
+            Pixels::Edges => full + 0.25,
+            Pixels::Parts => full + 0.5,
+            Pixels::Off => 1.0,
+        }
+    } else {
+        0.0
+    };
     // di quanti quadretti si è spostata l'immagine: girando, e camminando per ciò che sta a otto metri
     let (old, before) = was.replace((*t, f.clip_from_world)).unwrap_or((*t, f.clip_from_world));
     f.clip_before = before;
@@ -378,8 +400,8 @@ pub fn setup(
     mats: Res<Mats>,
     mut inks: ResMut<Assets<Ink>>,
 ) {
-    cmd.insert_resource(Nib(inks.add(Ink::default())));
-    cmd.insert_resource(Chalk(inks.add(Ink::default()), vec![]));
+    cmd.insert_resource(Nib(inks.add(Ink { dents: super::dent::LIVE, ..default() })));
+    cmd.insert_resource(Chalk(inks.add(Ink { dents: super::dent::LIVE, ..default() }), vec![]));
     let rgb = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     let airs = (0..NAMES.len()).map(|k| {
         let (c, v) = set(k).air;
@@ -617,7 +639,7 @@ pub struct Bare;
 pub struct Nib(pub Handle<Ink>);
 /// Il tratto bianco di ciò che il mirino ha raccolto, e chi ce l'ha adesso.
 #[derive(Resource)]
-pub struct Chalk(Handle<Ink>, Vec<Entity>);
+pub struct Chalk(pub Handle<Ink>, Vec<Entity>);
 
 /// Fin dove si disegna il tratto: `ink.wesl` lo assottiglia a zero poco prima.
 pub const REACH: f32 = 48.0;
@@ -626,6 +648,8 @@ pub const REACH_FOE: f32 = 130.0;
 
 /// Il `MeshTag` dell'angelo e delle sue armi: con i nemici (1) è l'unico a tenere il tratto pieno nella resa naturale.
 pub const ANGEL: u32 = 3;
+/// Le braccia e l'arma viste dai propri occhi: come `ANGEL`, ma stanno sempre davanti a tutto, o entrerebbero nei muri.
+pub const OWN: u32 = ANGEL + 32;
 /// In più per Macina e Aquilone: nemici come gli altri, ma con l'osso e la carne loro (`beast` in skin.wesl non li prende).
 pub const TITAN: u32 = 16;
 /// In più per chi ha la carne degli altri ma è alto come una casa: chiazze più grandi, viste da più lontano.
@@ -691,7 +715,7 @@ pub fn chalk(
         && let Some(mut m) = inks.get_mut(&chalk.0)
     {
         // z zero: il tratto non varia, e `ink.wesl` lo tiene largo anche sui pezzi piccoli
-        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: black.dents };
+        *m = Ink { ink: vec4(2.4, 2.3, 2.0, 1.0), pen: vec4(6.5, 6.5, 0.0, black.pen.w), dents: super::dent::LIVE };
     }
     let now: Vec<Entity> = heap.iter().flat_map(|id| view.surfaces(*id)).filter_map(|e| lines.get(e).ok()).map(|l| l.0).collect();
     for e in chalk.1.iter().filter(|e| !now.contains(e)) {
@@ -802,7 +826,7 @@ pub fn wear(
         let (dark, light) = [(dark, light), (dark, light), (dark * THIN, light * THIN), (0.0, 0.0)][real.min(3)];
         let bold = if real == 2 { 1.0 / THIN } else { 1.0 };
         if let Some(mut m) = inks.get_mut(&nib.0) {
-            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: m.dents };
+            *m = Ink { ink: s.finish.ink.truncate().extend(bold), pen: vec4(dark, light, 1.0, (tints.0 && real < 2) as u8 as f32), dents: super::dent::LIVE };
         }
         // il contorno disegnato sull'immagine non serve più
         s.finish.dial.x = 0.0;

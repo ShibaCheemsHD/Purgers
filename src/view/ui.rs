@@ -134,9 +134,9 @@ impl Panel {
         (p.dial.y, p.dial.z, p.dial.w) = (kind, a, b);
         p
     }
-    /// La vita: un'ala chiusa di dieci penne, che cadono dalla punta.
+    /// Il corpo di chi gioca, parte per parte, e le garze.
     pub fn quills() -> Panel {
-        Panel::of(Form::Quills, BONE, 1.0, LAMP).level(1.0)
+        Panel::of(Form::Quills, BONE, 1.0, LAMP)
     }
     /// La Grazia: una fila dritta di `n` tubi al neon.
     pub fn tubes(n: usize) -> Panel {
@@ -287,8 +287,8 @@ impl Kit {
     /// Un tasto da premere: il nome su una targhetta chiara, o il disegno del mouse color `ink`.
     pub fn key(&self, p: &mut ChildSpawnerCommands, panels: &mut Assets<Panel>, name: &str, size: f32, ink: Color) -> Entity {
         let mouse = match name {
-            "CLIC SIN" => Some(Icon::MouseLeft),
-            "CLIC DES" => Some(Icon::MouseRight),
+            "LEFT CLICK" => Some(Icon::MouseLeft),
+            "RIGHT CLICK" => Some(Icon::MouseRight),
             _ => None,
         };
         if let Some(i) = mouse {

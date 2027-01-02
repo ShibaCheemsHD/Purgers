@@ -16,8 +16,9 @@ use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 
-/// Da dove a dove, in metri dal centro della zona.
-const NEAR: f32 = 760.0;
+/// Da dove a dove, in metri dal centro della zona. La linea del buio (`sim/gloom.rs`) negli angoli arriva a 905: di qui ai
+/// primi colli resta sempre una piana vuota larga quasi trecento metri.
+const NEAR: f32 = 1180.0;
 const FAR: f32 = 5300.0;
 /// Spicchi: si disegnano solo quelli che si guardano.
 const SLICES: usize = 16;
@@ -131,7 +132,7 @@ impl Land {
         let r = p.length();
         let w = self.mix(p);
         // tre gradini: colline, dorsali, la catena grande
-        let hills = soft(NEAR, 1080.0, r) * (18.0 + 125.0 * soft(0.25, 0.85, self.rolls(p / 340.0, 20)));
+        let hills = soft(NEAR, 1500.0, r) * (18.0 + 125.0 * soft(0.25, 0.85, self.rolls(p / 340.0, 20)));
         let middle = soft(1450.0, 2250.0, r) * (1.0 - 0.6 * soft(2500.0, 3300.0, r));
         let back = soft(2500.0, 3900.0, r) * (1.0 - 0.75 * soft(4500.0, FAR, r));
         let pass = soft(0.18, 0.62, self.noise(p / 1500.0, 30));
@@ -329,7 +330,7 @@ impl Land {
                     out += top * tooth * (46.0 * w[Alps as usize] + 58.0 * w[Crags as usize] + 16.0 * w[Mesas as usize] + 34.0 * w[Woods as usize] + 50.0 * w[Wound as usize]);
                     // spuntoni di roccia sui dossi e sui fianchi, anche delle colline vicine
                     let mass = l.noise(p / 150.0, 147) * 0.6 + l.noise(p / 52.0, 148) * 0.4;
-                    let tor = soft(0.60, 0.70, mass + 0.35 * crest.clamp(-0.2, 0.3)) * soft(880.0, 1150.0, r);
+                    let tor = soft(0.60, 0.70, mass + 0.35 * crest.clamp(-0.2, 0.3)) * soft(1280.0, 1520.0, r);
                     out + tor * (0.5 + l.noise(p / 38.0, 149)) * (16.0 + 26.0 * deep * (w[Woods as usize] + w[Alps as usize]))
                 })
                 .collect::<Vec<f32>>()
@@ -782,31 +783,31 @@ fn build(land: &Land) -> Vec<Mesh> {
     let turn = TAU * crew.dice(0, 70);
     for k in 0..11 {
         let a = turn + (k as f32 + 0.5 * crew.dice(k, 71)) / 11.0 * TAU;
-        let r = if k % 2 == 0 { (930.0, 1250.0) } else { (1250.0, 1900.0) };
+        let r = if k % 2 == 0 { (1290.0, 1560.0) } else { (1560.0, 2000.0) };
         let p = land.perch(a, 0.4, r, k as u32);
         crew.village(p, k);
     }
     for k in 0..4 {
-        let p = land.perch(turn + 0.5 + k as f32 * 1.6, 0.4, (900.0, 1200.0), 20 + k as u32);
+        let p = land.perch(turn + 0.5 + k as f32 * 1.6, 0.4, (1290.0, 1480.0), 20 + k as u32);
         crew.mill(p, k);
     }
     for k in 0..2 {
         crew.castle(land.perch(turn + 0.9 + 3.3 * k as f32, 0.9, (1300.0, 2100.0), 40 + 3 * k));
-        crew.carcass(land.perch(turn + 3.6 + 2.7 * k as f32, 0.8, (1050.0, 1500.0), 41 + 3 * k));
+        crew.carcass(land.perch(turn + 3.6 + 2.7 * k as f32, 0.8, (1300.0, 1600.0), 41 + 3 * k));
     }
     for k in 0..9 {
-        let p = land.perch(turn + 0.3 + k as f32 * 0.7, 0.5, if k % 3 == 0 { (1000.0, 1500.0) } else { (1500.0, 2600.0) }, 50 + k as u32);
+        let p = land.perch(turn + 0.3 + k as f32 * 0.7, 0.5, if k % 3 == 0 { (1320.0, 1620.0) } else { (1620.0, 2600.0) }, 50 + k as u32);
         crew.watch(p, k);
     }
     for k in 0..3 {
         let a = turn + 0.8 + 2.1 * k as f32;
-        let r = 1080.0 + 110.0 * k as f32;
+        let r = 1330.0 + 90.0 * k as f32;
         crew.arches(Vec2::from_angle(a) * r, Vec2::from_angle(a + 0.36) * (r + 90.0));
     }
     // gli alberi vicini hanno la loro sagoma
     let mut k = 0;
-    for j in 0..58 {
-        let r = 830.0 + 13.0 * j as f32;
+    for j in 0..26 {
+        let r = 1250.0 + 13.0 * j as f32;
         let n = (r * TAU / 11.0) as usize;
         for i in 0..n {
             k += 1;
@@ -908,7 +909,7 @@ pub fn show(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut skies: ResMut<Assets<Sky>>,
-    sky: Single<&MeshMaterial3d<Sky>, Without<Peak>>,
+    sky: Single<&MeshMaterial3d<Sky>, With<super::Dome>>,
     mut old: Query<(Entity, &mut Visibility), With<Peak>>,
     mut shown: Local<Shown>,
 ) {

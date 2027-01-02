@@ -2,7 +2,6 @@
 //!
 //! La scorta è in colpi, non in caricatori: ricaricare prima non butta via niente, perché sfiatare la Caldaia
 //! deve restare una mossa e non uno spreco. Il Raschiatoio non consuma nulla, quindi non si resta mai disarmati.
-use super::arms::{SPARE_DRUM, SPARE_TANK};
 use super::model::{add, both, bx, cap, disc, groove};
 use super::voxel::{Grid, mat};
 use super::{Body, DT, Ev, Input, Mode, Out, RAM, Rng, Snd, Target, World};
@@ -157,6 +156,7 @@ pub(super) fn warm() {
         s.spawn(|| (chest(true), cover()));
         s.spawn(|| cabinet(true));
         s.spawn(super::boon::warm);
+        s.spawn(|| _ = super::town::hatch());
         s.spawn(super::swarm::warm);
         s.spawn(super::otre::warm);
         s.spawn(super::kite::shapes);
@@ -224,10 +224,26 @@ impl World {
             }
             let at = self.players[i].pos;
             if inp.hand
+                && let Some(k) = self.shift.as_ref().and_then(|s| s.near_post(at))
+            {
+                let mut s = self.shift.take().unwrap();
+                self.use_post(&mut s, k, out);
+                self.shift = Some(s);
+            } else if inp.hand && self.shift.as_ref().is_some_and(|s| s.near_cote(at)) {
+                let mut s = self.shift.take().unwrap();
+                self.free_eyes(&mut s, out);
+                self.shift = Some(s);
+            } else if inp.hand
                 && let Some(k) = self.shift.as_ref().and_then(|s| s.near_boon(at))
             {
                 let mut s = self.shift.take().unwrap();
                 self.use_boon(&mut s, i, k, out);
+                self.shift = Some(s);
+            } else if inp.hand
+                && let Some(k) = self.shift.as_ref().and_then(|s| s.near_house(at))
+            {
+                let mut s = self.shift.take().unwrap();
+                self.use_house(&mut s, i, k, out);
                 self.shift = Some(s);
             } else if inp.hand
                 && let Some(k) = self.near_box(i)
@@ -245,6 +261,7 @@ impl World {
         }
         if let Some(mut s) = self.shift.take() {
             self.run_boons(&mut s, out);
+            self.run_town(&mut s, inputs, out);
             self.shift = Some(s);
         }
         self.station.wait = (self.station.wait - DT).max(0.0);
@@ -257,20 +274,22 @@ impl World {
             (b.at, b.station, b.yaw, b.prop)
         };
         let p = &mut self.players[i];
-        let full = p.kit.spare_tank >= SPARE_TANK && p.kit.spare_drum >= SPARE_DRUM;
-        if full && (!station || p.hp >= 100.0) {
-            out.ev.push(Ev::Label("Scorte già piene: la cassa resta qui".into()));
+        let most = p.kit.most();
+        let full = p.kit.spare_tank >= most.0 && p.kit.spare_drum >= most.1;
+        if full && (!station || p.hp >= 100.0 && p.hurt.full()) {
+            out.ev.push(Ev::Label("Ammo already full: the crate stays here".into()));
             return;
         }
-        let (tank, drum) = if station { (SPARE_TANK, SPARE_DRUM) } else { BOX };
+        let (tank, drum) = if station { most } else { BOX };
         let (a, b) = p.kit.stock(tank, drum);
         if station {
             p.hp = 100.0;
+            p.hurt = Default::default();
         }
         self.boxes[k].open = true;
         out.ev.push(Ev::Label(match station {
-            true => "Stazione: scorte piene e ferite chiuse".into(),
-            false => format!("Cassa: {a} colpi per la Caldaia, {b} per il Punzone"),
+            true => "Station: ammo and gauze full, wounds closed".into(),
+            false => format!("Crate: {a} rounds for the Boiler, {b} for the Punch"),
         }));
         out.ev.push(Ev::Supplied(at));
         out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));
@@ -295,13 +314,13 @@ impl World {
             return;
         }
         if self.station.wait > 0.0 {
-            out.ev.push(Ev::Label(format!("Stazione pronta tra {:.0} s", self.station.wait.ceil())));
+            out.ev.push(Ev::Label(format!("Station ready in {:.0} s", self.station.wait.ceil())));
             return;
         }
         let p = &self.players[i];
         let (from, yaw) = (p.pos, p.yaw);
         if self.soil.roofed(from) {
-            out.ev.push(Ev::Label("Al chiuso la stazione non arriva: esci all'aperto".into()));
+            out.ev.push(Ev::Label("The station cannot reach you underground: get outside".into()));
             return;
         }
         // non attraverso un muro: si ferma prima di ciò che c'è davanti
@@ -313,7 +332,7 @@ impl World {
         self.station.yaw = yaw;
         self.station.wait = CALL;
         out.ev.push(Ev::Sound(Snd::Bell, from + Vec3::Y, 0.8));
-        out.ev.push(Ev::Label("Stazione in arrivo: non starci sotto".into()));
+        out.ev.push(Ev::Label("Station incoming: do not stand under it".into()));
     }
 
     fn drop_station(&mut self, out: &mut Out) {

@@ -2,10 +2,11 @@
 //!
 //! Ognuna ha una regola sola. Caldaia: più spari più la pressione sale, e ricaricare la sfiata in avanti.
 //! Punzone: il colpo passa da parte a parte. Raschiatoio: un colpo
-//! leggero che si ripete finché si vuole; col destro si carica a lama bassa (`plow.rs`).
+//! leggero che si ripete finché si vuole; il destro spala, o schianta la lama dall'alto (`plow.rs`).
 //! Corsa, scatto e carica pescano dallo stesso fiato.
 use super::flayed::flat;
-use super::plow::Push;
+use super::pay::{Mod, Mods};
+use super::plow::{Push, Slam};
 use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, Way, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 
@@ -13,13 +14,15 @@ use bevy::math::{Quat, Vec3, vec3};
 pub const TANK: u32 = 200;
 pub const DRUM: u32 = 8;
 /// Colpi di riserva con cui si parte in turno, e oltre i quali non se ne raccolgono altri.
-pub const SPARE_TANK: u32 = TANK * 4;
-pub const SPARE_DRUM: u32 = DRUM * 6;
+pub const SPARE_TANK: u32 = TANK * 6;
+pub const SPARE_DRUM: u32 = DRUM * 9;
 /// Secondi per ricaricare.
-pub const REFILL: f32 = 2.0;
-pub const RELOAD: f32 = 1.7;
+pub const REFILL: f32 = 2.8;
+pub const RELOAD: f32 = 2.5;
 /// Secondi per mettere via un'arma e impugnare l'altra.
-pub const SWAP: f32 = 0.36;
+pub const SWAP: f32 = 0.56;
+/// Da quando si può già usare: sta ancora finendo di salire.
+pub const GRIP: f32 = 0.42;
 /// Pressione che ogni colpo aggiunge, e che si perde al secondo dopo un po' che non si spara.
 const PUMP: f32 = 0.045;
 const LEAK: f32 = 0.22;
@@ -43,15 +46,17 @@ pub struct Bore {
     dir: Vec3,
     left: f32,
     hit: Vec<u32>,
+    /// Quanto largo uccide e scaraventa.
+    wide: (f32, f32),
 }
 
 pub const PUNCH: Shot =
     Shot { way: Way::Pierce, radius: 0.32, wide: 0.42, power: 6.4, force: 9.0, pierce: 3.0, crack: 0.95, heat: 0.0 };
 /// Lama del Raschiatoio: un colpo leggero, che conta perché ne arriva subito un altro.
 pub const BLADE: Shot =
-    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 1.9, force: 3.0, pierce: 1.5, crack: 0.6, heat: 0.0 };
+    Shot { way: Way::Cut, radius: 0.17, wide: 0.24, power: 2.7, force: 4.2, pierce: 1.5, crack: 0.6, heat: 0.0 };
 /// Quanto forte la lama sposta uno scorticato, in metri al secondo.
-const SHOVE: f32 = 6.5;
+const SHOVE: f32 = 8.5;
 
 /// Un colpo di lama: quanto dura, quando taglia, quanto porta avanti chi cammina, in metri.
 pub struct Beat {
@@ -60,22 +65,22 @@ pub struct Beat {
     pub stride: f32,
 }
 /// L'unico colpo del Raschiatoio: finito uno ne può partire un altro, senza fine.
-pub const BLOW: Beat = Beat { long: 0.36, edge: (0.09, 0.20), stride: 0.25 };
+pub const BLOW: Beat = Beat { long: 0.52, edge: (0.15, 0.31), stride: 0.25 };
 /// Dopo questi secondi senza colpire la lama è tornata a riposo, e riparte da destra.
 const REST: f32 = 0.7;
-pub const REACH: f32 = 2.9;
+pub const REACH: f32 = 3.2;
 pub const ARC: f32 = 1.25;
 /// Fiato, da 0 a 1: quanto ne costano al secondo la corsa e la carica con la lama a terra, e quanto uno scatto.
 const TROT: f32 = 0.09;
-const PLOW: f32 = 0.14;
+const PLOW: f32 = 0.42;
+/// Il colpo dall'alto.
+const HEAVE: f32 = 0.16;
 pub const WING: f32 = 0.25;
 /// Secondi senza sforzi prima che torni, e quanto ne torna al secondo.
 const CATCH: f32 = 0.6;
 const BREATH: f32 = 0.20;
 /// Rimasto a secco non si corre finché non ne è tornato tanto così.
 const WIND: f32 = 0.20;
-/// Secondi tra uno scatto e il prossimo.
-const FLAP: f32 = 0.40;
 /// Un clic destro dato un attimo prima di poter partire vale lo stesso.
 const EAGER: f32 = 0.20;
 
@@ -108,13 +113,19 @@ pub struct Kit {
     pub spare_tank: u32,
     pub spare_drum: u32,
     pub endless: bool,
+    /// Le modifiche montate alle armi.
+    pub mods: Mods,
     /// Secondi che mancano alla fine della ricarica.
     pub reload: f32,
+    /// Ricariche lasciate a metà cambiando arma, Caldaia e Punzone: si riprende da lì.
+    half: [f32; 2],
     /// Pressione della Caldaia, 0..1.
     pub press: f32,
     pub swing: Option<Swing>,
     /// La lama a terra, col suo rotolo.
     pub push: Option<Push>,
+    /// La lama alzata sopra la testa.
+    pub slam: Option<Slam>,
     /// Da quanto tiene premuto il tasto d'attacco.
     pub(super) held: f32,
     /// Il destro era già premuto, e per quanto vale ancora la pressione.
@@ -127,6 +138,9 @@ pub struct Kit {
     rest: f32,
     pub spent: bool,
     pub since_wing: f32,
+    /// Il tasto dello scatto premuto un attimo prima vale lo stesso; e da quanto non c'è una schivata all'ultimo.
+    pub(super) early: f32,
+    pub since_clean: f32,
     /// Una pressione arrivata mentre il colpo di prima stava finendo.
     pub(super) tap: bool,
     /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
@@ -140,10 +154,13 @@ impl Default for Kit {
             spare_tank: SPARE_TANK,
             spare_drum: SPARE_DRUM,
             endless: true,
+            mods: Mods::default(),
             reload: 0.0,
+            half: [0.0; 2],
             press: 0.0,
             swing: None,
             push: None,
+            slam: None,
             held: 0.0,
             right: false,
             eager: 0.0,
@@ -152,6 +169,8 @@ impl Default for Kit {
             rest: 9.0,
             spent: false,
             since_wing: 9.0,
+            early: 0.0,
+            since_clean: 9.0,
             tap: false,
             dry: false,
         }
@@ -159,18 +178,35 @@ impl Default for Kit {
 }
 
 impl Kit {
+    /// Quanto manca alla ricarica che comincia: intera, o quel che restava di una interrotta. L'ultimo gesto si rifà sempre.
+    fn resume(&mut self, k: usize, full: f32) -> f32 {
+        match std::mem::take(&mut self.half[k]) {
+            h if h > 0.0 => h.max(0.5),
+            _ => full,
+        }
+    }
+
     /// Uno sforzo: toglie fiato, e per un attimo non ne torna.
     pub(super) fn toil(&mut self, much: f32) {
         (self.breath, self.rest) = ((self.breath - much).max(0.0), 0.0);
         self.spent |= self.breath <= 0.0;
     }
+    /// Fiato che torna subito.
+    pub(super) fn gift(&mut self, much: f32) {
+        self.breath = (self.breath + much).min(1.0);
+        self.spent = false;
+    }
     pub(super) fn trot(&mut self) {
         self.toil(TROT * DT);
     }
     pub(super) fn plow(&mut self) {
-        self.toil(PLOW * DT);
+        self.toil(PLOW * DT * if self.mods.has(Mod::Haft) { 0.5 } else { 1.0 });
+    }
+    pub(super) fn heave(&mut self) {
+        self.toil(HEAVE * if self.mods.has(Mod::Haft) { 0.5 } else { 1.0 });
     }
     pub(super) fn breathe(&mut self) {
+        self.since_clean += DT;
         self.rest += DT;
         if self.rest > CATCH {
             self.breath = (self.breath + BREATH * DT).min(1.0);
@@ -186,9 +222,15 @@ impl Kit {
             _ => u32::MAX,
         }
     }
+    /// Quanti colpi di riserva ci stanno: Caldaia, Punzone.
+    pub fn most(&self) -> (u32, u32) {
+        let more = |n: u32, m: Mod| if self.mods.has(m) { n * 3 / 2 } else { n };
+        (more(SPARE_TANK, Mod::Reserve), more(SPARE_DRUM, Mod::Shells))
+    }
     /// Raccoglie colpi fin dove ci stanno; dice quanti ne ha presi.
     pub fn stock(&mut self, tank: u32, drum: u32) -> (u32, u32) {
-        let (a, b) = (tank.min(SPARE_TANK.saturating_sub(self.spare_tank)), drum.min(SPARE_DRUM.saturating_sub(self.spare_drum)));
+        let (x, y) = self.most();
+        let (a, b) = (tank.min(x.saturating_sub(self.spare_tank)), drum.min(y.saturating_sub(self.spare_drum)));
         (self.spare_tank, self.spare_drum) = (self.spare_tank + a, self.spare_drum + b);
         (a, b)
     }
@@ -214,7 +256,7 @@ impl Kit {
         match arm {
             Arm::Boiler => {
                 self.tank -= 1;
-                self.press = (self.press + PUMP).min(1.0);
+                self.press = (self.press + PUMP * if self.mods.has(Mod::Pressure) { 1.6 } else { 1.0 }).min(1.0);
             }
             Arm::Punch => self.drum -= 1,
             _ => {}
@@ -249,44 +291,27 @@ pub fn steam(q: f32) -> Shot {
 }
 
 impl World {
-    /// Colpo d'ala: uno scatto dove si sta andando, o in alto da fermi.
-    pub(super) fn flap(p: &mut Player, inp: &Input, dir: Vec3, out: &mut Out) {
-        let k = &mut p.kit;
-        k.breathe();
-        k.since_wing += DT;
-        if !inp.dash || k.breath < WING || k.since_wing < FLAP {
-            return;
-        }
-        // lo scatto tronca il colpo di lama: non si resta mai legati a un movimento
-        k.toil(WING);
-        (k.since_wing, k.swing) = (0.0, None);
-        if dir.length() > 0.1 {
-            let d = dir.normalize();
-            p.vel = vec3(d.x * 14.0, 3.0, d.z * 14.0);
-        } else {
-            p.vel.y = 9.6;
-        }
-        (p.grounded, p.air) = (false, 1.0);
-        if p.mire > 0.0 {
-            // il colpo d'ala se lo strappa di dosso
-            let cells = (0..14).map(|k| (p.pos + vec3((k as f32 * 2.4).cos() * 0.35, 0.05 + 0.05 * k as f32, (k as f32 * 2.4).sin() * 0.35), super::voxel::mat::PHLEGM)).collect();
-            out.ev.push(Ev::Voxels { cells, size: 0.035, dir: Vec3::Y, force: 3.0 });
-            p.mire = 0.0;
-        }
-        out.ev.push(Ev::Wing(p.pos));
-        out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y, 1.6));
-    }
-
     /// Ciò che passa da solo: pressione che cala, ricarica, colpo di lama in corso. Vero se l'arma è occupata.
     pub(super) fn handle(&mut self, i: usize, inp: &Input, out: &mut Out) -> bool {
         let p = &mut self.players[i];
         if inp.arm != p.held {
-            // cambiare arma interrompe tutto
-            (p.kit.reload, p.kit.swing, p.kit.push) = (0.0, None, None);
+            // cambiare arma interrompe tutto, ma la ricarica resta al punto in cui era
+            match p.held {
+                Arm::Boiler => p.kit.half[0] = if p.kit.reload > 0.0 { p.kit.reload } else { p.kit.half[0] },
+                Arm::Punch => p.kit.half[1] = if p.kit.reload > 0.0 { p.kit.reload } else { p.kit.half[1] },
+                _ => {}
+            }
+            (p.kit.reload, p.kit.swing, p.kit.push, p.kit.slam) = (0.0, None, None, None);
             p.held = inp.arm;
-            p.cd = p.cd.max(SWAP);
+            p.cd = p.cd.max(GRIP);
         }
         let k = &mut p.kit;
+        // chi torna a sparare ricomincia la ricarica da capo
+        match inp.arm {
+            Arm::Boiler if p.since_shot < DT * 1.5 => k.half[0] = 0.0,
+            Arm::Punch if p.since_shot < DT * 1.5 => k.half[1] = 0.0,
+            _ => {}
+        }
         if p.since_shot > 0.7 || inp.arm != Arm::Boiler {
             k.press = (k.press - LEAK * DT).max(0.0);
         }
@@ -319,12 +344,12 @@ impl World {
         match inp.arm {
             Arm::Boiler if k.tank == 0 || inp.reload && (k.tank < TANK && spare > 0 || k.press > 0.1) => {
                 let q = std::mem::take(&mut k.press);
-                k.reload = REFILL;
+                k.reload = k.resume(0, REFILL);
                 self.vent(i, q, out);
                 true
             }
             Arm::Punch if k.drum == 0 || inp.reload && k.drum < DRUM && spare > 0 => {
-                k.reload = RELOAD;
+                k.reload = k.resume(1, RELOAD);
                 out.ev.push(Ev::Sound(Snd::Drum, p.pos + Vec3::Y, 1.0));
                 true
             }
@@ -423,10 +448,14 @@ impl World {
         if k.push.is_some() {
             return self.push(i, inp, out);
         }
+        if k.slam.is_some() {
+            return self.heft_blade(i, inp, out);
+        }
         // il destro tronca il colpo in corso
-        if inp.heavy && k.eager > 0.0 && p.grounded && !k.spent {
+        if k.eager > 0.0 && p.grounded && !k.spent {
             (k.swing, k.tap, k.eager) = (None, false, 0.0);
-            k.push = Some(Push::default());
+            k.slam = Some(Slam::default());
+            out.ev.push(Ev::Sound(Snd::Whoosh, p.pos + Vec3::Y * 1.4, 0.7));
             return;
         }
         let Some(s) = &mut k.swing else {
@@ -475,6 +504,7 @@ impl World {
     fn slice(&mut self, i: usize, inp: &Input, lo: f32, hi: f32, done: &mut Vec<u32>, out: &mut Out) {
         let p = &self.players[i];
         let (pos, yaw) = (p.pos, p.yaw);
+        let blade = Shot { power: BLADE.power * if p.kit.mods.has(Mod::Teeth) { 1.5 } else { 1.0 }, ..BLADE };
         let o = pos + Vec3::Y * 1.05;
         let dir_of = |a: f32| Quat::from_rotation_y(yaw - a) * Vec3::NEG_Z;
         // chi è addosso viene preso comunque
@@ -538,7 +568,7 @@ impl World {
                         out.ev.push(Ev::Cut(at));
                     }
                     // la botta è una sola: i lati della lama tagliano e basta
-                    let edge = if any { Shot { force: 0.6, ..BLADE } } else { BLADE };
+                    let edge = if any { Shot { force: 0.6, ..blade } } else { blade };
                     any = true;
                     f.damage(b, at, fling, &edge, &mut self.rng, out);
                 }
@@ -559,7 +589,7 @@ impl World {
                     let at = o + d * t;
                     out.ev.push(Ev::Cut(at));
                     out.ev.push(Ev::Sound(super::knock(m, false), at, 0.8));
-                    self.hoard[k].damage(b, at, fling, &BLADE, &mut self.rng, out);
+                    self.hoard[k].damage(b, at, fling, &blade, &mut self.rng, out);
                 }
             }
         }
@@ -577,7 +607,7 @@ impl World {
             done.push(id);
             let at = o + d * t;
             out.ev.push(Ev::Cut(at));
-            self.land(target, at, (d + push * 0.5).normalize(), n, m, &BLADE, out);
+            self.land(target, at, (d + push * 0.5).normalize(), n, m, &blade, out);
         }
         // la lama passa rasoterra e si porta via lo sporco
         let clean = |c: Vec3| {
@@ -654,9 +684,11 @@ impl World {
     }
 
     /// Il Punzone porta con sé tutto ciò che sfiora, da `from` a `to`.
-    pub(super) fn bore(&mut self, from: Vec3, to: Vec3, hit: Vec<u32>) {
+    pub(super) fn bore(&mut self, i: usize, from: Vec3, to: Vec3, hit: Vec<u32>) {
         let d = to - from;
-        self.bores.push(Bore { at: from, dir: d.normalize_or(Vec3::NEG_Z), left: d.length(), hit });
+        let k = if self.players[i].kit.mods.has(Mod::Bore) { 1.4 } else { 1.0 };
+        let wide = (BORE_WIDE.0 * k, BORE_WIDE.1 * k);
+        self.bores.push(Bore { at: from, dir: d.normalize_or(Vec3::NEG_Z), left: d.length(), hit, wide });
     }
 
     pub(super) fn run_bores(&mut self, out: &mut Out) {
@@ -671,14 +703,14 @@ impl World {
                 let side = c - a - dir * l;
                 (l > -0.5 && l <= step).then(|| (side.length(), flat(side).normalize_or(dir.cross(Vec3::Y))))
             };
-            self.prick(|c| off(c).filter(|o| o.0 < BORE_WIDE.1).map(|_| (1.0, dir)), out);
+            self.prick(|c| off(c).filter(|o| o.0 < b.wide.1).map(|_| (1.0, dir)), out);
             for k in 0..self.fleas.len() {
                 let f = &mut self.fleas[k];
                 let Some((far, side)) = off(f.center()).filter(|_| f.alive) else { continue };
-                if far < BORE_WIDE.0 {
+                if far < b.wide.0 {
                     f.die((dir + side * 0.5).normalize(), 3.4, &mut self.rng, out);
                     self.touch(self.fleas[k].id);
-                } else if far < BORE_WIDE.1 && !f.held() {
+                } else if far < b.wide.1 && !f.held() {
                     f.toss(side * 7.0 + dir * 3.0 + Vec3::Y * 3.5, &mut self.rng);
                 }
             }
@@ -686,12 +718,12 @@ impl World {
                 let f = &mut self.pack[k];
                 let c = f.center();
                 let Some((far, side)) = off(c).filter(|_| f.alive && !b.hit.contains(&f.id)) else { continue };
-                if far > BORE_WIDE.1 {
+                if far > b.wide.1 {
                     continue;
                 }
                 b.hit.push(f.id);
                 f.shove(side * 6.0 + dir * 2.0);
-                if far < BORE_WIDE.0 {
+                if far < b.wide.0 {
                     let o = a + dir * (c - a).dot(dir);
                     let d = (c - o).normalize_or(dir);
                     if let Some((t, bit, ..)) = f.raycast(o - d * 0.6, d, 2.4) {

@@ -138,7 +138,7 @@ pub enum Paint {
 #[derive(Resource)]
 pub struct Kit {
     shapes: HashMap<Shape, Handle<Mesh>>,
-    paints: HashMap<Paint, Handle<Plain>>,
+    pub paints: HashMap<Paint, Handle<Plain>>,
 }
 
 pub fn setup(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut plain: ResMut<Assets<Plain>>) {
@@ -1047,7 +1047,7 @@ pub fn update(
         let shield = w.what == Piece::Shield;
         let q = &sim.players[w.who];
         let at = if shield { q.prev.lerp(q.pos, view.alpha) } else { w.at };
-        c.ward(w, at, if shield { look.aim_t } else { 0.0 }, hurt);
+        c.ward(w, at, if shield { look.near() } else { 0.0 }, hurt);
     }
     for (k, w) in sim.miracles.wires.iter().enumerate() {
         c.wire(w.what, w.a, w.b, w.el, w.left, k as i32);

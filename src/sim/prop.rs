@@ -163,6 +163,8 @@ impl Prop {
             return None;
         }
         let g = &self.body.grid;
+        // coi cubetti grossi un piede in mezzo a quattro non ne toccava nessuno, e ci passava attraverso
+        let r = r.max(g.size * 0.72);
         let p = self.body.pose.inverse_transform_point(pos) - g.origin;
         let (a, b) = (((p - r) / g.size).floor().as_ivec3(), ((p + r) / g.size).ceil().as_ivec3());
         let (y0, y1) = (((p.y + lo) / g.size).floor() as i32, ((p.y + hi) / g.size).floor() as i32);

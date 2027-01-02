@@ -267,8 +267,13 @@ pub fn play(
             Ev::Burst(p) => all.push(at(Cue::Gore, *p, 0.9).speed(0.85)),
             Ev::Step(p, v) if *v > 0.5 => all.push(at(Cue::Thud, *p, 0.30).speed(1.1)),
             Ev::Step(p, _) => all.push(at(Cue::Dirt, *p, 0.10).speed(1.5)),
-            Ev::Hurt => all.push(here(Cue::Thud, 1.0).speed(0.8)),
+            // carne e botta insieme, più forti di ogni altro colpo in giro: deve sentirsi che è toccato a te
+            Ev::Hurt => {
+                all.push(here(Cue::Thud, 1.3).speed(0.8));
+                all.push(here(Cue::Meat, 0.9).speed(0.75));
+            }
             Ev::Wing(p) => all.push(at(Cue::Wing, *p + Vec3::Y, 1.0)),
+            Ev::Dash { clean: true, .. } => all.push(here(Cue::HaloFull, 0.55).speed(1.25)),
             Ev::Unfurl { at: p, .. } => all.push(at(Cue::Unfurl, *p + Vec3::Y, 0.8)),
             // il colpo sulla materia lo dice già `Impact`: qui c'è ciò che cede tutto insieme
             Ev::Smash { at: p, m, .. } => match matter::of(*m).kind {
@@ -477,6 +482,10 @@ pub fn play(
             }
         }
         let (far, pan, d) = s.at.map_or((1.0, 0.0, 0.0), place);
+        // chi sta dietro non si vede: la sua voce arriva più forte, così ci si gira
+        let rear = s.at.map_or(0.0, |p| (p - ear.translation).normalize_or_zero().dot(*ear.back()).max(0.0));
+        let voice = matches!(s.cue, Cue::Grunt | Cue::Groan | Cue::Trill | Cue::Roar) && d < 16.0;
+        let far = if voice && look.first { far * (1.0 + 0.9 * rear) } else { far };
         let gain = cue::gain(s.cue) * s.vol * far * roll;
         if gain < 0.004 {
             continue;

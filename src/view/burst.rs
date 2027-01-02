@@ -248,6 +248,13 @@ impl Cloud {
             self.add(Mote { lay: Lay::Along(0.030), drag: 0.9, fall: -0.4, ..m });
         }
     }
+    /// Braci minute attorno alle mani di chi guarda: quelle grandi, a mezzo metro dagli occhi, sembrano mattoni.
+    pub fn motes(&mut self, at: Vec3, color: Vec4) {
+        let vel = self.s() * 0.35 + Vec3::Y * (0.25 + 0.6 * self.r());
+        let (size, life) = (0.0022 + 0.0022 * self.r(), 0.35 + 0.6 * self.r());
+        let m = Self::plain(Kind::Spark, at + self.s() * 0.07, vel, (size, size * 0.4), life, color);
+        self.add(Mote { lay: Lay::Along(0.012), drag: 0.9, fall: -0.3, ..m });
+    }
     /// Sangue: gocce pesanti che dove cadono lasciano la macchia, dentro una nuvola fine.
     pub fn blood(&mut self, at: Vec3, dir: Vec3, n: usize, speed: f32, color: Vec4) {
         for _ in 0..n {

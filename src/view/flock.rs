@@ -26,10 +26,26 @@ pub enum Model {
     Crouch,
     Kick,
     Wing(bool),
+    /// Ciò che le mani tengono in prima persona (`charm.rs`), grande uno: tizzone, sassi, dente di roccia, grumo di sangue,
+    /// pozza d'acido, e una canna d'organo che sale dall'origine.
+    Coal,
+    Stone(u8),
+    Tooth,
+    Clot,
+    Ooze,
+    Pipe,
     /// Un brandello di carne, lungo 1 verso l'alto: teso fra le mandibole e la ferita, o in bocca.
     Shred,
 }
-const MODELS: [Model; 15] = [
+const MODELS: [Model; 23] = [
+    Model::Coal,
+    Model::Stone(0),
+    Model::Stone(1),
+    Model::Stone(2),
+    Model::Tooth,
+    Model::Clot,
+    Model::Ooze,
+    Model::Pipe,
     Model::Crow,
     Model::Inner(false),
     Model::Inner(true),
@@ -52,7 +68,9 @@ const MODELS: [Model; 15] = [
 pub struct Flock {
     mesh: HashMap<Model, Handle<Mesh>>,
     pub list: Vec<(Model, Transform)>,
-    pool: HashMap<Model, Vec<Entity>>,
+    /// Come `list`, ma in mano a chi guarda: davanti a tutto.
+    pub near: Vec<(Model, Transform)>,
+    pool: HashMap<(Model, bool), Vec<Entity>>,
     /// Com'era girato ogni corvo al fotogramma prima: fra un gesto e l'altro non scatta.
     pub turns: HashMap<u32, Quat>,
 }
@@ -61,39 +79,126 @@ pub struct Beast;
 
 pub fn setup(mut flock: ResMut<Flock>, mut meshes: ResMut<Assets<Mesh>>) {
     for m in MODELS {
-        let mut s = Smith::default();
-        match m {
-            Model::Crow => crow(&mut s),
-            Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
-            Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
-            Model::Locust => locust(&mut s, false, true),
-            Model::Flying => locust(&mut s, true, true),
-            Model::Trunk => trunk(&mut s),
-            Model::Head => head(&mut s),
-            Model::Crouch => hind(&mut s, false),
-            Model::Kick => hind(&mut s, true),
-            Model::Wing(right) => wing(&mut s, if right { 1.0 } else { -1.0 }),
-            Model::Shred => {
-                let shape = [vec2(0.0, 0.0), vec2(0.8, 0.02), vec2(0.45, 0.35), vec2(0.5, 0.65), vec2(0.75, 0.95), vec2(0.0, 1.0)];
-                s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, mat::MUSCLE);
-            }
-            Model::Heap => {
-                for k in 0..5 {
-                    let a = k as f32 * 2.4;
-                    let d = 0.26 * (k as f32).sqrt();
-                    let at = vec3(a.cos() * d, 0.03 * (k % 3) as f32, a.sin() * d * 1.3);
-                    let turn = Quat::from_rotation_y(0.5 * (k as f32 * 2.1).sin()) * Quat::from_rotation_x(0.25 * (k as f32 * 1.3).sin());
-                    let t = Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(1.10 + 0.10 * (k % 4) as f32));
-                    s.within(t, |s| locust(s, false, false));
-                }
-            }
-        }
-        let mesh = s.done();
+        let mesh = shape(m);
         if super::prova::tally() {
             eprintln!("{m:?}: {} triangoli", mesh.indices().map_or(0, |i| i.len() / 3));
         }
         flock.mesh.insert(m, meshes.add(mesh));
     }
+}
+
+/// La forma di un modello.
+pub fn shape(m: Model) -> Mesh {
+    let mut s = Smith::default();
+    match m {
+        Model::Crow => crow(&mut s),
+        Model::Inner(right) => inner(&mut s, if right { 1.0 } else { -1.0 }),
+        Model::Outer(right) => outer(&mut s, if right { 1.0 } else { -1.0 }),
+        Model::Locust => locust(&mut s, false, true),
+        Model::Flying => locust(&mut s, true, true),
+        Model::Trunk => trunk(&mut s),
+        Model::Head => head(&mut s),
+        Model::Crouch => hind(&mut s, false),
+        Model::Kick => hind(&mut s, true),
+        Model::Wing(right) => wing(&mut s, if right { 1.0 } else { -1.0 }),
+        Model::Coal | Model::Stone(_) | Model::Clot | Model::Ooze | Model::Tooth => {
+            return lump(m);
+        }
+        Model::Pipe => {
+            let shape = [vec2(0.0, 0.0), vec2(0.35, 0.0), vec2(1.0, 0.16), vec2(1.0, 0.95), vec2(1.18, 0.96), vec2(1.18, 1.0), vec2(0.80, 1.0), vec2(0.75, 0.90), vec2(0.0, 0.90)];
+            s.turn(Vec3::ZERO, &shape, (0.0, TAU), 14, true, 0.0, mat::BRASS);
+            // la bocca da cui suona
+            s.bx(vec3(0.0, 0.27, 0.88), vec3(0.52, 0.045, 0.16), 0.0, mat::DARK);
+        }
+        Model::Shred => {
+            let shape = [vec2(0.0, 0.0), vec2(0.8, 0.02), vec2(0.45, 0.35), vec2(0.5, 0.65), vec2(0.75, 0.95), vec2(0.0, 1.0)];
+            s.turn(Vec3::ZERO, &shape, (0.0, TAU), 6, true, 0.0, mat::MUSCLE);
+        }
+        Model::Heap => {
+            for k in 0..5 {
+                let a = k as f32 * 2.4;
+                let d = 0.26 * (k as f32).sqrt();
+                let at = vec3(a.cos() * d, 0.03 * (k % 3) as f32, a.sin() * d * 1.3);
+                let turn = Quat::from_rotation_y(0.5 * (k as f32 * 2.1).sin()) * Quat::from_rotation_x(0.25 * (k as f32 * 1.3).sin());
+                let t = Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(1.10 + 0.10 * (k % 4) as f32));
+                s.within(t, |s| locust(s, false, false));
+            }
+        }
+    }
+    s.done()
+}
+/// Il colore con cui lo mostra il banco (`banco.rs`), che non ha la pelle vera.
+#[cfg(test)]
+pub fn tone(m: Model) -> Vec3 {
+    match m {
+        Model::Coal => vec3(0.95, 0.42, 0.10),
+        Model::Stone(_) | Model::Tooth => vec3(0.52, 0.47, 0.42),
+        Model::Clot => vec3(0.70, 0.03, 0.05),
+        Model::Ooze => vec3(0.45, 0.85, 0.05),
+        Model::Pipe => vec3(0.85, 0.65, 0.25),
+        Model::Crow | Model::Inner(_) | Model::Outer(_) => vec3(0.10, 0.10, 0.13),
+        _ => vec3(0.50, 0.42, 0.12),
+    }
+}
+
+/// Un corpo tondo e irregolare di raggio uno: ognuno col suo materiale e le sue gobbe.
+fn lump(m: Model) -> Mesh {
+    use crate::sim::voxel::Grid;
+    let (skin, seed, wild) = match m {
+        Model::Coal => (mat::COAL, 1.0, 0.16),
+        Model::Stone(k) => (mat::ROCK, 3.0 + k as f32 * 2.7, 0.20),
+        Model::Tooth => (mat::ROCK, 5.0, 0.12),
+        Model::Clot => (mat::MUSCLE, 2.0, 0.26),
+        _ => (mat::BILE, 4.0, 0.06),
+    };
+    let shape = move |p: Vec3| -> (u8, f32) {
+        // facce tagliate: la roccia non è una palla
+        let q = p + Vec3::splat(seed);
+        let wave = (q.x * 4.1 + seed).sin() * (q.y * 3.7).cos() + 0.6 * (q.z * 6.3 + q.x * 2.0).sin();
+        let mut d = p.length() - 0.86 + wild * 0.45 * wave;
+        if matches!(m, Model::Coal | Model::Stone(_)) {
+            for k in 0..7 {
+                let a = k as f32 * 2.4 + seed;
+                let n = vec3(a.cos(), (a * 1.7).sin(), a.sin()).normalize();
+                d = d.max(p.dot(n) - 0.66 - 0.12 * (a * 3.1).sin());
+            }
+        }
+        if m == Model::Tooth {
+            // una scheggia: larga sotto, a punta sopra
+            let y = (p.y + 0.9) / 1.8;
+            d = (p.xz().length() - 0.85 * (1.0 - y).max(0.0).powf(0.7) + wild * 0.5 * wave) * 0.7;
+            d = d.max(-0.9 - p.y).max((p.x + p.z * 0.4).abs() - 0.62);
+        }
+        if m == Model::Ooze {
+            // una pozza densa: bolle di ogni misura che si fondono una nell'altra
+            for k in 0..9 {
+                let a = k as f32 * 2.4;
+                let c = vec3(a.cos(), 0.0, a.sin()) * (0.25 + 0.07 * k as f32) + Vec3::Y * (0.62 - 0.05 * k as f32);
+                let e = p.distance(c) - 0.16 - 0.10 * (a * 5.3).sin().abs();
+                let h = (0.5 + 0.5 * (d - e) / 0.16).clamp(0.0, 1.0);
+                d = d + (e - d) * h - 0.16 * h * (1.0 - h);
+            }
+        }
+        // nelle crepe del tizzone c'è ancora fuoco
+        let crack = m == Model::Coal && (wave * 2.0 + (q.y * 9.0).sin() * 0.5).abs() < 0.42;
+        // e il grumo ha le vene accese
+        let vein = m == Model::Clot && (wave + (q.y * 7.0 + q.x * 3.0).sin() * 0.6).abs() < 0.16;
+        (if crack { mat::EMBER } else if vein { mat::HEART } else { skin }, d)
+    };
+    let g = Grid::sculpt(Vec3::splat(-1.15), Vec3::splat(1.15), 0.095, shape);
+    super::mesh::forged(&g, &|p| shape(p).1).unwrap()
+}
+
+/// Un corvo e una Locusta in mano: gli stessi pezzi, messi in un'altra lista.
+pub fn perched(to: &mut Vec<(Model, Transform)>, root: Transform, w: Wings) {
+    let mut f = Flock::default();
+    f.crow(root, w);
+    to.append(&mut f.list);
+}
+pub fn settled(to: &mut Vec<(Model, Transform)>, root: Transform, p: Poise) {
+    let mut f = Flock::default();
+    f.locust(root, p);
+    to.append(&mut f.list);
 }
 
 /// Dove si attaccano le ali, nel sistema del corvo: spalla, e gomito visto dalla spalla.
@@ -364,10 +469,11 @@ impl Flock {
 
 pub fn show(mut cmd: Commands, mut flock: ResMut<Flock>, mats: Res<Mats>, mut all: Query<(&mut Transform, &mut Visibility), With<Beast>>) {
     let flock = &mut *flock;
-    let mut used: HashMap<Model, usize> = HashMap::new();
-    for (m, t) in flock.list.drain(..) {
-        let k = used.entry(m).or_default();
-        let pool = flock.pool.entry(m).or_default();
+    let mut used: HashMap<(Model, bool), usize> = HashMap::new();
+    let all_of = flock.list.drain(..).map(|a| (a, false)).chain(flock.near.drain(..).map(|a| (a, true)));
+    for ((m, t), mine) in all_of {
+        let k = used.entry((m, mine)).or_default();
+        let pool = flock.pool.entry((m, mine)).or_default();
         match pool.get(*k) {
             Some(e) => {
                 if let Ok((mut q, mut v)) = all.get_mut(*e) {
@@ -376,7 +482,7 @@ pub fn show(mut cmd: Commands, mut flock: ResMut<Flock>, mats: Res<Mats>, mut al
                 }
             }
             None => {
-                let look = (Mesh3d(flock.mesh[&m].clone()), MeshMaterial3d(mats.0.clone()), MeshTag::new(style::ANGEL));
+                let look = (Mesh3d(flock.mesh[&m].clone()), MeshMaterial3d(mats.0.clone()), MeshTag::new(if mine { style::OWN } else { style::ANGEL }));
                 pool.push(cmd.spawn((Beast, look, NotShadowCaster, t, Visibility::Inherited)).id());
             }
         }

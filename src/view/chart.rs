@@ -1,16 +1,17 @@
 //! La pianta della zona: il disegno di fondo, e dove stanno le cose che servono. La usano il tavolo del deposito, la
 //! mappa in partita e la bussola.
 use super::icons::Icon;
-use super::ui::{ALARM, BONE, COLD, GRACE, SKY, Sign};
-use crate::sim::arms::{SPARE_DRUM, SPARE_TANK};
+use super::ui::{ALARM, BONE, COLD, GRACE, LAMP, SKY, Sign};
 use crate::sim::boon::SCOUT;
+use crate::sim::town::Help;
 use crate::sim::flora::Kind;
 use crate::sim::meadow::Crop;
 use crate::sim::scape::{Biome, Plan};
 use crate::sim::shift::Zone;
 use crate::sim::voxel::mat;
 use crate::sim::gloom::depth;
-use crate::sim::{ARENA, World as Sim, nest::Nest};
+use crate::sim::quest::{Goal, State};
+use crate::sim::{ARENA, World as Sim, nest::{Kind as Lair, Nest}};
 use bevy::prelude::*;
 
 /// Lato dell'immagine in pixel.
@@ -57,13 +58,33 @@ pub fn places(sim: &Sim) -> Vec<Place> {
             at: n.at,
             icon: n.kind.icon(),
             name: nest_name(n),
-            color: if n.pure.is_some() { GRACE } else { FOUL },
+            color: match n.pure {
+                Some(_) => GRACE,
+                None if matches!(s.quest.goal, Goal::Purge | Goal::Mother) && n.kind == Lair::Womb || s.quest.goal == Goal::Close => LAMP,
+                None => FOUL,
+            },
             near: n.reach,
             drawn: false,
             done: n.pure.is_some(),
             seen: f32::MAX,
         })
         .collect();
+    // dentro un nido, le tre gole vive più vicine: si vedono anche attraverso i muri
+    let me = sim.players[0].pos;
+    for n in sim.nests.iter().filter(|n| n.pure.is_none() && n.awake && n.inside(me) > -12.0) {
+        let mut near: Vec<Vec3> = n.throats.iter().filter(|t| t.alive).map(|t| t.center()).collect();
+        near.sort_by(|a, b| a.distance(me).total_cmp(&b.distance(me)));
+        out.extend(near.into_iter().take(3).map(|at| Place {
+            at,
+            icon: Icon::Site,
+            name: "Throat".into(),
+            color: FOUL,
+            near: 4.0,
+            drawn: true,
+            done: false,
+            seen: f32::MAX,
+        }));
+    }
     if let Some(h) = &sim.soil.hulk {
         out.push(Place {
             at: h.point(0.0, 34.0, 0.0),
@@ -79,21 +100,32 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     out.push(Place {
         at: sim.soil.on(vec3(s.zone.lift.x, 0.0, s.zone.lift.y)),
         icon: Icon::Lift,
-        name: "Montacarichi".into(),
+        name: "Lift".into(),
         color: SKY,
         near: 5.0,
         drawn: false,
         done: false,
         seen: f32::MAX,
     });
+    // l'obiettivo: il faro, o le gabbie
+    out.extend(s.quest.posts.iter().map(|q| Place {
+        at: q.at,
+        icon: goal_icon(s.quest.goal),
+        name: q.work.map_or(s.quest.goal.post(), |w| w.name()).into(),
+        color: if q.over() { COLD } else { LAMP },
+        near: 5.0,
+        drawn: true,
+        done: q.over(),
+        seen: if q.over() { 0.0 } else { f32::MAX },
+    }));
     let scouted = |p: Vec2| s.scouted.iter().any(|q| q.distance(p) < SCOUT);
     // a corto di colpi le casse si vedono da più lontano
     let kit = &sim.players[0].kit;
-    let short = kit.spare_tank * 3 < SPARE_TANK || kit.spare_drum * 3 < SPARE_DRUM;
+    let short = kit.spare_tank * 3 < kit.most().0 || kit.spare_drum * 3 < kit.most().1;
     out.extend(sim.boxes.iter().filter(|b| !b.open).map(|b| Place {
         at: b.at,
         icon: if b.station { Icon::Drop } else { Icon::Crate },
-        name: if b.station { "Stazione" } else { "Cassa di colpi" }.into(),
+        name: if b.station { "Station" } else { "Ammo crate" }.into(),
         color: BONE,
         near: 2.5,
         drawn: scouted(vec2(b.at.x, b.at.z)),
@@ -108,7 +140,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     out.extend(sim.station.coming.map(|(at, _)| Place {
         at,
         icon: Icon::Drop,
-        name: "Sta cadendo".into(),
+        name: "Coming down".into(),
         color: ALARM,
         near: 0.0,
         drawn: false,
@@ -119,7 +151,7 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     out.extend(s.bands.iter().filter(|b| scouted(b.at)).map(|b| Place {
         at: sim.soil.on(vec3(b.at.x, 0.0, b.at.y)),
         icon: Icon::Flayed,
-        name: "Branco".into(),
+        name: "Pack".into(),
         color: ALARM,
         near: 0.0,
         drawn: true,
@@ -127,7 +159,34 @@ pub fn places(sim: &Sim) -> Vec<Place> {
         seen: 0.0,
     }));
     // i posti tra un nido e l'altro: tutti sulla mappa, sulla bussola solo quando si è in zona
-    out.extend(s.zone.yards.iter().zip(&s.seen).map(|(y, been)| Place {
+    // (dove c'è l'obiettivo basta il suo segno)
+    // la gabbia delle colombe si vede quando si è in zona
+    out.extend(s.cote.iter().filter(|c| !c.open).map(|c| Place {
+        at: c.at,
+        icon: Icon::Spare,
+        name: "Caged Eye".into(),
+        color: BONE,
+        near: 2.5,
+        drawn: scouted(c.at.xz()),
+        done: false,
+        seen: 110.0,
+    }));
+    out.extend(s.town.iter().filter(|h| !h.gone).map(|h| Place {
+        at: h.at,
+        icon: match h.help {
+            Help::Shop => Icon::Crate,
+            Help::Cellar => Icon::Lift,
+            Help::Bell => Icon::Bell,
+        },
+        name: h.name().into(),
+        color: if h.rest > 0.0 { COLD } else { LAMP },
+        near: 2.5,
+        drawn: true,
+        done: false,
+        seen: 70.0,
+    }));
+    let taken = |p: Vec2| s.quest.posts.iter().any(|q| !q.over() && q.at.xz().distance(p) < 14.0);
+    out.extend(s.zone.yards.iter().zip(&s.seen).filter(|(y, _)| !taken(y.0)).map(|(y, been)| Place {
         at: sim.soil.on(vec3(y.0.x, 0.0, y.0.y)),
         icon: if *been { Icon::Check } else { Icon::Site },
         name: y.2.short().into(),
@@ -139,10 +198,19 @@ pub fn places(sim: &Sim) -> Vec<Place> {
     }));
     out
 }
+pub fn goal_icon(g: Goal) -> Icon {
+    match g {
+        Goal::Purge | Goal::Close | Goal::Mother => Lair::Womb.icon(),
+        Goal::Hold | Goal::Belfry | Goal::Raze | Goal::Raid | Goal::Plant | Goal::Ashes => Icon::Site,
+        Goal::Souls => Icon::Spare,
+        Goal::Hunt => Icon::Beast,
+    }
+}
 /// Ciò che una zona non ancora costruita fa già vedere.
 pub fn plan(z: &Zone) -> Vec<(Vec2, Icon, Color)> {
-    let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), FOUL));
-    nests.chain(z.route.first().map(|p| (*p, Icon::Beast, FOUL))).chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
+    let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), if z.goal() == Goal::Purge && n.kind == Lair::Womb { LAMP } else { FOUL }));
+    let posts = z.stations().into_iter().map(|k| (z.yards[k].0, goal_icon(z.goal()), LAMP));
+    nests.chain(posts).chain(z.route.first().map(|p| (*p, Icon::Beast, FOUL))).chain([(z.lift, Icon::Lift, SKY), (z.land, Icon::Me, BONE)]).collect()
 }
 
 fn hash(x: i32, y: i32) -> f32 {
@@ -232,14 +300,11 @@ pub fn draw(z: &Zone) -> Vec<u8> {
     let n = SIDE as i32;
     let metre = 2.0 * ARENA / n as f32;
     let mut px = vec![Vec3::ZERO; (n * n) as usize];
-    let ground = match z.biome {
-        Biome::Wood => vec3(33.0, 34.0, 28.0),
-        _ => vec3(36.0, 42.0, 32.0),
-    };
     let land = z.plan();
     for y in 0..n {
         for x in 0..n {
             let p = (vec2(x as f32, y as f32) + 0.5) * metre - ARENA;
+            let ground = vec3(36.0, 42.0, 32.0).lerp(vec3(26.0, 31.0, 24.0), z.cover.wood(p));
             let mut c = ground * (0.92 + 0.16 * hash(x, y));
             // un riquadro ogni ottanta metri
             let g = ((p / 80.0 + 0.5).fract_gl() - 0.5).abs() * 80.0;

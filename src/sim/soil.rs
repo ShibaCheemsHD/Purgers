@@ -11,7 +11,7 @@ use std::f32::consts::PI;
 
 /// Passo della griglia in metri, e metà lato della zona che può avere dislivelli. Fuori è piatto.
 pub const GRAIN: f32 = 0.5;
-pub const HALF: f32 = 576.0;
+pub const HALF: f32 = 768.0;
 pub const NODES: usize = (HALF * 2.0 / GRAIN) as usize + 1;
 /// Quota più bassa e altezza totale che la scheda video sa leggere: gli stessi numeri stanno in skin.wesl.
 pub const SPAN: (f32, f32) = (-64.0, 128.0);
@@ -638,11 +638,15 @@ impl Soil {
     }
     /// Terreno quasi piano entro `r`: sale o scende al massimo di quattro centimetri per metro.
     pub fn even(&self, p: Vec3, r: f32) -> bool {
+        self.level(p, r, 0.04)
+    }
+    /// Lo stesso, tollerando `by` metri di dislivello per ogni metro di raggio.
+    pub fn level(&self, p: Vec3, r: f32, by: f32) -> bool {
         let mid = self.at(p);
         self.high.is_empty() && self.hulk.is_none()
             || (0..17).all(|k| {
                 let a = k as f32 * 2.4;
-                (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < 0.04 * r
+                (self.at(p + vec3(a.cos(), 0.0, a.sin()) * r * (k as f32 / 16.0).sqrt()) - mid).abs() < by * r
             })
     }
 

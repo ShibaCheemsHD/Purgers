@@ -9,8 +9,14 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::Mutex;
 
+static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
+/// Tutto ciò che è già stato scolpito qui e nei posti: vale per ogni zona.
+pub fn common() -> Vec<Grid> {
+    let mut all: Vec<Grid> = DONE.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|d| d.values().cloned()).collect();
+    all.extend(super::outpost::all());
+    all
+}
 fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
-    static DONE: Mutex<Option<HashMap<(&'static str, u32), Grid>>> = Mutex::new(None);
     let open = || DONE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(g) = open().get_or_insert_default().get(&(name, seed)) {
         return g.clone();
@@ -22,6 +28,13 @@ fn kept(name: &'static str, seed: u32, make: impl FnOnce() -> Grid) -> Grid {
 
 /// Scolpisce in parallelo le forme, così il campo prova nasce prima.
 pub fn warm(lids: Vec<Lid>) {
+    warm_on(std::thread::available_parallelism().map_or(2, |n| n.get()), lids);
+}
+/// Le forme uguali per ogni zona, mentre si guarda il menu: solo qualche processore, gli altri disegnano.
+pub fn early(work: usize) {
+    warm_on(work, vec![]);
+}
+fn warm_on(work: usize, lids: Vec<Lid>) {
     let jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![
         Box::new(super::supply::warm),
         Box::new(|| _ = great_skull()),
@@ -42,7 +55,6 @@ pub fn warm(lids: Vec<Lid>) {
         Box::new(|| (0..3).for_each(|k| _ = veil(k))),
     ];
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let work = std::thread::available_parallelism().map_or(2, |n| n.get());
     std::thread::scope(|s| {
         for _ in 0..work {
             s.spawn(|| {

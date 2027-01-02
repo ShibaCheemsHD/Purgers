@@ -38,6 +38,23 @@ struct Finish {
 // com'erano i quadretti nel fotogramma prima: rgb colore, w gradino di chiarezza + 100, o 1 se era tratto,
 // o FINE dove l'immagine non è a quadretti
 @group(0) @binding(3) var past: texture_2d<f32>;
+// I conti che valgono per più punti si fanno prima, una volta sola, su immagini piccole (vedi `last.rs`).
+// `one` è l'unica che serve a chi le prepara: la distanza dei quadretti grandi a `small_blocks`, l'immagine a metà a `rays`
+@group(1) @binding(0) var one: texture_2d<f32>;
+// quadretti grandi e piccoli: colore e bordo; da ricordare; quanto è lontano ciò che si è preso, e la cosa più vicina
+@group(1) @binding(1) var big_color: texture_2d<f32>;
+@group(1) @binding(2) var big_keep: texture_2d<f32>;
+@group(1) @binding(3) var big_away: texture_2d<f32>;
+@group(1) @binding(4) var small_color: texture_2d<f32>;
+@group(1) @binding(5) var small_keep: texture_2d<f32>;
+@group(1) @binding(6) var small_away: texture_2d<f32>;
+// un punto ogni due per lato: l'alfa dell'immagine, e quanto cielo acceso c'è verso il sole
+@group(1) @binding(7) var half_far: texture_2d<f32>;
+@group(1) @binding(8) var half_rays: texture_2d<f32>;
+@group(1) @binding(9) var smooth_: sampler;
+// la distanza esatta (rovesciata: 1 addosso, 0 lontanissimo), che nell'alfa è troppo grossolana per un bullone
+@if(QUATTRO) @group(1) @binding(10) var exact4: texture_depth_multisampled_2d;
+@if(!QUATTRO) @group(1) @binding(10) var exact1: texture_depth_2d;
 
 // Distanza dalla telecamera; negativa dove non si sa (materiali senza la nostra tabella).
 fn far(uv: vec2<f32>) -> f32 {
@@ -113,6 +130,9 @@ fn mirror(uv: vec2<f32>, d: f32) -> vec4<f32> {
     return vec4<f32>(got, found * wet * fresnel * fin.wet.x);
 }
 
+// Un lume a un palmo dal metallo dà un numero che l'immagine non sa tenere: diventa infinito, e il bagliore ne fa un
+// quadrato di tinta piena grande mezzo schermo. Qui entra solo ciò che è un numero vero.
+fn sane(c: vec4<f32>) -> vec4<f32> { return vec4<f32>(min(max(c.rgb, vec3<f32>(0.0)), vec3<f32>(600.0)), c.a); }
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Il tratto di `ink.wesl` si riconosce da qui: nell'alfa porta questo in più.
 const INK: f32 = 4096.0;
@@ -160,7 +180,7 @@ fn nearest(at: vec2<f32>, k: i32) -> f32 {
 fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     let size = vec2<i32>(textureDimensions(img));
     let base = vec2<i32>(at) / k * k;
-    let old = textureLoad(past, min(base, size - 1), 0);
+    let old = sane(textureLoad(past, min(base, size - 1), 0));
     // dopo uno stacco (un salto della camera) il ricordo è di un altro posto
     let cut = fin.cell.w > 0.5;
     let had_ink = old.w == 1.0 && !cut;
@@ -177,7 +197,7 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
     var same = vec4<f32>(0.0);
     let n = k * k;
     for (var j = 0; j < n; j++) {
-        let s = textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0);
+        let s = sane(textureLoad(img, min(base + vec2<i32>(j % k, j / k), size - 1), 0));
         let part = clamp((s.a - SKY) / (INK - SKY), 0.0, 1.0);
         let d = deep(s.a);
         // il bordo di una nuvola non è una sagoma
@@ -221,7 +241,20 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         if (all[j].w > 0.6) { rough = max(rough, apart(all[j].rgb, c)); }
     }
     // un salto di distanza è una sagoma e conta sempre; un colore solo se stacca davvero, o erba e fughe dei muri si impastano
-    let edge = select(smoothstep(0.022, 0.060, rough), 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
+    // con i pixel ridotti (parte decimale di `cell.x`) conta solo la sagoma
+    let paint = select(smoothstep(0.022, 0.060, rough), 0.0, fract(fin.cell.x) > 0.1);
+    var edge = select(paint, 1.0, ink > 0.02 || back > front * 1.06 + 0.10);
+    // e coi quadretti anche sui pezzi (`Pixels::Parts`) contano i bordi di ogni pezzo del modello
+    if (edge < 1.0 && fract(fin.cell.x) > 0.4 && rough > 0.012) {
+        edge = smoothstep(0.012, 0.030, rough) * seam(at, k);
+        // il filo nero fra un pezzo e l'altro è più sottile di un quadretto: a maggioranza sparirebbe, quindi vince lui
+        var dark = vec4<f32>(0.0);
+        for (var j = 0; j < n; j++) {
+            if (lum(all[j].rgb) < lum(mean) * 0.35) { dark += vec4<f32>(all[j].rgb, 1.0); }
+        }
+        let held = had && lum(old.rgb) < lum(mean) * 0.45;
+        if (edge > 0.0 && dark.w > most * select(0.26, 0.12, held)) { c = dark.rgb / dark.w; }
+    }
     // anche le sfumature d'aria, fumo e trame salgono a gradini, così i loro bordi cadono sulla griglia;
     // per cambiare gradino bisogna superarlo di un po'
     let l = max(lum(c), 0.0002);
@@ -237,6 +270,32 @@ fn chunk(at: vec2<f32>, k: i32) -> Chunk {
         next = min(age + 0.0625, 0.9375);
     }
     return Chunk(c * exp2(step / fin.cell.y) / l, own, vec4<f32>(c, step + 100.0 + next), edge);
+}
+
+fn exact_at(p: vec2<i32>) -> f32 {
+    @if(QUATTRO) { return textureLoad(exact4, p, 0); }
+    @if(!QUATTRO) { return textureLoad(exact1, p, 0); }
+}
+// Dove un pezzo del modello finisce sopra un altro, o la superficie fa uno spigolo: quanto il quadretto esce dal piano che
+// passa fra chi gli sta ai due lati, in parti della sua distanza. L'inverso della distanza su un piano cambia sempre di
+// passo uguale, quindi un muro o una strada di striscio non contano.
+fn seam(at: vec2<f32>, k: i32) -> f32 {
+    let size = vec2<i32>(textureDimensions(img)) - 1;
+    let mid = vec2<i32>(at) / k * k + k / 2;
+    let c = exact_at(min(mid, size));
+    // oltre 25 metri (il piano vicino sta a 5 centimetri)
+    if (c < 0.05 / 25.0) { return 0.0; }
+    var off = 0.0;
+    let r = k / 2 + 1;
+    var ways = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, -1));
+    for (var j = 0; j < 4; j++) {
+        let a = exact_at(clamp(mid + ways[j] * r, vec2<i32>(0), size));
+        let b = exact_at(clamp(mid - ways[j] * r, vec2<i32>(0), size));
+        off = max(off, abs((a + b) * 0.5 - c) / c);
+    }
+    // più è lontano, più il rilievo dev'essere grosso: a otto metri due centimetri, o le fughe dei mattoni si sgranano
+    let least = 0.0008 + 0.0003 * max(0.05 / c - 2.0, 0.0);
+    return smoothstep(least, least * 1.7, off) * smoothstep(0.05 / 25.0, 0.05 / 18.0, c);
 }
 
 const FINE: f32 = 0.25;
@@ -259,10 +318,10 @@ fn calm(uv: vec2<f32>, at: vec2<i32>, raw: vec4<f32>, away: f32) -> Calm {
     if (q.w <= 0.0 || any(old < vec2<f32>(0.0)) || any(old > vec2<f32>(size - 2))) { return Calm(now, now); }
     let i = vec2<i32>(floor(old));
     let f = fract(old);
-    let a = textureLoad(past, i, 0);
-    let b = textureLoad(past, i + vec2<i32>(1, 0), 0);
-    let c = textureLoad(past, i + vec2<i32>(0, 1), 0);
-    let d = textureLoad(past, i + vec2<i32>(1, 1), 0);
+    let a = sane(textureLoad(past, i, 0));
+    let b = sane(textureLoad(past, i + vec2<i32>(1, 0), 0));
+    let c = sane(textureLoad(past, i + vec2<i32>(0, 1), 0));
+    let d = sane(textureLoad(past, i + vec2<i32>(1, 1), 0));
     if (max(max(a.w, b.w), max(c.w, d.w)) != FINE) { return Calm(now, now); }
     var low = now;
     var high = now;
@@ -289,6 +348,11 @@ fn still(px: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(px), 
 // Angoli e piedi delle cose: quanto il punto sta in fondo rispetto a coppie di punti opposti. 1/distanza è dritta lungo un
 // piano, quindi un muro o una strada visti di striscio non si sporcano.
 fn solid(a: f32) -> f32 { return select(deep(a), 9999.0, a < -1.0); }
+// Quando si guarda lontano dal punto basta l'immagine a metà, che costa molto meno da leggere a salti.
+fn seen_at(uv: vec2<f32>, px: f32) -> f32 {
+    if (px > 8.0) { return textureSampleLevel(half_far, smp, uv, 0.0).r; }
+    return textureSampleLevel(img, smp, uv, 0.0).a;
+}
 fn nook(uv: vec2<f32>, d: f32) -> f32 {
     let size = vec2<f32>(textureDimensions(img));
     let one = 1.0 / d;
@@ -298,8 +362,8 @@ fn nook(uv: vec2<f32>, d: f32) -> f32 {
         let px = clamp(wide / d * size.y * 0.75, 1.5, size.y * 0.09);
         let t = f32(k) * 0.5236 + 0.26;
         let o = vec2<f32>(cos(t), sin(t)) * px / size;
-        let a = solid(textureSampleLevel(img, smp, uv + o, 0.0).a);
-        let b = solid(textureSampleLevel(img, smp, uv - o, 0.0).a);
+        let a = solid(seen_at(uv + o, px));
+        let b = solid(seen_at(uv - o, px));
         // chi sta molto più avanti è un'altra cosa, e non fa ombra qui
         let ka = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(a - d));
         let kb = 1.0 - smoothstep(wide * 1.5, wide * 3.5, abs(b - d));
@@ -309,7 +373,7 @@ fn nook(uv: vec2<f32>, d: f32) -> f32 {
     return clamp(sum / 6.0 * 1.7, 0.0, 1.0);
 }
 // Fasci di luce: quanto cielo acceso c'è fra qui e il sole.
-fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
+fn open_sky(uv: vec2<f32>, px: vec2<f32>) -> f32 {
     let s = fin.clip_from_world * vec4<f32>(fin.eye.xyz + fin.sun.xyz * 100.0, 1.0);
     if (s.w <= 0.0) { return 0.0; }
     let to = vec2<f32>(s.x / s.w * 0.5 + 0.5, 0.5 - s.y / s.w * 0.5);
@@ -324,18 +388,27 @@ fn shafts(uv: vec2<f32>, px: vec2<f32>) -> f32 {
         much += w;
         if (any(q < vec2<f32>(0.0)) || any(q > vec2<f32>(1.0))) { sum += w * 0.35; continue; }
         // solo il cielo aperto fa luce: i monti la fermano come tutto il resto
-        let a = textureSampleLevel(img, smp, q, 0.0).a;
+        let a = textureSampleLevel(one, smp, q, 0.0).r;
         sum += w * step(SKY - 2.0, a) * step(a, SKY + 3.0);
     }
-    let ray = ray_of(uv);
-    let side = max(dot(ray, fin.sun.xyz), 0.0);
-    return pow(sum / much, 1.6) * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
+    return pow(sum / much, 1.6);
 }
-fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
+fn shafts(uv: vec2<f32>, ray: vec3<f32>) -> f32 {
+    let side = max(dot(ray, fin.sun.xyz), 0.0);
+    return textureSampleLevel(half_rays, smooth_, uv, 0.0).r * (0.75 * pow(side, 5.0) + 0.45 * pow(side, 24.0));
+}
+// Metri oltre la linea del buio: la stessa formula di `gloom.rs`.
+fn gloom(p: vec2<f32>) -> f32 {
+    let a = abs(p) / 768.0;
+    let b = a * a * a * a;
+    let r = pow(dot(b, b), 0.125) * 768.0;
+    return r - 698.0 + 5.0 * sin(p.x * 0.031 + 1.0) + 5.0 * sin(p.y * 0.027 + 2.0) + 3.0 * sin((p.x - p.y) * 0.06);
+}
+fn studio(c0: vec3<f32>, uv: vec2<f32>, a: f32, d: f32) -> vec3<f32> {
     var c = c0;
     let ray = ray_of(uv);
     let sky = d > 700.0;
-    let smoke = textureSampleLevel(img, smp, uv, 0.0).a < -1.0;
+    let smoke = a < -1.0;
     let at = fin.eye.xyz + ray * d;
     let air = 1.0 - exp(-pow(veiled(d) * 0.020, 2.0));
     if (!sky) {
@@ -367,7 +440,8 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             let l = lum(c);
             // il rosso della carne e l'oro restano: marcisce ciò che era vivo e verde, e il resto si spegne
             let red = smoothstep(0.35, 0.75, (c.r - max(c.g, c.b)) / max(c.r, 0.001));
-            let rot = mix(vec3<f32>(l), c, 0.22) * vec3<f32>(0.80, 0.66, 0.68);
+            // appassito, non grigio: senza tinta l'erba sembrava un difetto dell'immagine
+            let rot = mix(vec3<f32>(l), c, 0.34) * vec3<f32>(1.02, 0.70, 0.45);
             c = mix(c, rot, ill * 0.92 * (1.0 - red) * (1.0 - smoothstep(0.9, 2.0, l)));
             // la terra guasta è già scura di suo: nell'ombra del sole si alza, o attorno ai nidi non si legge più chi arriva
             c *= 1.0 + 1.1 * ill * (1.0 - smoothstep(0.01, 0.40, max(c.r, max(c.g, c.b))));
@@ -400,13 +474,15 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, px: vec2<f32>, d: f32) -> vec3<f32> {
             let mist = mix(cold, fin.haze.rgb * mix(vec3<f32>(1.0), fin.gold.rgb * 1.25, 0.6), smoothstep(0.35, 0.98, side));
             let low = exp(-max(at.y + 1.0, 0.0) / 11.0);
             let far = 1.0 - exp(-max(d - 45.0, 0.0) / 380.0);
-            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.34) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z;
+            // sopra il muro d'ombra al confine la foschia farebbe una fascia grigia: il muro non dice a che distanza sta
+            let wall = smoothstep(-6.0, 14.0, gloom(at.xz)) * exp(-pow(min(gloom(fin.eye.xz), 0.0) / 230.0, 2.0));
+            let k = clamp(far * mix(0.25, 1.0, low), 0.0, 0.34) * mix(1.0, 0.45, smoothstep(10.0, 34.0, fin.eye.y - at.y)) * mix(1.0, 0.72, smoothstep(0.75, 1.0, side)) * fin.art.z * (1.0 - wall);
             c = mix(c, mist * 0.92, k);
         }
     }
     if (fin.art.y > 0.0) {
         // guardando in giù dall'alto non c'è polvere fra l'occhio e la terra
-        let glow = shafts(uv, px) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
+        let glow = shafts(uv, ray) * fin.art.y * smoothstep(-0.30, -0.04, ray.y);
         c += fin.gold.rgb * vec3<f32>(1.0, 0.82, 0.55) * glow * 0.55 * select(mix(0.12, 1.0, smoothstep(4.0, 60.0, d)), 0.0, sky || smoke);
     }
     return c;
@@ -417,29 +493,80 @@ struct Out {
     @location(1) keep: vec4<f32>,
 }
 
+// Il quadretto già pronto in cui cade un punto.
+fn block(at: vec2<i32>, big: i32, side: i32) -> Chunk {
+    if (side == big) {
+        let c = textureLoad(big_color, at / big, 0);
+        return Chunk(c.rgb, textureLoad(big_away, at / big, 0).r, textureLoad(big_keep, at / big, 0), c.a);
+    }
+    let c = textureLoad(small_color, at / side, 0);
+    return Chunk(c.rgb, textureLoad(small_away, at / side, 0).r, textureLoad(small_keep, at / side, 0), c.a);
+}
+struct Block {
+    @location(0) color: vec4<f32>,
+    @location(1) keep: vec4<f32>,
+    @location(2) away: vec4<f32>,
+}
+// Un punto per ogni quadretto grande: fino a 16 metri si vedono quelli.
+@fragment
+fn big_blocks(in: FullscreenVertexOutput) -> Block {
+    let k = i32(fin.cell.x);
+    let at = floor(in.position.xy) * f32(k) + 0.5;
+    let away = nearest(at, k);
+    if (away > 16.0) { return Block(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(away, away, 0.0, 0.0)); }
+    let c = chunk(at, k);
+    return Block(vec4<f32>(c.color, c.edge), c.keep, vec4<f32>(c.away, away, 0.0, 0.0));
+}
+// E uno per ogni quadretto piccolo, solo dove servono: da 16 a 60 metri.
+@fragment
+fn small_blocks(in: FullscreenVertexOutput) -> Block {
+    let big = i32(fin.cell.x);
+    let k = max(big - 1, 1);
+    let at = vec2<i32>(in.position.xy) * k;
+    let last = vec2<i32>(textureDimensions(one)) - 1;
+    var on = false;
+    for (var j = 0; j < 4; j++) {
+        let away = textureLoad(one, min((at + vec2<i32>(j % 2, j / 2) * (k - 1)) / big, last), 0).g;
+        on = on || (away > 16.0 && away < 60.0);
+    }
+    if (!on) { return Block(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }
+    let c = chunk(vec2<f32>(at) + 0.5, k);
+    return Block(vec4<f32>(c.color, c.edge), c.keep, vec4<f32>(c.away, 0.0, 0.0, 0.0));
+}
+@fragment
+fn halve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(img));
+    return vec4<f32>(textureLoad(img, min(vec2<i32>(in.position.xy) * 2, size - 1), 0).a, 0.0, 0.0, 0.0);
+}
+@fragment
+fn rays(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(open_sky(in.uv, in.position.xy), 0.0, 0.0, 0.0);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> Out {
     let size = vec2<f32>(textureDimensions(img));
-    let raw = textureSampleLevel(img, smp, in.uv, 0.0);
+    let raw = sane(textureSampleLevel(img, smp, in.uv, 0.0));
     var c = raw.rgb;
     var keep = vec4<f32>(0.0);
     var dist = deep(raw.a);
     if (fin.cell.x > 0.5) {
         // vicino i bordi sono a quadretti grossi, poi più piccoli, poi niente: una cosa lontana è fatta di pochi quadretti e si perde
         let big = i32(fin.cell.x);
-        let away = nearest(in.position.xy, big);
+        let at = vec2<i32>(in.position.xy);
+        let away = textureLoad(big_away, at / big, 0).g;
         let side = select(big, max(big - 1, 1), away > 16.0);
         let lost = smoothstep(30.0, 60.0, away);
         var fine = min(raw.rgb, vec3<f32>(8.0));
         if (lost < 1.0) {
-            let k = chunk(in.position.xy, side);
+            let k = block(at, big, side);
             // il quadretto si vede solo dove passa un bordo: la trama delle superfici resta fine
             c = mix(fine, k.color, k.edge);
             keep = k.keep;
             // dentro una superficie si vede il punto vero, e vale la sua distanza
             dist = select(dist, k.away, k.edge > 0.5);
         } else {
-            let still = calm(in.uv, vec2<i32>(in.position.xy), raw, away);
+            let still = calm(in.uv, at, raw, away);
             fine = still.shown;
             keep = vec4<f32>(still.kept, FINE);
         }
@@ -452,7 +579,7 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
         let flat_u = floor(u) + smoothstep(0.5 - e, 0.5 + e, fract(u));
         c = mix(c, fine * exp2(flat_u / fin.cell.y) / l, lost);
     }
-    if (dot(fin.art + fin.air.xyxy, vec4<f32>(1.0)) > 0.0) { c = studio(c, in.uv, in.position.xy, dist); }
+    if (dot(fin.art + fin.air.xyxy, vec4<f32>(1.0)) > 0.0) { c = studio(c, in.uv, raw.a, dist); }
     if (fin.wet.x > 0.0 && raw.a > 2.0 && raw.a < 80.0) {
         let m = mirror(in.uv, raw.a - 2.0);
         c = mix(c, m.rgb, m.a);
@@ -500,5 +627,5 @@ fn fragment(in: FullscreenVertexOutput) -> Out {
     let q = in.uv - 0.5;
     c *= 1.0 - fin.dial.y * smoothstep(0.18, 0.62, dot(q, q) * 1.6);
     c *= 1.0 + (hash(in.uv * size) - 0.5) * fin.dial.z;
-    return Out(vec4<f32>(c, 1.0), keep);
+    return Out(sane(vec4<f32>(c, 1.0)), sane(keep));
 }

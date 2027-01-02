@@ -1005,8 +1005,8 @@ pub fn plot(soil: &Soil, raw: impl Fn(Vec3) -> f32, zone: usize) -> Option<Mesh>
             return (p, 0.0, 0.0, 0.0);
         }
         let flesh = raw(p) * wall;
-        let (r, f) = (crag(p), sinew(p));
-        let deep = r + (f - r) * flesh;
+        let r = crag(p);
+        let deep = if flesh > 0.0 { r + (sinew(p) - r) * flesh } else { r };
         (p - soil.bare_normal(p) * deep * wall, wall, flesh, deep)
     };
     let from = corner_of(zone);
@@ -1093,7 +1093,7 @@ const LAP: f32 = 0.1;
 pub fn cave(soil: &Soil, raw: impl Fn(Vec3) -> f32, key: IVec3, fine: bool) -> Option<Mesh> {
     let s = soil.vault.shell(key)?;
     let mut b = Buf::default();
-    let mut ids: std::collections::HashMap<[i32; 3], u32> = Default::default();
+    let mut ids: bevy::platform::collections::HashMap<[i32; 3], u32> = Default::default();
     // al pavimento non si toglie niente: ci si cammina. E sull'orlo tutto torna dove la superficie finisce
     let deep = |p: Vec3, n: Vec3| {
         let wall = ((0.80 - n.y) / 0.35).clamp(0.0, 1.0);
@@ -1325,7 +1325,7 @@ impl Buf {
         if v.iter().all(|v| *v <= 0.0) {
             return;
         }
-        let mut cuts: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let mut cuts: bevy::platform::collections::HashMap<(u32, u32), u32> = Default::default();
         let old = std::mem::take(&mut self.idx);
         for t in old.chunks_exact(3) {
             let out = [0, 1, 2].map(|k| v[t[k] as usize] > 0.0);
@@ -1458,15 +1458,27 @@ pub struct Shape {
     busy: Vec<(usize, u32, Task<Vec<Fresh>>)>,
     /// Quando.
     time: f32,
+    /// Quando l'ho visto la prima volta.
+    born: f32,
     /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
     joined: bool,
 }
 impl Shape {
+    /// La superficie è quella di `g`, e non c'è altro lavoro in giro.
+    pub fn still(&self, g: &Grid) -> bool {
+        let same = self.grid.dims == g.dims && g.rev == self.grid.rev && g.soot == self.grid.soot;
+        same && self.busy.is_empty() && !self.wait.contains(&true)
+    }
     pub fn home(&self) -> Vec3 {
         self.grid.home
     }
     pub fn size(&self) -> f32 {
         self.grid.size
+    }
+    /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
+    pub fn unborn(&self, time: f32) -> bool {
+        // le schegge no: se mancano un istante non se ne accorge nessuno
+        self.grid.count > 200 && !self.busy.is_empty() && (time - self.born).abs() < LABOR
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
@@ -1484,14 +1496,23 @@ pub struct Fresh {
     /// Pezzo mai toccato: lo stampo da cui esce. Senza mesh, vale quella già fatta per un gemello.
     pub twin: Option<usize>,
     pub copy: bool,
+    /// Le stesse, già passate alla scheda video.
+    pub coat: Option<super::thin::Coat>,
+}
+impl Fresh {
+    /// Passa le superfici alla scheda video.
+    pub fn take(&mut self, meshes: &mut Assets<Mesh>) -> Option<super::thin::Coat> {
+        let mut all = std::iter::once(Some(self.mesh.take()?)).chain(std::mem::take(&mut self.less));
+        Some(super::thin::Coat(std::array::from_fn(|_| all.next().flatten().map(|m| meshes.add(m)))))
+    }
 }
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
 /// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
 const BULKY: usize = 1500;
-/// Lo stesso per chi ha la veste, che costa molto di più per cubetto.
-const DRESSY: usize = 200;
+/// Quanto si aspetta la superficie intera di un pezzo appena staccato: un teschio gigante sono decine di blocchi.
+const LABOR: f32 = 2.0;
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne
 /// quelli grossi: ciò da cui si staccano cambia anche lui in sottofondo, e fino ad allora si vede ancora intero.
 pub fn refresh<'a>(
@@ -1506,13 +1527,10 @@ pub fn refresh<'a>(
     let mut jobs = vec![];
     let mut suits = vec![];
     let mut relics = vec![];
+    let begun = std::time::Instant::now();
     for b in bodies {
         let g = &b.grid;
-        let still = |o: &Shape| {
-            let same = o.grid.dims == g.dims && g.rev == o.grid.rev && g.soot == o.grid.soot;
-            same && o.busy.is_empty() && !o.wait.contains(&true)
-        };
-        if seen.get(&b.id).is_some_and(still) {
+        if seen.get(&b.id).is_some_and(|o| o.still(g)) {
             continue;
         }
         let list = blocks(g);
@@ -1523,6 +1541,7 @@ pub fn refresh<'a>(
             turn: vec![],
             busy: vec![],
             time,
+            born: time,
             joined: false,
         });
         if fresh {
@@ -1536,7 +1555,7 @@ pub fn refresh<'a>(
                 mesh: None,
                 less: default(),
                 twin: None,
-                copy: false,
+                copy: false, coat: None
             }));
             if o.grid.dims != g.dims {
                 (o.grid, o.time) = (Arc::new(g.clone()), time);
@@ -1574,7 +1593,7 @@ pub fn refresh<'a>(
                 mesh: None,
                 less: default(),
                 twin,
-                copy: true,
+                copy: true, coat: None
             }));
             continue;
         }
@@ -1587,9 +1606,9 @@ pub fn refresh<'a>(
         if let Some(who) = super::dress::suited(g) {
             let id = b.id;
             let new = move |v: Vec<(usize, Option<Mesh>, Less)>, twin| -> Vec<Fresh> {
-                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false }).collect()
+                v.into_iter().map(|(block, mesh, less)| Fresh { id, block, glass: false, mesh, less, twin, copy: false, coat: None }).collect()
             };
-            if fresh && time > 0.0 && twin.is_none() && g.count > DRESSY {
+            if fresh && time > 0.0 && twin.is_none() {
                 o.wait.fill(false);
                 let (g, all) = (o.grid.clone(), vec![true; list.len()]);
                 let task = async move { new(super::dress::wear(&g, who, Some(&all)), None) };
@@ -1618,14 +1637,20 @@ pub fn refresh<'a>(
                 let less = mesh.as_ref().filter(|_| !glass).map_or(default(), |m| thin(m, g.size));
                 // compatte da subito: quelle di una zona intera aspettano tutte insieme in memoria
                 let (mesh, less) = (mesh.map(pressed), less.map(|m| m.map(pressed)));
-                Fresh { id, block: k, glass, mesh, less, twin, copy: false }
+                Fresh { id, block: k, glass, mesh, less, twin, copy: false, coat: None }
             };
             if !fresh || time > 0.0 && twin.is_none() && g.count > BULKY {
                 if g.burning() && o.busy.len() >= PACE || o.busy.iter().any(|x| x.0 == k) {
                     continue;
                 }
                 let g = o.grid.clone();
-                let task = async move { (0..kinds).map(|n| make(&g, n == 1)).collect() };
+                let task = async move {
+                    let late = super::prova::lazy();
+                    if late > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(late));
+                    }
+                    (0..kinds).map(|n| make(&g, n == 1)).collect()
+                };
                 let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(task);
                 o.busy.push((k, o.turn[k] + 1, task));
             } else {
@@ -1635,6 +1660,11 @@ pub fn refresh<'a>(
             o.turn[k] += 1;
         }
     }
+    let mut names: Vec<String> = suits.iter().map(|(g, who, ..)| format!("{:?} {}", who.0, g.count)).collect();
+    names.extend(relics.iter().map(|r| format!("reliquia {:?}", r.1)));
+    let mut plain: Vec<_> = jobs.iter().map(|j| (j.0.count, j.0.dims, j.0.twin().is_some())).collect();
+    plain.dedup();
+    names.extend(plain.into_iter().filter(|p| p.0 > 200).map(|p| format!("{} cubi {} stampo {}", p.0, p.1, p.2)));
     out.extend(
         pool.scope(|s| {
             for (g, who, new, twin) in suits {
@@ -1656,8 +1686,8 @@ pub fn refresh<'a>(
             for (id, r, size, twin, n) in relics {
                 s.spawn(async move {
                     let (mesh, less) = super::relic::ready(r, size).clone();
-                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false });
-                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false }).chain(none).collect::<Vec<_>>()
+                    let none = (1..n).map(move |block| Fresh { id, block, glass: false, mesh: None, less: default(), twin, copy: false, coat: None });
+                    std::iter::once(Fresh { id, block: 0, glass: false, mesh, less, twin, copy: false, coat: None }).chain(none).collect::<Vec<_>>()
                 });
             }
         })
@@ -1669,6 +1699,11 @@ pub fn refresh<'a>(
             s.spawn(async move { make(g, glass) });
         }
     }));
+    // in gioco non deve succedere: chi si vede la prima volta va preparato dal caricamento
+    let ms = begun.elapsed().as_millis();
+    if time > 0.0 && ms > 25 {
+        crate::diary::note(format!("LENTO pezzi: {ms} ms per {}", names.join(", ")));
+    }
     out.extend(copies);
     out
 }
