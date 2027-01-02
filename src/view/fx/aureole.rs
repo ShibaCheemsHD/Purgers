@@ -143,6 +143,11 @@ pub fn carpets(mut cmd: Commands, view: Res<View>, mats: Res<Mats>, mut meshes: 
     }
 }
 
+/// Un verso attorno al cerchio, che cambia di continuo.
+fn about(now: f32) -> Vec3 {
+    Quat::from_rotation_y(now * 37.0) * Vec3::X
+}
+
 /// Una zolla strappata: vola, rotola, si ferma, e poco dopo affonda.
 pub struct Clod {
     at: Vec3,
@@ -210,7 +215,28 @@ pub fn show(view: Res<View>, look: Res<Look>, time: Res<Time>, mut cloud: ResMut
         }
     }
 
-    // ---- il cappio
+    // ---- il cappio: in mano, raccolta a sinistra fuori dalle spalle, poi la frustata in avanti
+    for p in sim.players.iter().take(1).filter(|_| !look.first) {
+        let Some(u) = p.kit.ring.wind() else { continue };
+        let step = |a: f32, b: f32| ((u - a) / (b - a)).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * ((u - a) / (b - a)).clamp(0.0, 1.0));
+        let (cock, fling) = (step(0.0, 0.55), step(0.76, 1.0));
+        let face = Quat::from_rotation_y(look.yaw);
+        let arm = Quat::from_rotation_y((0.4 + 1.35 * cock) * (1.0 - fling)) * Vec3::NEG_Z * (0.95 + 0.25 * cock);
+        let at = p.prev.lerp(p.pos, view.alpha) + up * (1.30 + 0.20 * fling) + face * arm;
+        // inclinata verso chi guarda: se ne vede il cerchio intero, non il taglio
+        let lean = face * Quat::from_rotation_x(0.55 * cock * (1.0 - fling));
+        let (wide, coils) = (0.5, 20);
+        for k in 0..coils {
+            let a = k as f32 / coils as f32 * TAU + now * (1.0 + 10.0 * fling);
+            let d = vec3(a.cos(), 0.0, a.sin());
+            let mut t = piece(d * wide, d, wide * TAU / coils as f32 * 1.05, 0.44);
+            (t.translation, t.rotation) = (at + lean * t.translation, lean * t.rotation);
+            flock.list.push((Model::Hoop, t));
+        }
+        if beat {
+            cloud.sparks(at + lean * (about(now) * wide), up, 1, 2.0, 2.0, gold());
+        }
+    }
     for n in &sim.yard.nooses {
         // in aria è un disco che gira; a terra segue il terreno; stretto, fascia il mucchio più in alto
         let air = matches!(n.knot, Knot::Fly | Knot::Open | Knot::Fall);

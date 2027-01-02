@@ -96,7 +96,7 @@ impl Ring {
     }
     /// Per questo momento chi gioca si guarda da fuori: l'aureola sta sulla propria testa, e da dentro non si vedrebbe.
     pub fn outside(&self) -> bool {
-        self.load.is_some() || self.blaze().is_some() || self.away && self.since < 0.95
+        self.load.is_some() || self.blaze().is_some() || self.away && self.since < 1.25
     }
     /// Si cambia arma: la carica si perde, il tasto già giù non conta.
     pub(super) fn stow(&mut self) {

@@ -253,8 +253,8 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
         Arm::Snare => {
             let (cock, fling) = toss(k);
             vec![
-                ([vec3(-0.08, -0.20, -0.46), vec3(1.10, 0.10, 0.10)], cock * (1.0 - fling)),
-                ([vec3(0.62, -0.12, -0.78), vec3(-0.90, 0.10, 0.0)], fling * (1.0 - span(k.ring.since, 0.45, 0.90))),
+                ([vec3(-0.02, -0.20, -0.50), vec3(-0.20, 0.10, 0.10)], cock * (1.0 - fling)),
+                ([vec3(0.62, -0.12, -0.78), vec3(-1.30, 0.10, 0.0)], fling * (1.0 - span(k.ring.since, 0.45, 0.90))),
             ]
         }
         // la si tiene sul ginocchio e si pompa: una canna a ogni colpo di mantice
@@ -360,10 +360,8 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let back = 1.0 - span(k.ring.since, 0.45, 0.90) * k.ring.away as i32 as f32;
             let pose = |p: Vec3, yaw: f32, lift: f32, roll: f32| Transform::from_translation(p).with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, lift, roll));
             // raccolta contro il fianco sinistro, poi tutto il braccio in fuori e davanti
-            let at = super::motion::blend(pose(vec3(-0.20, 0.16, -0.50), 1.25, 0.0, 0.16), pose(vec3(0.78, 0.46, -0.66), -1.10, 0.10, -0.10), fling);
-            // vista da fuori dev'essere grande quanto quella che poi vola
-            parts[1].scale *= 1.0 + 0.7 * cock;
-            parts[1].translation *= 1.0 + 0.7 * cock;
+            let at = super::motion::blend(pose(vec3(-0.34, 0.20, -0.52), -0.25, 0.0, 0.18), pose(vec3(0.78, 0.46, -0.66), -1.55, 0.10, -0.10), fling);
+            // vista da fuori la disegna `fx::aureole`, grande quanto quella che poi vola
             let heave = vec3(0.16 * cock - 0.06 * fling, 0.85 * cock * (1.0 - fling) - 0.60 * fling, 0.10 * cock - 0.16 * fling) * back;
             Moves { left: (grip, 1.0), rest: (at, cock * back), heave, parts, ..still }
         }
