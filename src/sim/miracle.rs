@@ -50,8 +50,7 @@ const INHALE: f32 = 5.0;
 const HEAVY: f32 = 0.7;
 const REACH: usize = 46;
 /// Le Macerie trasformate: quante ne strappa, e a che altezza si fondono.
-pub const BALL: usize = 14;
-const CLOT: f32 = 4.6;
+const ALOFT: f32 = 4.6;
 /// Ogni quanti secondi chi resta acceso colpisce di nuovo.
 const AGAIN: f32 = 0.35;
 /// La Colata torna: quante volte, ogni quanti secondi.
@@ -198,6 +197,12 @@ pub struct Halo {
     pub gifts: Gifts,
     /// Secondi che restano al Raggio trasformato: finché esce dalle mani, le mani sono sue.
     pub beam: f32,
+    /// Secondi che restano alle Macerie in orbita, e a chi ne sta scagliando una: le mani sono libere, l'arma aspetta.
+    pub orbit: f32,
+    pub shove: f32,
+    /// Il clic è giù, e vale per i massi; e da dove e verso dove si mira.
+    pub(super) grip: bool,
+    pub(super) ray: Option<(Vec3, Vec3)>,
     /// Dove batte il mirino, molto lontano, se lo si sa.
     aim: Option<Vec3>,
     /// Lo Slancio trasformato: quanti ne restano senza pagare, e per quanti secondi.
@@ -214,7 +219,7 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (wait, keys) = ([0.0; SEATS], [false; 2]);
-        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, gifts: Gifts::default(), beam: 0.0, aim: None, free: (0, 0.0), falls: 0, heap: vec![], keys, mute: false }
+        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, gifts: Gifts::default(), beam: 0.0, orbit: 0.0, shove: 0.0, grip: false, ray: None, aim: None, free: (0, 0.0), falls: 0, heap: vec![], keys, mute: false }
     }
 }
 impl Halo {
@@ -277,7 +282,7 @@ impl Halo {
     }
     /// I clic sono dell'aureola: è aperta, o quello che l'ha chiusa è ancora giù.
     pub fn busy(&self) -> bool {
-        self.open.is_some() || self.mute || self.beam > 0.0
+        self.open.is_some() || self.mute || self.beam > 0.0 || self.orbit > 0.0
     }
 }
 
@@ -404,10 +409,9 @@ pub fn plan(make: Make, plus: bool, me: Vec3, nail: Vec3, w: &Site) -> Vec<Act> 
         }
         Piece::Rubble => {
             if plus {
-                // si raccolgono davanti a chi le chiama, e i punti sono la strada che farà la palla
-                let mid = (w.ground)(me + fwd * 6.0);
-                let at = (0..BALL).map(|k| (w.ground)(mid + fwd * 3.0 * k as f32));
-                return one(Form::Rubble { mid, at: at.collect(), r: 1.5 }, 1.15);
+                // gira attorno a chi la chiama: un punto solo, lui
+                let mid = (w.ground)(me);
+                return one(Form::Rubble { mid, at: vec![mid], r: 3.0 }, 1.15);
             }
             let at = (0..9).map(|k| {
                 let r = 2.6 * ((k as f32 + 0.5) / 9.0).sqrt();
@@ -808,7 +812,7 @@ pub fn slab(m: u8, tall: bool, k: usize) -> Grid {
 pub(super) fn warm() {
     std::thread::scope(|s| {
         s.spawn(super::plus::warm);
-        s.spawn(|| _ = super::avalanche::grids());
+        s.spawn(|| _ = super::orbit::grids());
         s.spawn(|| slab(mat::SALT, false, 0));
         s.spawn(|| relic(mat::SALT, 0));
     });
@@ -997,6 +1001,8 @@ impl World {
         }
         h.wait.iter_mut().for_each(|w| *w = (*w - DT).max(0.0));
         h.beam = (h.beam - DT).max(0.0);
+        (h.orbit, h.shove) = ((h.orbit - DT).max(0.0), (h.shove - DT).max(0.0));
+        h.ray = (inp.ray_d.length_squared() > 0.5).then_some((inp.ray_o, inp.ray_d));
         h.aim = (inp.ray_d.length_squared() > 0.5).then(|| inp.ray_o + inp.ray_d * 40.0);
         if let Some(l) = &mut h.last {
             // col Raggio trasformato il gesto resta a braccia tese finché esce
@@ -1010,6 +1016,7 @@ impl World {
         }
         let h = &mut self.players[i].halo;
         h.mute &= inp.fire || inp.right;
+        h.grip = inp.fire && !h.mute && h.open.is_none();
         if let Some(t) = &mut h.open {
             *t += DT;
             if inp.digit > 0 {
@@ -1046,7 +1053,7 @@ impl World {
             Make::Cast(p, _) => !p.strikes() && p != Piece::Swap,
             Make::Dive | Make::Lazarus => true,
             _ => false,
-        };
+        } || w == Wonder::Rubble && self.players[i].halo.blest(w);
         // difese e movimenti partono anche guardando il cielo
         let me = self.players[i].pos;
         let sight = sight.or_else(|| blind.then(|| (self.soil.on(me + flat(ray_d).normalize_or(Vec3::NEG_Z) * 12.0), None)));
@@ -1377,22 +1384,14 @@ impl World {
             c.beats.extend(beats(&acts).into_iter().map(|(t, b)| (now + t, b)));
         }
     }
-    /// Le Macerie trasformate non ricadono: appena sono strette insieme diventano la Valanga.
+    /// Le Macerie trasformate non vanno da nessuna parte: girano attorno a chi le ha chiamate. Vedi `orbit.rs`.
     fn fuse(&mut self, c: &mut Cast, out: &mut Out) {
-        let Some(Act { form: Form::Rubble { mid, at, .. }, t, hit }) = c.acts.first() else { return };
-        if c.t < t + hit - DT || c.beats.is_empty() {
+        if c.beats.is_empty() || !matches!(c.make, Make::Cast(Piece::Rubble, _)) {
             return;
         }
-        let (mid, to) = (*mid, *at.last().unwrap_or(mid));
-        let dir = flat(to - mid).normalize_or(Vec3::X);
         c.beats.clear();
         c.stuck = None;
-        for (id, ..) in std::mem::take(&mut c.flock) {
-            if let Some(k) = self.chunk(id) {
-                self.remove_chunk(k);
-            }
-        }
-        self.roll_out(c.who, mid + Vec3::Y * CLOT, dir, out);
+        self.raise_belt(c.who, out);
     }
 
     /// Un colpo del miracolo in un punto: chi c'è, cosa c'è, lo sporco.
@@ -1508,7 +1507,7 @@ impl World {
         self.blast_portals(at, r, &shot, out);
     }
     /// Il punto pieno della struttura `w` più vicino a `at`, entro `r`, guardando a raggiera.
-    fn surface(&self, w: usize, at: Vec3, r: f32) -> Option<Vec3> {
+    pub(super) fn surface(&self, w: usize, at: Vec3, r: f32) -> Option<Vec3> {
         let b = &self.props[w].body;
         let p = b.pose.inverse_transform_point(at);
         let c = ((p - b.grid.origin) / b.grid.size).floor().as_ivec3();
@@ -1740,7 +1739,7 @@ impl World {
             return false;
         }
         let Some(k) = self.miracles.wards.iter().position(|w| w.what == Piece::Shield && w.who == who) else {
-            return false;
+            return self.guarded(who, out);
         };
         self.miracles.wards[k].store += out.hurt.iter().map(|h| h.1).sum::<f32>();
         out.hurt.clear();
@@ -1847,7 +1846,7 @@ impl World {
         for k in 0..at.len() {
             let id = near.get(k).map(|n| n.1).unwrap_or_else(|| {
                 let p = self.soil.on(mid + around(k as f32 * 2.4) * (1.6 + 0.2 * k as f32));
-                let half = vec3(0.20, 0.16, 0.24) * (0.8 + 0.7 * self.rng.f()) * if c.plus { 1.7 } else { 1.0 };
+                let half = vec3(0.20, 0.16, 0.24) * (0.8 + 0.7 * self.rng.f()) ;
                 let g = Grid::sculpt(-half - 0.05, half + 0.05, 0.05, |q| {
                     let bump = 0.05 * hash3((q * 6.0).floor().as_ivec3(), k as u32);
                     let d = model::bx(q, Vec3::ZERO, half - 0.03, 0.03) + bump;
@@ -1858,7 +1857,7 @@ impl World {
             });
             // i colpi di questo attacco non spingono via le sue stesse macerie
             c.seen.insert((act, id));
-            c.flock.push((id, act, k, t0 + c.acts[act].hit - if c.plus { -1.0 } else { 0.40 } + 0.45 * k as f32 / at.len() as f32));
+            c.flock.push((id, act, k, t0 + c.acts[act].hit - 0.40 + 0.45 * k as f32 / at.len() as f32));
         }
     }
     /// Le macerie girano in alto, poi ognuna piomba sul suo punto.
@@ -1881,12 +1880,7 @@ impl World {
             self.shy(k, true);
             let b = &mut self.phys.bodies[self.chunks[k].rb];
             let p = b.center_of_mass();
-            let v = if c.plus {
-                // si stringono finché non sono una cosa sola
-                let (a, k) = (t * 6.5 + n as f32 * 2.4, 1.0 - ((t - 0.55) / 0.5).clamp(0.0, 1.0));
-                let want = mid + around(a) * (0.5 + (1.5 + 0.10 * n as f32) * k) + Vec3::Y * (CLOT + (0.3 + 0.9 * k) * (a * 0.7 + n as f32).sin());
-                (want - p) * 11.0
-            } else if t < *fall {
+            let v = if t < *fall {
                 let a = t * 5.0 + n as f32 * 2.4;
                 let want = mid + around(a) * (1.7 + 0.12 * n as f32) + Vec3::Y * (4.6 + 0.5 * (a * 0.7).sin());
                 (want - p) * 7.0

@@ -593,6 +593,18 @@ pub fn brick_wall(long: f32, height: f32, holes: &[(f32, f32, f32, f32)], seed: 
         Grid::build(Vec3::ZERO, vec3(long, height, 0.40), VOX, |p, c| if it.gone(vec2(p.x, p.y)) { mat::AIR } else { brick(c, seed) }).relief(finish)
     })
 }
+/// Un pezzo strappato a un muro: i mattoni sul bordo mancano uno sì e uno no. Largo circa `half` per parte.
+pub fn torn_wall(half: Vec2, seed: u32) -> Grid {
+    Grid::build(vec3(-half.x, -half.y, -0.17), vec3(half.x, half.y, 0.17), VOX, |_, c| {
+        let m = brick(c, seed);
+        let row = c.y / 5;
+        let at = vec2(((c.x + (row % 2) * 5) / 10 * 10 + 5 - (row % 2) * 5) as f32, (row * 5 + 2) as f32) * VOX - half;
+        // mattone per mattone: dentro restano tutti, verso il bordo sempre meno
+        let far = (at / half).length() + 0.45 * (hash3(IVec3::new((c.x + (row % 2) * 5) / 10, row, 8), seed) - 0.5);
+        if far < 0.98 { m } else { mat::AIR }
+    })
+    .relief(finish)
+}
 fn brick(c: IVec3, seed: u32) -> u8 {
     let row = c.y / 5;
     let x = c.x + (row % 2) * 5;

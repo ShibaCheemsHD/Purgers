@@ -7522,7 +7522,7 @@ fn trasformati_partono_finiscono_e_fanno_di_piu() {
                         let t = std::time::Instant::now();
                         let (a, b) = (field(wonder, false, secs, 0.0), field(wonder, true, secs, 0.12));
                         println!("{:<20} {:>2} -> {:>2} uccisi, {:.1} s", wonder.card().name, a.kills, b.kills, t.elapsed().as_secs_f32());
-                        assert!(b.miracles.casts.is_empty() && b.hurled.is_empty() && b.balls.is_empty() && b.miracles.wards.is_empty(), "{wonder:?} non finisce");
+                        assert!(b.miracles.casts.is_empty() && b.hurled.is_empty() && b.belts.is_empty() && b.pelted.is_empty() && b.miracles.wards.is_empty(), "{wonder:?} non finisce");
                         assert!(b.players[0].leap.is_none() && b.players[0].pos.is_finite() && b.players[0].hp > 0.0, "{wonder:?}");
                         assert!(!more.contains(&wonder) || b.kills > a.kills, "{wonder:?}: {} contro {}", b.kills, a.kills);
                     }
@@ -7610,29 +7610,33 @@ fn trasformati_ognuno_a_modo_suo() {
     }
     let turn = way(&w).angle_between(was);
     assert!((0.4..0.9).contains(&turn), "{turn}");
-    // le Macerie diventano una palla sola, che apre ciò che incontra e cresce
+    // le Macerie girano attorno per dieci secondi, parano i colpi e partono dove si mira
     let mut w = blest(Wonder::Rubble);
-    cast(&mut w, vec3(0.0, 0.3, -14.0), 2.0);
-    assert!(w.balls.len() == 1);
-    let (r, from) = (w.balls[0].r, w.balls[0].at);
-    run(&mut w, 3.0);
-    let b = &w.balls[0];
-    println!("Valanga: raggio {r} -> {}, {} m", b.r, b.at.distance(from));
-    assert!(b.r > r && b.at.distance(from) > 4.0 && b.at.with_y(0.0).distance(b.home.with_y(0.0)) < avalanche::LEASH + 9.0);
-    run(&mut w, 4.5);
-    assert!(w.balls.is_empty());
-    // e non torna addosso a chi l'ha chiamata, nemmeno se i nemici gli stanno attorno
-    let mut w = blest(Wonder::Rubble);
-    for k in 0..16 {
-        let d = Vec2::from_angle(k as f32 * 0.39) * (6.0 + 5.0 * (k % 3) as f32);
-        _ = dummy(&mut w, d.x, d.y);
+    beat(&mut w, 0, vec3(0.0, 0.3, -14.0));
+    run(&mut w, 2.0);
+    let me = w.players[0].pos;
+    assert!(w.belts.len() == 1 && w.belts[0].stones.len() == orbit::MANY && w.players[0].halo.busy());
+    for s in &w.belts[0].stones {
+        let d = s.body.pose.translation - me;
+        assert!((1.5..4.0).contains(&d.with_y(0.0).length()) && (0.3..3.2).contains(&d.y), "{d}");
     }
-    cast(&mut w, vec3(0.0, 0.3, -14.0), 1.6);
-    while let Some(b) = w.balls.first() {
-        let off = (b.at - w.players[0].pos).with_y(0.0).length() - b.r;
-        assert!(off > 1.5 || !b.rolling(), "{off}");
-        w.step(&[idle()]);
-    }
+    let hp = w.players[0].hp;
+    let mut out = Out { hurt: vec![(vec3(0.0, 0.0, 3.0), 30.0)], ..Out::default() };
+    w.wound(0, &mut out);
+    let n = w.belts[0].stones.len();
+    println!("Orbita: un colpo da 30, restano {n}");
+    assert!(w.players[0].hp >= hp && w.belts[0].stones.len() == orbit::MANY - 1, "{} {}", w.players[0].hp, w.belts[0].stones.len());
+    let far = dummy(&mut w, 9.0, -22.0);
+    let shots = (w.players[0].kit.tank, w.players[0].kit.drum);
+    let inp = sight(&w, vec3(9.0, 1.2, -22.0));
+    w.step(&[Input { fire: true, ..inp }]);
+    assert!(w.pelted.len() == 1);
+    run(&mut w, 1.2);
+    assert!(w.foe(far).is_none(), "il masso lo manca");
+    assert!(shots == (w.players[0].kit.tank, w.players[0].kit.drum) && w.belts[0].stones.len() == orbit::MANY - 2);
+    run(&mut w, 10.0);
+    assert!(w.belts.is_empty() && w.pelted.is_empty() && !w.players[0].halo.busy());
+    check(&w);
     // la Zizzania si attacca
     let mut w = blest(Wonder::Tares);
     for k in 0..14 {
@@ -7680,31 +7684,6 @@ fn nido_dorato_trasforma_un_miracolo() {
     }
     w.bestow(5, &mut out);
     assert!(w.players[0].halo.gifts.offer.is_none() && deck.0.iter().all(|d| w.players[0].halo.blest(*d)));
-}
-/// La Valanga passa da un muro: se lo mangia, e cresce più di quanto crescerebbe su un prato.
-#[test]
-fn valanga_mangia_i_muri() {
-    let go = |wall: bool| {
-        let mut w = chapel(Wonder::Rubble);
-        w.players[0].halo.gifts.give(Wonder::Rubble);
-        if wall {
-            w.add(vec3(0.0, 0.0, -20.0), 0.0, prop::brick_wall(8.0, 4.0, &[], 8));
-        }
-        cast(&mut w, vec3(0.0, 1.0, -16.0), 1.6);
-        let mut big = 0.0;
-        while let Some(b) = w.balls.first() {
-            big = if b.hop.is_none() { b.r.max(big) } else { big };
-            w.step(&[idle()]);
-        }
-        run(&mut w, 2.0);
-        check(&w);
-        (big, w)
-    };
-    let ((a, _), (b, w)) = (go(false), go(true));
-    let left = w.props.first().map_or(0.0, |p| p.body.grid.count as f32 / p.n0 as f32);
-    println!("VALANGA: raggio {a} sul prato, {b} col muro; muro rimasto {left}");
-    assert!(b > a + 0.05 && left < 0.75);
-    assert!(w.players[0].hp > 90.0);
 }
 /// Dalla terza persona il mirino sta di lato: il Raggio va dove punta lui.
 #[test]

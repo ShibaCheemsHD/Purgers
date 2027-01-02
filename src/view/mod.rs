@@ -151,7 +151,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).chain(crate::sim::avalanche::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).chain(crate::sim::orbit::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {

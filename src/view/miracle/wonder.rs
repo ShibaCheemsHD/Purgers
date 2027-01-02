@@ -774,6 +774,10 @@ impl Canvas<'_> {
 
     /// Un mulinello di polvere strappa i sassi da terra; ognuno ricade con la sua scia e apre la terra.
     pub(super) fn quarry(&mut self, mid: Vec3, at: &[Vec3], u: f32, s: f32, hit: f32) {
+        if at.len() == 1 {
+            // trasformate non cadono: girano, e le disegna `belt`
+            return;
+        }
         let foot = self.soil.on(mid);
         if u < 0.0 {
             let k = s / hit;
@@ -795,10 +799,6 @@ impl Canvas<'_> {
                 let turn = Quat::from_euler(EulerRot::XYZ, a * 1.7, a, n as f32);
                 self.put(Shape::Rock, Paint::Stone, q, turn, vec3(0.09, 0.07, 0.11) * (0.6 + 1.4 * h(n, 73)));
             }
-        }
-        if at.len() >= crate::sim::miracle::BALL {
-            // trasformate non cadono: diventano la Valanga
-            return;
         }
         for (k, q) in at.iter().enumerate() {
             // quando tocca terra il pezzo `k`
@@ -830,88 +830,44 @@ impl Canvas<'_> {
         }
     }
 
-    /// La Valanga che rotola: la polvere che alza, i pezzi che perde, la terra che salta davanti.
-    pub(super) fn avalanche(&mut self, b: &crate::sim::avalanche::Ball, at: Vec3) {
+    /// Le Macerie in orbita: la polvere che i massi si tirano dietro, e i sassolini che girano con loro.
+    pub(super) fn belt(&mut self, b: &crate::sim::orbit::Belt, me: Vec3, alpha: f32) {
         let up = Vec3::Y;
-        if !b.rolling() {
-            for _ in 0..self.few(50.0) {
-                let d = self.cloud.any();
-                self.puff(at + d * b.r, d * 1.5, 0.7, 0.6, DUST);
-            }
-            return;
-        }
-        let (dir, r) = (b.dir, b.r);
-        let side = dir.cross(up);
-        let foot = self.soil.on(at);
-        if let Some(h) = b.hop {
-            use crate::sim::avalanche::{CROUCH, FLY};
-            let u = (1.0 + h.t / CROUCH).clamp(0.0, 1.0);
-            let gold = vec4(5.0, 3.1, 1.2, 1.0);
-            self.lamp(at + up * r * 1.2, Color::srgb(1.0, 0.74, 0.36), 9.0e6 * u, 0.0);
-            if h.t < 0.0 {
-                // la luce cerca di uscire, e la polvere le corre sotto
-                for _ in 0..self.few(30.0 + 60.0 * u) {
-                    let d = self.cloud.any();
-                    self.cloud.trace(Kind::Shaft, at + d * r * 0.95, at + d * r * (1.2 + 0.9 * u), 0.10 + 0.14 * u, 0.12, gold * 0.7 * u);
-                }
-                for _ in 0..self.few(60.0) {
-                    let d = self.cloud.any().with_y(0.0).normalize_or(dir);
-                    let far = 1.5 + 0.6 * self.r();
-                    self.puff(foot + d * r * far + up * 0.3, -d * 5.0 + up * 0.5, 0.8, 0.5, DUST);
-                }
-                self.jolt(foot, 0.10 + 0.22 * u);
-                return;
-            }
-            let fly = (h.t / FLY).min(1.0);
-            if fly < 0.06 {
-                self.skirt(self.soil.on(h.from), 10, 13.0, 1.9, DUST);
-            }
-            // la scia: polvere che le resta dietro, sassi che perde
-            for _ in 0..self.few(60.0) {
-                let d = self.cloud.any();
-                let life = 0.9 + 0.5 * self.r();
-                self.puff(at + d * r * 0.8, d * 1.2, 0.5 + 0.35 * r, life, DUST);
-            }
-            if self.few(40.0) > 0 {
-                let d = self.cloud.any();
-                self.cloud.sparks(at + d * r * 0.9, d, 3, 5.0, 4.0, SPARK);
-            }
-            // dove cade
-            let k = ease(fly / 0.35);
-            self.flat(Kind::Glow, self.soil.on(h.to), r * 1.7 * (0.6 + 0.4 * fly), vec4(0.9, 0.5, 0.18, 1.0) * k * (0.4 + 0.9 * fly), 0.0, 0.0);
-            return;
-        }
-        // appena toccata terra
-        let fresh = ease(1.0 - b.t / 0.25);
-        if b.t < 0.05 {
-            self.skirt(foot, 14, 9.0, 1.2, DUST);
-        }
-        for _ in 0..self.few(44.0 + 60.0 * fresh) {
-            // due ali di polvere ai lati, e la scia dietro
-            let s = if self.r() < 0.5 { -1.0 } else { 1.0 };
-            let q = self.soil.on(foot + side * s * r * (0.5 + 0.4 * self.r()) - dir * r * 0.8 * self.r()) + up * 0.3;
-            let v = side * s * (2.0 + 3.5 * self.r()) - dir * 1.0 + up * (1.0 + 2.5 * self.r());
-            let (size, life) = ((0.5 + 0.5 * self.r()) * (0.5 + 0.35 * r), 0.9 + 0.8 * self.r());
-            self.puff(q, v, size, life, DUST);
-        }
-        for _ in 0..self.few(5.0) {
-            if self.airy() {
-                let q = foot - dir * r * 1.2 + up * r * 0.5;
-                self.cloud.fallout(q, r * 0.7, DUST.with_w(0.6));
+        let on = ease(b.t / 0.6) * ease(b.stones.len() as f32 / 4.0);
+        for s in b.stones.iter().filter(|s| s.up()) {
+            let (p, q) = (s.body.prev.translation, s.body.pose.translation);
+            let at = p.lerp(q, alpha);
+            let go = (q - p) * 60.0;
+            if self.few(if s.t < 0.8 { 22.0 } else { 5.0 }) > 0 {
+                let off = self.cloud.any() * s.r * 0.6;
+                self.puff(at + off, go * 0.12 + up * 0.3, 0.30 + 0.4 * s.r, 0.5, DUST);
             }
         }
-        // sassi che le saltano davanti e attorno: sempre gli stessi, in giro continuo
         for n in 0..26 {
-            let u = (self.now * (1.1 + 0.7 * h(n, 61)) + h(n, 62)).fract();
-            let a = (h(n, 63) - 0.5) * 2.6;
-            let d = dir * a.cos() + side * a.sin();
-            let q = foot + d * r * (0.75 + 0.9 * u) + up * (4.0 * u * (1.0 - u) * (0.5 + 1.5 * h(n, 64)) * 0.5 * r);
-            let turn = Quat::from_euler(EulerRot::XYZ, u * 9.0, n as f32, u * 6.0);
-            self.put(Shape::Rock, Paint::Stone, q, turn, vec3(0.16, 0.12, 0.19) * (0.5 + 1.3 * h(n, 65)) * (0.6 + 0.2 * r));
+            let a = self.now * (2.6 + 1.6 * h(n, 71)) + n as f32 * 1.3;
+            let r = 2.1 + 1.3 * h(n, 72);
+            let high = 0.25 + 1.9 * h(n, 74) * (0.35 + 0.65 * (a * 0.5 + n as f32).sin().abs());
+            let q = me + dir(a) * r + up * high * on;
+            let turn = Quat::from_euler(EulerRot::XYZ, a * 1.7, a, n as f32);
+            self.put(Shape::Rock, Paint::Iron, q, turn, vec3(0.06, 0.05, 0.075) * (0.5 + 1.5 * h(n, 73)) * on);
         }
-        if self.few(9.0) > 0 {
-            self.cloud.sparks(foot + dir * r * 0.5 + up * 0.2, up, 8, 7.0, 6.0, SPARK);
-            self.jolt(foot, 0.10 + 0.07 * r);
+        for _ in 0..self.few(12.0 * on) {
+            // il vento che li regge alza la polvere da terra
+            let d = dir(self.r() * TAU);
+            let q = self.soil.on(me + d * (2.6 + 0.8 * self.r())) + up * 0.15;
+            self.puff(q, d.cross(up) * -4.5 + up * 0.6, 0.55, 0.6, DUST.with_w(0.5));
+        }
+    }
+    /// Un masso in volo si lascia dietro una scia dritta.
+    pub(super) fn flung(&mut self, s: &crate::sim::orbit::Pelt, alpha: f32) {
+        let (p, q) = (s.body.prev.translation, s.body.pose.translation);
+        let at = p.lerp(q, alpha);
+        let back = (p - q).normalize_or(Vec3::Y);
+        self.strip(Kind::Gust, at + back * 5.0, at, s.r * 1.1, DUST.with_w(0.7), 0.2, 0.4);
+        for _ in 0..self.few(70.0) {
+            let off = self.cloud.any() * s.r * 0.5;
+            let far = self.r() * 0.8;
+            self.puff(at + off + back * far, back * -3.0, 0.35 + 0.45 * s.r, 0.55, DUST);
         }
     }
 

@@ -185,7 +185,7 @@ pub const CARDS: [Card; 21] = [
         what: "Tears pieces off whatever is around, spins them in the air and hurls them down one after another.",
         trace: "Real blocks, planted where they fell.",
         heed: "It takes a moment to gather them.",
-        plus: "fuses into one huge boulder that crushes, swallows walls, then leaps and shatters on the crowd",
+        plus: "the rubble circles you for ten seconds and takes the blows: click to hurl it, piece by piece",
         print: Print::Crater(2.6),
         delay: 1.3,
         cost: 13.0,

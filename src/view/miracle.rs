@@ -409,7 +409,7 @@ impl Canvas<'_> {
         for a in acts {
             match &a.form {
                 Form::Pillar { at, r } | Form::Curse { at, r } => self.target(p, *at, r * beat),
-                Form::Rubble { at, .. } if at.len() >= crate::sim::miracle::BALL => self.lane(p, at[0], at[at.len() - 1], 1.9 * beat),
+                Form::Rubble { at, r, .. } if at.len() == 1 => self.target(p, at[0], r * beat),
                 Form::Rubble { mid, .. } => self.target(p, *mid, 2.9 * beat),
                 Form::Ray { from, to, r } | Form::Rush { from, to, r, .. } => self.lane(p, *from, *to, *r),
                 Form::Wire { a, b } => {
@@ -1058,9 +1058,12 @@ pub fn update(
     for k in &sim.miracles.casts {
         c.cast(k, k.t + ago, head(&sim.players[k.who]));
     }
-    for b in &sim.balls {
-        let (p, q) = (b.body.prev.translation, b.body.pose.translation);
-        c.avalanche(b, p.lerp(q, view.alpha));
+    for b in &sim.belts {
+        let p = &sim.players[b.who];
+        c.belt(b, p.prev.lerp(p.pos, view.alpha), view.alpha);
+    }
+    for s in &sim.pelted {
+        c.flung(s, view.alpha);
     }
     let hurt = brief.iter().filter(|b| matches!(b.1, Trace::Link(..))).fold(0.0f32, |k, b| k.max(1.0 - (now - b.0) / 0.30));
     for w in &sim.miracles.wards {

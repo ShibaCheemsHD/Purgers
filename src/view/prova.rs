@@ -428,7 +428,8 @@ fn stage(k: usize) -> Sim {
             let at = vec3(-6.0 + r * turn.cos(), 0.0, -7.0 + far + r * turn.sin());
             // nessuno addosso a chi lancia, se non serve
             if at.distance(s.players[0].pos) > 4.5 {
-                s.spawn_flayed(at, turn, mode);
+                // qualcuno si fa avanti: si vede che cosa fa il giro a chi si avvicina
+                s.spawn_flayed(at, turn, if w == Rubble && n % 4 == 1 { Mode::Fight } else { mode });
             }
         }
     }
@@ -3494,15 +3495,19 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
                 target = at + Vec3::Y * 3.0;
             }
             static LAST: std::sync::Mutex<Option<(u32, Vec3)>> = std::sync::Mutex::new(None);
-            if let Some(b) = v.sim.balls.first() {
-                // la Valanga la si segue con lo sguardo, e si resta lì a vedere lo scoppio
-                target = b.at.lerp(me.with_y(b.at.y), 0.1) - Vec3::Y * 2.0;
+            let orbit = gilt() && w == Wonder::Rubble && g > CLICK + 1;
+            if orbit {
+                // prima si guarda il giro, poi lo sguardo va da un nemico all'altro
+                let was = LAST.lock().unwrap().filter(|l| l.0 < g).map_or(target, |l| l.1);
+                let eye = me + Vec3::Y * 1.5;
+                let taken: Vec<_> = v.sim.pelted.iter().filter_map(|s| s.prey).collect();
+                let away = |p: Vec3| (p - eye).normalize().angle_between((was - eye).normalize()) + p.distance(me) * 0.07;
+                let next = v.sim.foes().into_iter().filter(|f| !taken.contains(&f.id) && f.at.z < me.z - 3.0 && f.at.distance(me) < 32.0).min_by(|a, b| away(a.at).total_cmp(&away(b.at)));
+                target = was.lerp(next.map_or(was, |f| f.at), 0.14);
                 *LAST.lock().unwrap() = Some((g, target));
-            } else if let Some((_, at)) = LAST.lock().unwrap().filter(|l| l.0 < g) {
-                target = at;
             }
             halo = g == 6;
-            fire = if gilt() && w == Wonder::Rush && g > CLICK { (g - CLICK) % 40 == 0 } else if gilt() && w == Wonder::Dive && g > CLICK { (g - CLICK) % 130 == 80 } else if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
+            fire = if gilt() && w == Wonder::Rush && g > CLICK { (g - CLICK) % 40 == 0 } else if gilt() && w == Wonder::Dive && g > CLICK { (g - CLICK) % 130 == 80 } else if slow { g == 250 || g == 370 } else { g == CLICK - 1 } || orbit && g > CLICK + 110 && (g - CLICK) % 34 == 0 || w == Wonder::Wall && !slow && g == CLICK + 40 || w == Wonder::Dive && g == CLICK + 80;
         }
         "miracoli" => {
             opts.deck.put(0, casts().wonder);

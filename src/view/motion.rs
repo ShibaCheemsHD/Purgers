@@ -711,7 +711,9 @@ impl Gait {
         self.raised += (open as i32 as f32 - self.raised) * ease(if open { 11.0 } else { 7.0 });
         let cast = p.halo.last.filter(|l| l.1 < CAST).map(|l| (Gest::of(p.halo.at(l.0)), l.1));
         let mut sign = gesture(self.raised, cast, c.pitch);
-        self.push += ((p.halo.beam > 0.0) as i32 as f32 - self.push) * ease(if p.halo.beam > 0.0 { 16.0 } else { 8.0 });
+        // coi massi in orbita le mani restano a mezza altezza, libere, e scattano avanti a ogni lancio
+        let want = if p.halo.beam > 0.0 || p.halo.shove > 0.0 { 1.0 } else if p.halo.orbit > 0.0 { 0.5 } else { 0.0 };
+        self.push += (want - self.push) * ease(if p.halo.shove > 0.0 { 30.0 } else if want > self.push { 16.0 } else { 8.0 });
         let thrust = self.push;
         // spinge dritto davanti a sé, non di spalla
         sign.wrench *= 1.0 - thrust;

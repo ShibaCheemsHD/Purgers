@@ -872,7 +872,7 @@ pub fn spawn(
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
             Ev::Hand(s) => palm(&mut spray, &mut look, s),
             Ev::Star(s) => star(&mut spray, &mut look, s),
-            Ev::Ball(s) => boulder(&mut spray, &mut look, s),
+            Ev::Orbit(s) => rubble(&mut spray, &mut look, s),
             Ev::Organ(s) => organ(&mut spray, &mut look, s),
             Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
             Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
@@ -992,75 +992,58 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
     }
 }
 
-/// La Valanga che si crepa e si schianta: terra, pietra e polvere; di luce solo quella che le esce da dentro.
-fn boulder(spray: &mut Spray, look: &mut Look, s: &crate::sim::avalanche::Sign) {
-    use crate::sim::avalanche::Sign;
-    let earth = dust() * vec4(1.0, 0.82, 0.62, 1.0);
-    let gold = vec4(5.0, 3.1, 1.2, 1.0);
+/// Le Macerie in orbita: un masso che esce da terra, che parte, che si spacca.
+fn rubble(spray: &mut Spray, look: &mut Look, s: &crate::sim::orbit::Sign) {
+    use crate::sim::orbit::Sign;
+    let earth = vec4(0.34, 0.265, 0.185, 1.0);
     let up = Vec3::Y;
     match *s {
-        Sign::Crack { at, r } => {
-            spray.skirt(at - up * r * 0.9, 16, 7.0, 1.5, earth);
-            spray.c.sparks(at, up, 40, 9.0, 10.0, spark());
-            look.shake_at(at, 0.5);
+        Sign::Rise { at, r } => {
+            spray.skirt(at, 6, 3.5, 0.5 + 0.6 * r, earth);
+            for _ in 0..5 {
+                let v = spray.s() * 1.6 + up * (3.0 + 3.0 * spray.r());
+                let (size, life) = (0.06 + 0.16 * spray.r(), 0.8 + 0.5 * spray.r());
+                spray.bit(at, mat::ROCK, v, size, life);
+            }
+            look.shake_at(at, 0.10);
         }
-        Sign::Break { at, r } => {
-            spray.light(at + up * r, Color::srgb(1.0, 0.80, 0.48), 46_000_000.0, 0.45);
-            spray.c.glow(at + up * 1.5, r * 2.6, 0.13, vec4(3.4, 2.5, 1.3, 1.0));
-            for k in 0..9 {
-                // la luce che la teneva insieme scappa fra un pezzo e l'altro
-                let a = (k as f32 + 0.6 * spray.r()) / 9.0 * TAU;
-                let out = vec3(a.cos(), 0.35 + 0.7 * spray.r(), a.sin()).normalize();
-                let (long, wide, life) = (r * (2.2 + 1.6 * spray.r()), 0.7 + 0.6 * spray.r(), 0.30 + 0.25 * spray.r());
-                spray.c.trace(Kind::Shaft, at + up + out * r * 0.5, at + up + out * long, wide, life, gold * 0.9);
+        Sign::Throw { at, dir, r } => {
+            spray.c.ring(at, dir, 1.0 + r, 0.16, vec4(1.3, 1.1, 0.8, 1.0));
+            for _ in 0..6 {
+                let v = spray.s() * 2.0 - dir * 3.0;
+                spray.c.smoke(at, v, 0.5 + 0.5 * r, 0.5, earth);
             }
-            // la corona di terra, alta quanto tre volte la palla, e l'onda che corre via
-            let pale = vec4(0.34, 0.265, 0.185, 1.0);
-            spray.c.eject(at, 25.0, 0.80, 2.6, pale.with_w(3.0));
-            for k in 0..3 {
-                let a = k as f32 / 3.0 * TAU;
-                let fast = 15.0 + 4.0 * spray.r();
-                spray.c.eject(at + vec3(a.cos(), 0.0, a.sin()) * r * 1.1, fast, 0.78, 2.2, pale.with_w(2.4));
-            }
-            spray.skirt(at, 30, 26.0, 2.1, earth);
-            spray.c.surge(at, r * 4.6, r * 0.75, 3.0, pale.with_w(3.6));
-            for k in 0..4 {
-                let a = k as f32 / 4.0 * TAU + 0.4;
-                let out = vec3(a.cos(), 0.0, a.sin());
-                let big = r * (1.0 + 0.35 * spray.r());
-                spray.c.dustball(at + out * r * 1.3 + up, out * 7.0 + up * 5.0, big, 3.6, pale.with_w(2.8));
-            }
-            for k in 0..46 {
-                // la nuvola che resta: bassa e larga attorno, più alta in mezzo
+            look.shake(0.16);
+        }
+        Sign::Hit { at, dir, r } => {
+            let back = -dir;
+            spray.c.flare(at, 1.2 + r, 0.06, vec4(3.0, 2.2, 1.2, 1.0));
+            spray.c.eject(at - up * 0.4, 9.0 + 5.0 * r, 0.62, 1.3, earth.with_w(2.2));
+            for k in 0..16 {
                 let a = k as f32 * 2.4;
-                let out = vec3(a.cos(), 0.0, a.sin());
-                let far = (k as f32 / 46.0).sqrt();
-                let v = out * (4.0 + 15.0 * far) + up * (11.0 * (1.0 - far) + 2.5 + 3.0 * spray.r());
-                let (size, life) = (r * (0.30 + 0.28 * spray.r()), 1.3 + 1.1 * spray.r());
-                spray.c.smoke(at + out * r * 0.8 * far + up * 0.8, v, size, life, pale.with_w(0.95));
+                let out = vec3(a.cos(), 0.15 + 0.5 * spray.r(), a.sin());
+                let v = out * (3.0 + 6.0 * spray.r()) + back * 1.5 + up * 1.5;
+                let (size, life) = (0.7 + 0.9 * r + 0.5 * spray.r(), 0.8 + 0.8 * spray.r());
+                spray.c.smoke(at + out * 0.3, v, size, life, earth);
             }
-            spray.c.shock(at + up, r * 7.0, 0.5, 1.5);
-            for _ in 0..90 {
-                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
-                let v = out * (4.0 + 13.0 * spray.r()) + up * (6.0 + 13.0 * spray.r());
-                let (size, life) = (0.10 + 0.55 * spray.r().powi(3), 2.0 + 1.6 * spray.r());
-                let m = if spray.r() < 0.55 { mat::ROCK } else { mat::EARTH };
-                spray.bit(at + out * r * 0.8 + up * 0.5, m, v, size, life);
+            for _ in 0..16 {
+                let v = spray.s() * 7.0 + back * 3.0 + up * (3.0 + 5.0 * spray.r());
+                let (size, life) = (0.06 + 0.26 * spray.r().powi(2), 1.2 + spray.r());
+                spray.bit(at, mat::ROCK, v, size, life);
             }
-            spray.c.sparks(at + up, up, 70, 17.0, 14.0, spark());
-            look.shake_at(at, 2.2);
+            spray.c.sparks(at, back + up, 16, 9.0, 8.0, spark());
+            look.shake_at(at, 0.45 + 0.3 * r);
         }
-        Sign::Stone { at, r } => {
-            let foot = at - up * r * 0.5;
-            spray.skirt(foot, 10, 8.0, 0.9 + 0.5 * r, earth);
-            spray.c.eject(foot, 8.0 + 2.5 * r, 0.5, 1.1, earth.with_w(1.2));
-            for _ in 0..10 {
-                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
-                let v = out * (2.0 + 5.0 * spray.r()) + up * (4.0 + 6.0 * spray.r());
-                let (size, life) = (0.08 + 0.3 * spray.r().powi(2), 1.2 + spray.r());
-                spray.bit(foot + out * 0.5 + up * 0.3, mat::ROCK, v, size, life);
+        Sign::Block { at, r } => {
+            spray.c.sparks(at, up, 10, 6.0, 7.0, spark());
+            for _ in 0..8 {
+                let v = spray.s() * 4.0 + up * 2.0;
+                let (size, life) = (0.05 + 0.15 * spray.r(), 0.7 + 0.5 * spray.r());
+                spray.bit(at, mat::ROCK, v, size, life);
+                let v = spray.s() * 2.0;
+                spray.c.smoke(at, v, 0.4 + 0.5 * r, 0.5, earth);
             }
-            look.shake_at(at, 0.30 + 0.25 * r);
+            look.shake(0.12);
         }
     }
 }

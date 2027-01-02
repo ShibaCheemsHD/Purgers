@@ -32,6 +32,8 @@ const RIDE: Shot = Shot { right: 0.98, up: 1.14, back: 7.3, wide: 0.06 };
 const FALL: Shot = Shot { right: 0.90, up: 1.10, back: 5.8, wide: 0.10 };
 /// Il Raggio trasformato: di lato alle mani, perché l'onda si veda per lungo.
 const PUSH: Shot = Shot { right: 1.55, up: 0.50, back: 3.7, wide: 0.04 };
+/// Le Macerie in orbita: ci sta tutto il giro, e il mirino resta libero.
+const ORBIT: Shot = Shot { right: 1.25, up: 1.05, back: 5.2, wide: 0.06 };
 /// Con tanti nemici addosso, o uno enorme, si vede più attorno.
 const CROWD: (f32, f32) = (0.9, 0.20);
 impl Shot {
@@ -67,6 +69,7 @@ pub struct Rig {
     ride: f32,
     fall: f32,
     push: f32,
+    orbit: f32,
     cut: f32,
     yaw: f32,
     /// Il corpo parte e si ferma prima di chi lo guarda.
@@ -95,7 +98,7 @@ fn falls(p: &Player) -> bool {
 }
 /// Questi miracoli si guardano da fuori anche in prima persona.
 pub fn outer(p: &Player) -> bool {
-    falls(p) || p.halo.beam > 0.0
+    falls(p) || p.halo.beam > 0.0 || p.halo.orbit > 0.0
 }
 
 impl Rig {
@@ -146,13 +149,14 @@ impl Rig {
         toward(&mut self.fight, !blade && (busy || p.since_shot < LINGER), 8.0, 2.2);
         toward(&mut self.fall, falls(p), 9.0, 2.5);
         toward(&mut self.push, p.halo.beam > 0.0, 12.0, 3.0);
+        toward(&mut self.orbit, p.halo.orbit > 0.0, 7.0, 3.0);
         toward(&mut self.blade, blade && self.cut < LINGER, 5.0, 2.2);
         let close = |at: Vec3, r: f32| at.distance_squared(p.pos) < r * r;
         let foes = sim.fleas.iter().filter(|f| close(f.pos, 7.0)).count() + sim.pack.iter().filter(|f| close(f.pos, 8.0)).count();
         let big = sim.hoard.iter().any(|h| close(h.pos, 13.0));
         self.crowd += ((foes as f32 / 7.0 + big as i32 as f32 * 0.8).min(1.0) - self.crowd) * ease(1.6);
         let soft = |x: f32| x * x * (3.0 - 2.0 * x);
-        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade)).mix(FALL, soft(self.fall)).mix(PUSH, soft(self.push)).mix(RIDE, self.ride);
+        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade)).mix(FALL, soft(self.fall)).mix(ORBIT, soft(self.orbit)).mix(PUSH, soft(self.push)).mix(RIDE, self.ride);
         let out = 1.0 - aim;
         self.wide = shot.wide * out;
 
