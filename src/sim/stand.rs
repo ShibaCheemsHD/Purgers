@@ -292,6 +292,32 @@ impl World {
         let f = super::truss::Truss::new(&Prop::resting(&c.body, on), &[]).fall(&Prop::resting(&c.body, vec![]));
         (f.cells.len() as f32 / c.body.grid.count as f32, f.load, area)
     }
+    /// Il piede di un muro finito sotto terra si macina: il resto prosegue, più piano.
+    pub(super) fn grind(&mut self, id: u32, out: &mut Out) {
+        let Some(k) = self.chunks.iter().position(|c| c.body.id == id) else { return };
+        let c = &self.chunks[k];
+        let (pose, splits, main, given) = (c.body.pose, c.splits, c.main, c.given);
+        let mut g = c.body.grid.clone();
+        let at = |g: &super::voxel::Grid, i: usize| pose.transform_point(g.center(g.cell_of(i)));
+        let (low, rest): (Vec<usize>, Vec<usize>) = g.solid().partition(|&i| {
+            let p = at(&g, i);
+            p.y < self.soil.at(p)
+        });
+        if low.is_empty() || rest.is_empty() {
+            return;
+        }
+        let b = &self.phys.bodies[c.rb];
+        let (com, vel, spin) = (b.center_of_mass(), b.linvel() * vec3(0.8, 0.6, 0.8), b.angvel() * 0.8);
+        self.remove_chunk(k);
+        let mid = low.iter().map(|&i| at(&g, i)).sum::<Vec3>() / low.len() as f32;
+        out.ev.push(Ev::Fell { at: mid.with_y(self.soil.at(mid)), m: main, bulk: 0.6 });
+        let first = self.chunks.len();
+        for cells in g.extract_parts(&rest) {
+            let mid = cells.iter().map(|&i| at(&g, i)).sum::<Vec3>() / cells.len() as f32;
+            self.shard(&mut g, &cells, pose, (vel + spin.cross(mid - com), spin), splits, out);
+        }
+        self.chunks[first..].iter_mut().for_each(|c| (c.numb, c.given) = (0.05, given));
+    }
     fn give_way(&mut self, id: u32, f: super::truss::Fall, out: &mut Out) {
         let Some(k) = self.chunks.iter().position(|c| c.body.id == id) else { return };
         let c = &self.chunks[k];

@@ -1352,7 +1352,7 @@ impl World {
         self.run_hulk(&mut out);
         // fisica dei pezzi staccati
         self.brake();
-        self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
+        self.phys.step_with_events(&crash::Loose::new(&self.chunks, &self.soil), &());
         self.run_gore();
         self.settle_chunks(&mut out);
         if self.tick % 12 == 0 {
@@ -1547,12 +1547,18 @@ impl World {
     fn settle_chunks(&mut self, out: &mut Out) {
         // uno scoppio forte può cacciare un pezzo sotto il terreno: lo riporto su. Il terreno è una pelle senza spessore, e a
         // chi ci cade dentro in fretta con mezzo corpo non dà più appoggio: restava piantato a tremare, e scuoteva i vicini
+        let mut sunk = None;
         for c in &self.chunks {
             let b = &self.phys.bodies[c.rb];
             let p = b.center_of_mass();
             let mut deep = self.soil.at(p) - p.y;
             if c.tips.is_empty() && !b.is_sleeping() && turn(c.body.id, self.tick) {
                 let low = b.colliders().iter().map(|c| self.buried(&self.phys.colliders[*c])).fold(0.0, f32::max);
+                // mezza casa non torna su da sola: il muro che ha piantato a terra si sbriciola, e lei resta dov'è
+                if deep < 0.15 && low > 0.15 && b.mass() > STONE && crash::wall(c) {
+                    sunk = Some(c.body.id);
+                    continue;
+                }
                 deep = deep.max(low.min(0.6));
             }
             if deep > 0.15 {
@@ -1560,6 +1566,9 @@ impl World {
                 b.set_translation(b.translation() + Vec3::Y * (deep + 0.15), true);
                 b.set_linvel(b.linvel() * vec3(0.5, 0.0, 0.5), true);
             }
+        }
+        if let Some(id) = sunk {
+            self.grind(id, out);
         }
         let mut knocks = Vec::new();
         for c in self.chunks.iter_mut() {

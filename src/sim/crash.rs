@@ -23,9 +23,9 @@ use rapier3d::prelude::{
 ///
 /// E le scatole con cui il motore vede un pezzo sono più larghe del muro vero: una casa ci restava appoggiata con venti
 /// centimetri d'aria sotto. Ogni contatto si misura quindi sul muro che c'è davvero.
-pub struct Loose<'a>(Vec<Option<&'a Grid>>, Vec<bool>);
+pub struct Loose<'a>(Vec<Option<&'a Grid>>, Vec<bool>, &'a super::Soil);
 impl<'a> Loose<'a> {
-    pub fn new(chunks: &'a [Chunk]) -> Self {
+    pub fn new(chunks: &'a [Chunk], soil: &'a super::Soil) -> Self {
         let big = |c: &&Chunk| c.body.grid.count as f32 * c.body.grid.size.powi(3) > SOLID && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter);
         // si chiede migliaia di volte per passo: un posto per corpo, senza cercare
         let place = |c: &Chunk| c.rb.into_raw_parts().0 as usize;
@@ -33,7 +33,7 @@ impl<'a> Loose<'a> {
         let (mut all, mut tight) = (vec![None; many], vec![false; many]);
         chunks.iter().for_each(|c| tight[place(c)] = c.pinch > 0.0);
         chunks.iter().filter(big).for_each(|c| all[place(c)] = Some(&c.body.grid));
-        Loose(all, tight)
+        Loose(all, tight, soil)
     }
     /// Quanti metri di vuoto ci sono fra il bordo della scatola e il primo cubetto vero, andando verso `d`.
     fn air(&self, c: &ContactModificationContext, rb: Option<RigidBodyHandle>, p: Vec3, d: Vec3) -> Option<f32> {
@@ -64,6 +64,23 @@ impl PhysicsHooks for Loose<'_> {
     fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
         let (one, two) = (c.rigid_body1, c.rigid_body2);
         let ground = one.is_none() || two.is_none();
+        // il prato è una pelle senza spessore: un muro più stretto di quanto è affondato ne veniva spinto di lato, non in su, e una
+        // casa intera ci spariva dentro. Dove la terra è piana, la terra spinge in su
+        let skin = ground && c.colliders.get(if one.is_none() { c.collider1 } else { c.collider2 }).is_some_and(|c| c.shape().as_heightfield().is_some());
+        if let Some(m) = c.rigid_mut().filter(|m| skin && m.normal.y.abs() < 0.6) {
+            let own = |s: &SolverContact| if one.is_none() { s.anchor2 } else { s.anchor1 };
+            let low = |s: &SolverContact| {
+                let p = own(s);
+                let deep = self.2.at(p) - p.y;
+                (deep > -0.05 && self.2.normal(p).y > 0.7).then_some(deep)
+            };
+            if m.solver_contacts.iter().any(|s| low(s).is_some()) {
+                m.solver_contacts.retain_mut(|s| low(s).map(|d| s.dist = -d.clamp(0.0, 0.05)).is_some());
+                *m.normal = if one.is_none() { Vec3::Y } else { Vec3::NEG_Y };
+            }
+            // misurato dalla terra, non dalla scatola
+            return;
+        }
         let Some(m) = c.rigid() else { return };
         let n = *m.normal;
         let real = |s: &SolverContact| {
@@ -651,7 +668,7 @@ fn clings(c: &Chunk, at: Vec3) -> bool {
         (lo.y..=hi.y).any(|y| (lo.z..=hi.z).any(|z| (Vec3::new(x as f32, y as f32, z as f32) + 0.5).distance(p) < far && matter::firm(g.get(IVec3::new(x, y, z)))))
     })
 }
-fn wall(c: &Chunk) -> bool {
+pub(super) fn wall(c: &Chunk) -> bool {
     let g = &c.body.grid;
     g.count as f32 * g.size.powi(3) >= SLAB && matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter)
 }
