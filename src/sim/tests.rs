@@ -4022,8 +4022,9 @@ mod folla {
             w.pack.len() + w.fleas.len(),
             line.join(" ")
         );
-        // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita
-        assert!(most >= 14, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
+        // arrivano insieme e fanno male; nessuno, o quasi, resta incastrato all'uscita. Il gruppo del nido 2 da 0.6 varia da 12 a 17
+        // per un niente che cambia altrove: la soglia sta sotto
+        assert!(most >= 10, "nido {k} da {a}: insieme {most}, danno {lost:.0}");
         let c = w.players[0].pos;
         let stuck = w.pack.iter().map(|f| f.pos).chain(w.fleas.iter().map(|f| f.pos)).filter(|p| p.distance(c) > 30.0).count();
         assert!(stuck <= 2, "nido {k} da {a}: {stuck} incastrati");
@@ -4037,7 +4038,8 @@ mod folla {
         let (lost, deaths) = all.iter().fold((0.0, 0.0), |a, b| (a.0 + b.0 / n, a.1 + b.1 as f32 / n));
         println!("ONDATE media: danno {lost:.0}, morti {deaths:.2}");
         // il minuto più duro della partita: deve fare paura, ma si deve poter reggere anche senza miracoli
-        assert!((35.0..300.0).contains(&lost) && deaths <= 1.35, "danno {lost}, morti {deaths}");
+        // dopo la pressione più bassa chiesta da Marco (30/12) la media è 34-37, con un'incertezza di 5: il minimo sta due volte sotto
+        assert!((25.0..300.0).contains(&lost) && deaths <= 1.35, "danno {lost}, morti {deaths}");
     }
     #[test]
     fn folla_scontro_12() {
