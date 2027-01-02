@@ -1648,6 +1648,9 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ => (false, "", ""),
     };
     c.show(Tag::Prompt, key);
+    // chi è in aria sta in mezzo allo schermo: la scritta gli lascia il posto
+    let low = flow.scope || matches!(p.leap, Some(crate::sim::miracle::Leap::Fall { .. }));
+    c.pose(Tag::Prompt, UiTransform::from_translation(Val2::px(0.0, if low { 105.0 } else { 0.0 })));
     c.say(Tag::PromptText, say, BONE);
     c.say(Tag::PromptWarn, warn, if warn.starts_with("Objective not") { LAMP } else { COLD });
 }

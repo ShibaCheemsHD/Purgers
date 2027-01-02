@@ -882,6 +882,10 @@ fn camera(
         // sospesi sopra la miniatura
         look.dove = (launch::behind(view.sim.players[0].pos, look.yaw, look.pitch, 1.0), (look.dove.1 + dt / 0.55).min(1.0));
     } else if look.dove.1 > 0.0 {
+        if flow.stage == Stage::Shift {
+            // nella buca non si resta a guardarsi i piedi
+            look.pitch += (LEVEL * 0.4 - look.pitch).max(0.0) * (1.0 - (-3.5 * dt).exp());
+        }
         look.dove.1 = (look.dove.1 - dt / 1.15).max(0.0);
         look.dove.0.translation.y = look.dove.0.translation.y.max(view.sim.soil.at(look.dove.0.translation) + 0.6);
     }

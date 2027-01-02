@@ -117,7 +117,7 @@ pub fn leave(time: Res<Time>, mut flow: ResMut<Flow>, relief: Res<Relief>, mut v
     if *t == 0.0 {
         *from = p.pos;
         // ci si alza già con gli occhi sulla mappa
-        look.pitch = look.pitch.min(-0.95);
+        look.pitch = look.pitch.min(-1.10);
         view.pending.push(Ev::Wing(p.pos));
     }
     *t += dt;
@@ -161,7 +161,7 @@ pub fn leave(time: Res<Time>, mut flow: ResMut<Flow>, relief: Res<Relief>, mut v
             // più vicino di un metro e mezzo il fumo svanisce da sé: si buca senza sbatterci
             for _ in 0..3 {
                 let off = cloud.s() * vec3(1.7, 0.3, 1.4) * (1.15 - 0.6 * k);
-                cloud.smoke(p.pos + ahead * 2.7 + off, -ahead * 2.2, 0.55 + 0.6 * k, 0.7, vec4(1.0, 0.97, 0.90, 0.5 + 0.4 * k));
+                cloud.smoke(p.pos + ahead * 2.7 + off, -ahead * 2.2, 0.55 + 0.6 * k, 0.7, vec4(2.6, 2.5, 2.3, 0.55 + 0.4 * k));
             }
         }
     }

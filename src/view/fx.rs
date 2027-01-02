@@ -849,7 +849,7 @@ pub fn spawn(
                 spray.c.shock(*p + Vec3::Y, 14.0, 0.45, 1.2);
                 spray.skirt(*p, 10, 12.0, 1.1, dust());
                 spray.c.sparks(*p, Vec3::Y, 30, 8.0, 9.0, spark());
-                spray.c.stamp(Kind::Crack, *p, n, 2.2, 30.0, vec4(3.0, 1.8, 0.6, 1.0));
+                spray.c.stamp(Kind::Crack, *p, n, 2.2, 30.0, vec4(1.0, 0.42, 0.12, 1.0));
                 look.shake(1.0);
             }
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
