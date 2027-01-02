@@ -25,3 +25,6 @@
 - `sheep_1..4`: ritagli di registrazioni Freesound di felix.blume (140199, 197408), odilonmarcenaro (121951) e swiftoid (182508), tutte CC0.
   Presi da https://github.com/karolpiczak/ESC-50 (file 3-140199-C, 3-197408-B, 1-121951-A, 2-182508-B), che nel suo LICENSE segna CC0 ogni
   ritaglio ma tiene la raccolta intera sotto CC BY-NC: prima di vendere il gioco conviene rifarli dagli originali su freesound.org.
+
+## Brano della sala da ballo (`brano.py`)
+- Ottoni, archi, organo, timpani, taiko e campane: MuseScore_General HQ, S. Christian Collins, licenza MIT (pacchetto Debian `musescore-general-soundfont-lossless`). Da citare nei riconoscimenti.
