@@ -29,7 +29,7 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
 /// Da dove si guarda: dietro di lui e in basso, con la navata davanti a tutti e due.
 fn seat(t: f32) -> Transform {
     let near = span(t, 0.0, FREE);
-    Transform::from_translation(START + vec3(1.9 - 0.7 * near, 0.55 + 0.35 * near, 5.4 - 1.5 * near)).looking_at(START + vec3(-0.1, 1.45, -1.0), Vec3::Y)
+    Transform::from_translation(START + vec3(1.9 - 0.7 * near, 0.55 + 0.35 * near, 4.7 - 1.6 * near)).looking_at(START + vec3(-0.1, 1.45, -1.0), Vec3::Y)
 }
 
 #[allow(clippy::too_many_arguments)]

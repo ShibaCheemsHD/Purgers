@@ -76,7 +76,7 @@ pub fn dress(
         cmd.spawn((Scene, Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))), MeshMaterial3d(pane), NotShadowCaster, Transform::from_translation(DOME.0 - Vec3::Y * 0.01)));
         // il raggio che fa gli angeli: la luce più forte di tutte cade sull'altare
         let high = duomo::FONT_WALL + 11.5;
-        lamps.push(lamp(FONT.0 + Vec3::Y * high, FONT.0, WARM, 150.0e6, true));
+        lamps.push(lamp(FONT.0 + Vec3::Y * high, FONT.0, WARM, 105.0e6, true));
     } else if let Some(s) = &sim.shift {
         let z = &s.zone;
         let on = |p: Vec2, up: f32| sim.soil.on(vec3(p.x, 0.0, p.y)) + Vec3::Y * up;
