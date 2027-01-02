@@ -1478,7 +1478,7 @@ impl Shape {
     /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
     pub fn unborn(&self, time: f32) -> bool {
         // le schegge no: se mancano un istante non se ne accorge nessuno
-        self.grid.count > 200 && !self.busy.is_empty() && (time - self.born).abs() < LABOR
+        self.grid.count > 200 && !self.busy.is_empty() && (time - self.born).abs() < if self.grid.count > HUGE { LABOR } else { BRIEF }
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
@@ -1509,8 +1509,12 @@ impl Fresh {
 
 /// Blocchi in sottofondo per ogni pezzo che brucia: il fuoco cambia tutto di continuo e non deve fare scatti.
 const PACE: usize = 3;
-/// Da quanti cubetti un pezzo appena staccato si fa in sottofondo: la cima di un abete, fatta subito, ferma il gioco.
-const BULKY: usize = 1500;
+/// Da quanti cubetti un pezzo appena staccato si fa in sottofondo. Bastano 500 cubetti per fermare il gioco 30 ms anche su un buon
+/// processore (misurato sul PC di Marco), e in uno scontro se ne staccano di continuo: subito si fanno solo le schegge.
+const BULKY: usize = 40;
+/// Oltre questi è un pezzo grosso: ciò che gli sta attorno può aspettarlo a lungo (`LABOR`), per gli altri basta un istante (`BRIEF`).
+const HUGE: usize = 1500;
+const BRIEF: f32 = 0.25;
 /// Quanto si aspetta la superficie intera di un pezzo appena staccato: un teschio gigante sono decine di blocchi.
 const LABOR: f32 = 2.0;
 /// Rifà solo i blocchi cambiati, in sottofondo: arrivano uno o due fotogrammi dopo il colpo. I pezzi nuovi subito, tranne

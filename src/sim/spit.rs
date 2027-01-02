@@ -124,6 +124,24 @@ fn puddle(ammo: Ammo, size: usize, step: usize) -> Grid {
         })
         .clone()
 }
+/// Ogni colpo, pozza e cerchio che può comparire. Scolpiti al primo sputo fermavano il gioco fino a un decimo di secondo: li chiede
+/// il caricamento, che ne fa anche le superfici.
+pub fn grids() -> Vec<Grid> {
+    use super::tumor::Ammo::*;
+    let fires = [Fire::Dart, Fire::Volley, Fire::Shell, Fire::Cluster, Fire::Fan, Fire::Skip];
+    let mut all: Vec<Box<dyn Fn() -> Grid + Send + Sync>> = vec![];
+    for ammo in [Tooth, Acid, Mucus] {
+        all.extend(fires.map(|f| Box::new(move || shot(ammo, f)) as Box<dyn Fn() -> Grid + Send + Sync>));
+        if ammo != Tooth {
+            all.extend((0..9).map(|k| Box::new(move || puddle(ammo, k / 3, k % 3)) as Box<dyn Fn() -> Grid + Send + Sync>));
+        }
+    }
+    all.extend((0..4).map(|k| Box::new(move || hoop(k / 2, k % 2 == 1)) as Box<dyn Fn() -> Grid + Send + Sync>));
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = all.chunks(10).map(|c| s.spawn(move || c.iter().map(|f| f()).collect::<Vec<_>>())).collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    })
+}
 const SHRINK: [f32; 3] = [1.0, 0.80, 0.52];
 /// Il cerchio a terra: archi staccati di sangue acceso, uguali per ogni umore, così dicono sempre la stessa cosa.
 fn hoop(kind: usize, inner: bool) -> Grid {

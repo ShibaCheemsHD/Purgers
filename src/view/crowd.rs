@@ -151,3 +151,68 @@ fn drive(
     let fire = many > 0 && *now % 1.6 < 0.9;
     l.cmd = Input { fire, mv: Vec2::new((*now * 0.7).sin(), 0.0) * 0.6, ..default() };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{scape::Biome, shift::Zone};
+
+    /// Lo stesso combattimento della prova `folla`, senza disegnarlo: quali passi sono lenti, e di chi è la colpa.
+    /// `cargo test --release passi_lenti -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn passi_lenti() {
+        let z = Zone::of(3, Biome::Fields);
+        let mut w = Sim::shift(z.clone(), 1, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let (eye, dir) = super::super::prova::stops(&w, &z)[0];
+        let p = w.soil.on(eye);
+        let me = &mut w.players[0];
+        (me.pos, me.prev, me.drop, me.vel) = (p, p, false, Vec3::ZERO);
+        let (mut yaw, dt): (f32, f32) = ((-dir.x).atan2(-dir.z), 1.0 / 60.0);
+        // le superfici, come le prepara il caricamento e come le rifà il gioco
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(Default::default);
+        let (mut shapes, mut known) = default();
+        let far = rapier3d::prelude::Pose::from_translation(Vec3::Y * -20.0);
+        let kinds = w.breeds.iter().flatten().flat_map(|k| k.grids()).chain(crate::sim::flea::shapes()).cloned().zip(500..);
+        let extra: Vec<_> = kinds.map(|(g, k)| crate::sim::Body::new(u32::MAX - k, g, far)).collect();
+        super::super::mesh::refresh(super::super::warm().iter().chain(&extra).chain(w.movers()), &mut shapes, &mut known, 0.0, pool);
+        let mut slow = 0;
+        let begun = std::time::Instant::now();
+        for k in 0..2400 {
+            // al passo del gioco: chi calcola in sottofondo ha lo stesso tempo che avrebbe lì
+            std::thread::sleep((std::time::Duration::from_secs_f32(k as f32 * dt)).saturating_sub(begun.elapsed()));
+            let now = k as f32 * dt;
+            let many = [0, 10, 30, 60, 30][(k / 480) as usize];
+            let here = w.players[0].pos;
+            w.players[0].hp = 100.0;
+            while w.foes_alive() < many {
+                let k = w.foes_alive();
+                let a = (k as f32 * 0.618 + now).fract() * TAU;
+                let p = w.soil.on(here + vec3(a.cos(), 0.0, a.sin()) * (6.0 + (k % 6) as f32 * 1.5 + k as f32 * 0.06));
+                match k % 15 {
+                    0 => w.spawn_hoarder(p, a, Mode::Fight),
+                    1..=4 => w.spawn_flayed(p, a, Mode::Fight),
+                    _ => _ = w.spawn_flea(p, a, Mode::Fight),
+                }
+            }
+            while w.foes_alive() > many && w.fleas.pop().is_some() || w.foes_alive() > many && w.pack.pop().is_some() {}
+            let c = w.fleas.iter().map(|f| f.pos).chain(w.pack.iter().map(|f| f.pos));
+            let to = c.min_by(|a, b| a.distance(here).total_cmp(&b.distance(here))).unwrap_or(here - Vec3::Z) - here;
+            yaw += (((-to.x).atan2(-to.z) - yaw + PI).rem_euclid(TAU) - PI) * (dt * 3.0).min(1.0);
+            let fire = many > 0 && now % 1.6 < 0.9;
+            let ray_o = here + Vec3::Y * 1.6;
+            let ray_d = (to + here + Vec3::Y * 0.7 - ray_o).normalize_or(Vec3::NEG_Z);
+            w.step(&[Input { fire, arm: Arm::Boiler, ray_o, ray_d, mv: Vec2::new((now * 0.7).sin(), 0.0) * 0.6, yaw, pitch: -0.12, ..default() }]);
+            let from = std::time::Instant::now();
+            super::super::mesh::refresh(w.movers(), &mut shapes, &mut known, w.time, pool);
+            if from.elapsed().as_millis() > 12 {
+                crate::diary::note(format!("LENTE superfici: {} ms", from.elapsed().as_millis()));
+            }
+            for n in crate::diary::notes() {
+                slow += 1;
+                println!("{now:5.2} s, {} nemici, {} pezzi: {n}", w.foes_alive(), w.chunks.len());
+            }
+        }
+        println!("{slow} passi lenti");
+    }
+}

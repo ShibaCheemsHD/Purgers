@@ -1265,6 +1265,7 @@ impl World {
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
+        let mut laps = Laps::start();
         for c in &mut self.chunks {
             c.body.prev = c.body.pose;
         }
@@ -1286,12 +1287,19 @@ impl World {
             self.barge(i, &mut out);
             self.fire(i, inp, &mut out);
         }
+        laps.mark("giocatori");
         self.run_miracles(&mut out);
+        laps.mark("run_miracles");
         self.run_hands(&mut out);
+        laps.mark("run_hands");
         self.run_stars(&mut out);
+        laps.mark("run_stars");
         self.run_organs(&mut out);
+        laps.mark("run_organs");
         self.run_chariots(&mut out);
+        laps.mark("run_chariots");
         self.run_soldiers(&mut out);
+        laps.mark("run_soldiers");
 
         let goals = self.players.iter().map(|p| p.pos).chain(self.toll.map(|t| t.0).or(self.beacon));
         self.paths.update(goals, self.players.len(), &self.props, self.tick);
@@ -1299,44 +1307,74 @@ impl World {
         for (r, p) in self.rungs.iter_mut().zip(&self.players) {
             r.look(p.pos, self.tick, &Land { props: &self.props, soil: &self.soil });
         }
+        laps.mark("strade");
         self.run_clime(&mut out);
+        laps.mark("run_clime");
         self.run_strain();
+        laps.mark("run_strain");
         self.sense(&mut out);
+        laps.mark("sense");
         self.lead(&mut out);
+        laps.mark("lead");
         self.run_pack(&mut out);
+        laps.mark("run_pack");
         self.run_swarm(&mut out);
+        laps.mark("run_swarm");
         self.run_hoard(&mut out);
+        laps.mark("run_hoard");
         self.run_otri(&mut out);
+        laps.mark("run_otri");
         self.run_kites(&mut out);
+        laps.mark("run_kites");
         self.run_wheels(&mut out);
+        laps.mark("run_wheels");
         self.run_flung(&mut out);
+        laps.mark("run_flung");
         self.run_nests(&mut out);
+        laps.mark("run_nests");
         self.run_gloom(&mut out);
+        laps.mark("run_gloom");
         self.run_shift(inputs, &mut out);
+        laps.mark("run_shift");
         self.run_supply(inputs, &mut out);
+        laps.mark("run_supply");
         self.run_rolls(&mut out);
+        laps.mark("run_rolls");
         self.run_bores(&mut out);
+        laps.mark("run_bores");
         self.run_fauna(&mut out);
+        laps.mark("run_fauna");
         for (at, dir, speed) in std::mem::take(&mut out.smash) {
             for w in self.props.touched(at, 2.0) {
                 self.hit_prop(w, at, dir, &Shot { force: speed * 1.1, ..RAM }, &mut out);
             }
         }
+        laps.mark("urti");
         self.run_sums(&mut out);
+        laps.mark("run_sums");
         self.live(&mut out);
+        laps.mark("live");
         self.absorb(&mut out);
+        laps.mark("absorb");
 
         self.run_hulk(&mut out);
+        laps.mark("run_hulk");
         // fisica dei pezzi staccati
         self.brake();
         self.phys.step_with_events(&crash::Loose::new(&self.chunks), &());
+        laps.mark("fisica");
         self.run_gore();
+        laps.mark("run_gore");
         self.settle_chunks(&mut out);
+        laps.mark("settle_chunks");
         if self.tick % 12 == 0 {
             self.dissolve(&mut out);
         }
+        laps.mark("dissolve");
         self.absorb(&mut out);
+        laps.mark("absorb");
         self.ev.append(&mut out.ev);
+        laps.tell();
     }
 
     /// Porta nella fisica i gruppi di pezzi prodotti da danni e crolli.
@@ -2610,4 +2648,33 @@ impl World {
 /// Quanto in fretta si ferma chi andava a `sp`: dalla corsa si scivola di più.
 fn mix_grip(sp: f32) -> f32 {
     7.0 - 2.2 * ((sp - WALK) / (RUN - WALK)).clamp(0.0, 1.0)
+}
+
+/// Quanto dura ogni parte di un passo: se il passo è lento lo si scrive nel diario, o uno scatto non si sa di chi è.
+struct Laps {
+    last: std::time::Instant,
+    all: [(&'static str, f32); 48],
+    n: usize,
+}
+impl Laps {
+    /// Oltre questi millesimi un passo mangia da solo il fotogramma.
+    const SLOW: f32 = 12.0;
+    fn start() -> Laps {
+        Laps { last: std::time::Instant::now(), all: [("", 0.0); 48], n: 0 }
+    }
+    fn mark(&mut self, name: &'static str) {
+        let now = std::time::Instant::now();
+        if self.n < self.all.len() {
+            self.all[self.n] = (name, (now - self.last).as_secs_f32() * 1e3);
+            self.n += 1;
+        }
+        self.last = now;
+    }
+    fn tell(&self) {
+        let all: f32 = self.all.iter().map(|l| l.1).sum();
+        if all > Self::SLOW {
+            let who: Vec<String> = self.all.iter().filter(|l| l.1 > 1.0).map(|l| format!("{} {:.0}", l.0, l.1)).collect();
+            crate::diary::note(format!("LENTO passo: {all:.0} ms, {}", who.join(", ")));
+        }
+    }
 }
