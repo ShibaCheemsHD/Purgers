@@ -37,6 +37,24 @@ const LEGS: [(f32, Off, &str); 11] = [
     (1.0, Off::World, "mondo fermo"),
     (1.0, Off::Skins, "mondo fermo e superfici ferme"),
 ];
+/// Con `--alterna`: quanti nemici, e con che quota delle righe (`tier::SHARE`). A turno nello stesso combattimento, perché
+/// da un giro all'altro i numeri ballano anche del 30% secondo cosa fanno gli altri programmi.
+const TURNS: [(f32, u32, &str); 14] = [
+    (1.0, 100, "tutti, intero 1"),
+    (1.0, 85, "tutti, 85% 1"),
+    (1.0, 100, "tutti, intero 2"),
+    (1.0, 85, "tutti, 85% 2"),
+    (1.0, 100, "tutti, intero 3"),
+    (1.0, 85, "tutti, 85% 3"),
+    (1.0, 75, "tutti, 75%"),
+    (2.0, 100, "doppio, intero 1"),
+    (2.0, 85, "doppio, 85% 1"),
+    (2.0, 100, "doppio, intero 2"),
+    (2.0, 85, "doppio, 85% 2"),
+    (2.0, 75, "doppio, 75%"),
+    (0.0, 100, "quiete, intero"),
+    (0.0, 85, "quiete, 85%"),
+];
 /// Il bioma chiesto, se c'è.
 pub(super) fn biome() -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
@@ -104,13 +122,20 @@ fn drive(
     }
     *now += time.delta_secs().min(0.25);
     let next = (*now / asked("--tappa", 9.0)) as usize;
-    if next >= LEGS.len() {
+    let turns = std::env::args().any(|a| a == "--alterna");
+    if next >= if turns { TURNS.len() } else { LEGS.len() } {
         #[cfg(feature = "misura")]
         crate::trace::turn(&pace.leg);
         exit.write(AppExit::Success);
         return;
     }
-    let (share, off, name) = LEGS[next];
+    let (share, off, name) = if turns {
+        let (share, rows, name) = TURNS[next];
+        super::tier::SHARE.store(rows, std::sync::atomic::Ordering::Relaxed);
+        (share, Off::Nothing, name)
+    } else {
+        LEGS[next]
+    };
     let many = (share * asked("--nemici", 30.0)).round() as usize;
     if next != *leg || pace.leg.is_empty() {
         #[cfg(feature = "misura")]

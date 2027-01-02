@@ -12,11 +12,14 @@ use bevy::core_pipeline::prepass::{DepthPrepass, ViewPrepassTextures};
 use bevy::image::ImageSampler;
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, ShadowFilteringMethod};
 use bevy::prelude::*;
+use bevy::shader::ShaderRef;
+use bevy::ui_render::prelude::{MaterialNode, UiMaterial};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::window::{PrimaryWindow, WindowRef};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Ciò che cambia da un grado all'altro.
 #[derive(Clone, Copy)]
@@ -141,6 +144,30 @@ impl Rows {
         (1080.0 / self.count.max(1.0)).sqrt().clamp(1.0, 1.5)
     }
 }
+/// Riporta a misura intera un mondo disegnato con un po' meno punti della finestra.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct Larger {
+    #[texture(0)]
+    #[sampler(1)]
+    from: Handle<Image>,
+}
+impl UiMaterial for Larger {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://purgers/view/larger.wesl".into()
+    }
+}
+/// In prova: `--quota 0.85` disegna il mondo con l'85% delle righe della finestra.
+fn share() -> f32 {
+    match SHARE.load(Ordering::Relaxed) {
+        0 => {
+            static ASKED: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+            *ASKED.get_or_init(|| super::crowd::asked("--quota", 1.0).clamp(0.5, 1.0))
+        }
+        k => k as f32 / 100.0,
+    }
+}
+/// Solo per misurare (`crowd.rs`): la quota in centesimi, 0 = quella di sempre.
+pub static SHARE: AtomicU32 = AtomicU32::new(0);
 /// La camera e il telo che riportano l'immagine piccola a tutta finestra.
 #[derive(Component)]
 pub struct Cloth;
@@ -151,36 +178,43 @@ pub fn weave(
     opts: Res<Opts>,
     window: Single<&Window, With<PrimaryWindow>>,
     cam: Single<(Entity, &mut RenderTarget), With<Cam>>,
-    mut images: ResMut<Assets<Image>>,
+    (mut images, mut larger): (ResMut<Assets<Image>>, ResMut<Assets<Larger>>),
     old: Query<Entity, With<Cloth>>,
     mut rows: ResMut<Rows>,
-    mut now: Local<(UVec2, u32)>,
+    mut now: Local<(UVec2, u32, f32)>,
     mut cmd: Commands,
 ) {
     let full = uvec2(window.physical_width(), window.physical_height()).max(UVec2::ONE);
     // su uno schermo piccolo dimezzare ancora renderebbe il gioco illeggibile
     let each = opts.each().min((full.y / 360).max(1));
-    if *now == (full, each) {
+    // a quadretti interi la quota non vale: lì i punti sono già pochi
+    let share = if each == 1 { share() } else { 1.0 };
+    if *now == (full, each, share) {
         return;
     }
-    *now = (full, each);
-    *rows = Rows { each, count: (full.y / each) as f32 };
+    *now = (full, each, share);
+    *rows = Rows { each, count: (full.y / each) as f32 * share };
     old.iter().for_each(|e| cmd.entity(e).despawn());
     let (_, mut target) = cam.into_inner();
-    if each == 1 {
+    if each == 1 && share == 1.0 {
         *target = RenderTarget::Window(WindowRef::Primary);
         return;
     }
     // arrotondato per eccesso: ogni quadretto copre punti interi, e l'avanzo esce dal bordo
-    let size = (full + each - 1) / each;
+    let size = if share < 1.0 { (full.as_vec2() * share).ceil().as_uvec2() } else { (full + each - 1) / each };
     let extent = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
     let mut img = Image::new_uninit(extent, TextureDimension::D2, TextureFormat::Bgra8UnormSrgb, super::mesh::usage());
     img.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
-    img.sampler = ImageSampler::nearest();
+    img.sampler = if share < 1.0 { ImageSampler::linear() } else { ImageSampler::nearest() };
     let img = images.add(img);
     let scale = window.scale_factor();
-    *target = RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: scale / each as f32 });
+    *target = RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: scale * share / each as f32 });
     cmd.spawn((Cloth, Camera2d, Camera { order: 1, ..default() }, Msaa::Off, IsDefaultUiCamera));
+    if share < 1.0 {
+        let node = Node { position_type: PositionType::Absolute, left: Val::ZERO, top: Val::ZERO, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+        cmd.spawn((Cloth, MaterialNode(larger.add(Larger { from: img })), node, GlobalZIndex(i32::MIN)));
+        return;
+    }
     // in parti di finestra: i pixel dell'interfaccia hanno una scala loro
     let side = |n: u32, of: u32| Val::Percent((n * each) as f32 / of as f32 * 100.0);
     cmd.spawn((

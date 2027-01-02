@@ -376,6 +376,7 @@ impl Plugin for ViewPlugin {
         }
         sound::plugin(app);
         embedded_asset!(app, "panel.wesl");
+        embedded_asset!(app, "larger.wesl");
         embedded_asset!(app, "plat.wesl");
         app.add_plugins((
             MaterialPlugin::<Skin>::default(),
@@ -388,7 +389,7 @@ impl Plugin for ViewPlugin {
             MaterialPlugin::<burst::Sheet>::default(),
             MaterialPlugin::<omen::Phantom>::default(),
             MaterialPlugin::<rite::Gullet>::default(),
-            bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(),
+            (bevy::ui_render::prelude::UiMaterialPlugin::<ui::Panel>::default(), bevy::ui_render::prelude::UiMaterialPlugin::<tier::Larger>::default()),
             (last::plugin, fluid::plugin),
             tier::plugin,
             nursery::plugin,
