@@ -851,7 +851,7 @@ impl World {
         }
         self.miracles.marks.entry(foe.id).or_default().burn = 2.2;
     }
-    fn salt(&mut self, foe: Foe, secs: f32) {
+    pub(super) fn salt(&mut self, foe: Foe, secs: f32) {
         match foe.who {
             Who::Flayed(i) => self.pack[i].petrify(secs),
             Who::Flea(i) => self.fleas[i].petrify(secs),

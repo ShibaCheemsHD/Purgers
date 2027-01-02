@@ -144,7 +144,9 @@ pub struct Kit {
     /// Una pressione arrivata mentre il colpo di prima stava finendo.
     pub(super) tap: bool,
     /// Il grilletto a vuoto si è già sentito: aspetta che venga rilasciato.
-    dry: bool,
+    pub(super) dry: bool,
+    /// Ciò che serve alle armi nuove.
+    pub rack: super::rack::Rack,
 }
 impl Default for Kit {
     fn default() -> Kit {
@@ -173,6 +175,7 @@ impl Default for Kit {
             since_clean: 9.0,
             tap: false,
             dry: false,
+            rack: Default::default(),
         }
     }
 }
@@ -302,8 +305,12 @@ impl World {
                 _ => {}
             }
             (p.kit.reload, p.kit.swing, p.kit.push, p.kit.slam) = (0.0, None, None, None);
+            p.kit.rack.stow();
             p.held = inp.arm;
             p.cd = p.cd.max(GRIP);
+        }
+        if inp.arm.feed().is_some() {
+            return self.wield(i, inp, out);
         }
         let k = &mut p.kit;
         // chi torna a sparare ricomincia la ricarica da capo

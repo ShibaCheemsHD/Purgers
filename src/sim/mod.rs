@@ -59,6 +59,7 @@ pub mod plow;
 pub mod prop;
 pub mod bastion;
 pub mod quest;
+pub mod rack;
 pub mod pay;
 pub mod erode;
 pub mod foot;
@@ -84,6 +85,8 @@ pub mod voxel;
 mod tests;
 #[cfg(test)]
 mod scavi;
+#[cfg(test)]
+mod rastrelliera;
 
 use bevy::math::{IVec3, Vec2, Vec3, vec3};
 use flayed::{Flayed, SIZE, flat};
@@ -374,6 +377,7 @@ pub enum Ev {
     Organ(organ::Sign),
     Chariot(chariot::Sign),
     Lazarus(lazarus::Sign),
+    Rack(rack::Sign),
 }
 
 /// Come un colpo lascia il corpo che uccide.
@@ -443,6 +447,18 @@ pub enum Arm {
     Punch,
     /// Corpo a corpo: il Raschiatoio.
     Scraper,
+    // le nove nuove: vedi `rack.rs`. Primarie:
+    Organ,
+    Mixer,
+    Ballista,
+    // secondarie
+    Seraph,
+    Storm,
+    Grasp,
+    Eclipse,
+    // corpo a corpo
+    Jack,
+    Founder,
 }
 impl Arm {
     /// Ciò che porta chi gioca. Le prime quattro sono solo armi di misura, per test e prove automatiche.
@@ -456,6 +472,8 @@ impl Arm {
             Arm::Boiler => &BURST,
             Arm::Punch => &arms::PUNCH,
             Arm::Scraper => &arms::BLADE,
+            Arm::Seraph => &FLAME,
+            _ => &arms::PUNCH,
         }
     }
     /// Secondi tra un colpo e l'altro.
@@ -468,6 +486,7 @@ impl Arm {
             Arm::Boiler => 0.115,
             Arm::Punch => 0.42,
             Arm::Scraper => 0.1,
+            _ => 0.3,
         }
     }
 }
@@ -706,6 +725,8 @@ pub struct World {
     pub fence: Option<Vec3>,
     pub hands: Vec<hand::Hand>,
     pub stars: Vec<star::Star>,
+    /// Ciò che le armi nuove hanno lasciato in giro: malta, travi, buchi neri.
+    pub yard: rack::Yard,
     /// Colpi in aria e pozze degli scorticati che sparano, e quanto manca perché ne tocchi a un altro.
     pub spits: Vec<spit::Spit>,
     pub pools: Vec<spit::Pool>,
@@ -888,6 +909,7 @@ impl World {
             fence: None,
             hands: vec![],
             stars: vec![],
+            yard: Default::default(),
             spits: vec![],
             pools: vec![],
             hush: 0.0,
@@ -1246,6 +1268,7 @@ impl World {
             .chain(&self.station.body)
             .chain(self.hands.iter().flat_map(|h| &h.bodies))
             .chain(self.stars.iter().map(|s| &s.body))
+            .chain(self.yard.bodies())
             .chain(self.spits.iter().flat_map(|s| s.bodies()))
             .chain(self.pools.iter().map(|p| &p.body))
             .chain(self.chariots.iter().flat_map(|c| &c.bodies))
@@ -1286,6 +1309,7 @@ impl World {
         self.run_miracles(&mut out);
         self.run_hands(&mut out);
         self.run_stars(&mut out);
+        self.run_yard(&mut out);
         self.run_organs(&mut out);
         self.run_chariots(&mut out);
         self.run_soldiers(&mut out);
@@ -1617,6 +1641,7 @@ impl World {
         // chi spinge ha la lama davanti: lo sporco non lo rallenta, il rotolo sì
         let push = self.players[i].kit.push.as_ref().map(|k| k.pace());
         let slam = self.players[i].kit.slam.is_some();
+        let rooted = self.players[i].kit.rack.rooted();
         let mud = if push.is_some() { 1.0 } else { 1.0 - 0.30 * self.dirt(self.players[i].pos) };
         let p = &mut self.players[i];
         p.prev = p.pos;
@@ -1663,7 +1688,7 @@ impl World {
         let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         // con la lama sopra la testa si va piano
-        let want = dir * speed * if slam { 0.45 } else { 1.0 };
+        let want = dir * speed * if rooted { 0.0 } else if slam { 0.45 } else { 1.0 };
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
         let had = vec3(p.vel.x, 0.0, p.vel.z);
         let grip = match () {
