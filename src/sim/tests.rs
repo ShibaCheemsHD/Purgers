@@ -1187,6 +1187,29 @@ fn scatto_in_sequenza_e_in_alto() {
     assert!(flat.0 == 4 && flat.2 > 26.0 && flat.1 < 2.5);
     assert!(up.0 == 4 && up.1 > 7.0 && slant.1 > 5.0 && slant.2 > 15.0);
 }
+/// Contro un muro, guardando in su, si sale lungo la parete; guardando dritto ci si ferma.
+#[test]
+fn scatto_sale_lungo_un_muro() {
+    for (pitch, high) in [(0.75f32, 2.0..6.0), (1.2, 3.0..7.0), (0.0, 0.0..0.5)] {
+        let mut w = world();
+        run(&mut w, 0.3);
+        w.players[0].pos = vec3(4.9, 0.0, 1.2);
+        let go = facing(Input { mv: Vec2::Y, ..idle() }, 0.0, pitch);
+        steps(&mut w, go, 30);
+        let z = w.players[0].pos.z;
+        let (mut top, mut low) = (0.0f32, z);
+        for k in 0..30 {
+            w.step(&[Input { dash: k == 0, ..go }]);
+            let p = w.players[0].pos;
+            top = top.max(p.y);
+            if p.y < 1.0 {
+                low = low.min(p.z);
+            }
+        }
+        println!("PARETE: sguardo {pitch}, fermo a z {z:.2}, sale di {top:.1} m, arriva a {:.1}", w.players[0].pos);
+        assert!(high.contains(&top) && low > z - 0.25);
+    }
+}
 /// Travolge chi sta in mezzo, scansa chi è addosso, e per quel poco non lo tocca nessuno.
 #[test]
 fn scatto_apre_un_varco() {

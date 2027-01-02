@@ -1854,11 +1854,13 @@ impl World {
         }
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
-        // la testa contro un soffitto
-        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(to + Vec3::Y * 1.80) < 0.12) {
+        // la testa contro un soffitto. In uno scatto il passo entra di parecchio nel muro che si ha davanti, prima di esserne
+        // spinto fuori: lì la testa si guarda sopra dov'era, se no il muro farebbe da soffitto e non si salirebbe
+        let head = if flat_want.length() > 0.12 { vec3(at.x, to.y, at.z) } else { to };
+        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(head + Vec3::Y * 1.80) < 0.12) {
             to.y = to.y.min(at.y);
         }
-        if rising && self.props.near(to, 0.22).any(|w| w.probe(to, 0.22, 1.72, 1.88).is_some()) {
+        if rising && self.props.near(head, 0.22).any(|w| w.probe(head, 0.22, 1.72, 1.88).is_some()) {
             to.y = to.y.min(at.y);
         }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {
