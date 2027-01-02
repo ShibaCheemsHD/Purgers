@@ -615,7 +615,7 @@ fn top(b: &mut Build, p: &mut ChildSpawnerCommands) {
 fn hands(b: &mut Build, p: &mut ChildSpawnerCommands) {
     b.group(p, None, across(|n| n.bottom = px(150)), |b, p| {
         let skin = b.skin(Panel::plate(0.88));
-        let node = Node { padding: UiRect::new(px(12), px(17), px(8), px(10)), ..row(11.0) };
+        let node = Node { padding: UiRect::new(px(14), px(17), px(8), px(14)), ..row(11.0) };
         b.group(p, Some(Tag::Prompt), (skin, node), |b, p| {
             b.group(p, Some(Tag::PromptKey), Node::default(), |b, p| b.key(p, b.opts.say(Do::Use), 31.0));
             b.group(p, None, column(0.0), |b, p| {
@@ -1648,6 +1648,8 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ => (false, "", ""),
     };
     c.show(Tag::Prompt, key || offer.is_some());
+    // la scelta si fa coi numeri: il tasto accanto direbbe il falso
+    c.keep(Tag::PromptKey, offer.is_none());
     c.say(Tag::PromptText, say, BONE);
     c.say(Tag::PromptWarn, warn, if warn.starts_with("Objective not") { LAMP } else { COLD });
 }

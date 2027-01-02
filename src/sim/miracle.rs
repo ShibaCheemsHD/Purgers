@@ -1330,6 +1330,8 @@ impl World {
     fn strike_at(&mut self, c: &mut Cast, act: usize, at: Vec3, r: f32, dir: Option<Vec3>, power: f32, out: &mut Out) {
         let Some(el) = c.el() else { return };
         let first = c.seen.insert((act, u32::MAX));
+        // il Raggio tenuto acceso comincia sopra la testa: un lampo lì, a ogni ripresa, coprirebbe gli occhi
+        let first = first && !(c.lit > 0.0 && matches!(c.make, Make::Cast(Piece::Ray, _)));
         self.sign(Sign::Hit { at, r, el, first }, out);
         let clean = if el == Element::Light { 1.8 } else { 1.1 };
         self.scour(at, r * clean, Vec3::Y, 5.0, |_| 2.0, out);
