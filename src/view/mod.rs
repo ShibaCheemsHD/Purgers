@@ -39,6 +39,7 @@ mod motion;
 mod meadow;
 mod volume;
 mod wake;
+mod lab;
 mod land;
 mod nest;
 mod nursery;
@@ -490,6 +491,7 @@ impl Plugin for ViewPlugin {
         .add_systems(First, |mut v: ResMut<View>| v.pending.clear())
         .add_plugins((pace::plugin, day::plugin, wake::plugin, land::plugin))
         .add_systems(PreUpdate, (flow::run, controls).chain().after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, lab::sync.after(flow::run))
         .add_systems(FixedUpdate, step)
         .add_systems(PreUpdate, load::serve.after(flow::run))
         .add_systems(PreUpdate, pace::mark::<15>.after(controls))
@@ -518,7 +520,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 47";
+pub const NAMED: &str = "Purgers - prova 48";
 
 #[derive(Component)]
 pub struct Cam;
@@ -689,22 +691,6 @@ fn controls(
 
 /// I tasti del campo prova: far comparire nemici, fermarli, ricominciare.
 fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut View) {
-    // qui i miracoli si provano uno dietro l'altro
-    let h = &mut view.sim.players[0].halo;
-    h.grace = crate::sim::miracle::GRACE;
-    h.wait = h.wait.map(|w| w.min(1.5));
-    if keys.just_pressed(KeyCode::F1) {
-        look.mode = Mode::Dummy;
-        view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Dummy);
-        view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Dummy);
-        view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Dummy);
-    }
-    if keys.just_pressed(KeyCode::F2) {
-        look.mode = Mode::Fight;
-        view.sim.pack.iter_mut().for_each(|f| f.mode = Mode::Fight);
-        view.sim.fleas.iter_mut().for_each(|f| f.mode = Mode::Fight);
-        view.sim.hoard.iter_mut().for_each(|h| h.mode = Mode::Fight);
-    }
     if keys.just_pressed(KeyCode::Digit4) && !round {
         let p = &view.sim.players[0];
         let at = p.pos + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -6.0);

@@ -892,7 +892,7 @@ impl World {
             let (at, turn, spot) = s.zone.yards[k];
             let near = at.distance(vec2(here.x, here.z));
             let at = self.soil.on(vec3(at.x, 0.0, at.y));
-            if !s.camps[k] && (near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 || shot(at)) {
+            if !s.camps[k] && !self.lab.quiet && (near < WAKE + spot.room() - 6.5 && here.y - at.y < 14.0 || shot(at)) {
                 s.camps[k] = true;
                 let (flayed, fleas, junk) = spot.guards(k);
                 let (flayed, fleas) = s.swell((flayed, fleas));
@@ -983,6 +983,7 @@ impl World {
         });
         if let Some(k) = met
             && !inside
+            && !self.lab.quiet
             && self.due.is_empty()
         {
             let b = &s.bands[k];

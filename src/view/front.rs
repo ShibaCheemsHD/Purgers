@@ -85,7 +85,7 @@ impl Flow {
     }
     /// Come si chiama ciò che si va a fare, e dove.
     pub fn errand(&self) -> Option<String> {
-        let (w, k) = self.sent()?;
+        let (w, k) = self.sent().filter(|_| !self.lab.on)?;
         Some(match w.now {
             Now::Choose => {
                 let o = w.offers.get(k)?;

@@ -1,7 +1,7 @@
 //! I fogli che si aprono sopra al gioco: menu, pausa, opzioni, comandi, tavolo della zona, rastrelliera, banco dei
 //! miracoli, rapporto. Qui si disegnano; cosa fa ogni voce lo decide `flow.rs`.
 use super::board::Board;
-use super::{bench, front};
+use super::{bench, front, lab};
 use super::flow::{Act, Ask, Flow, Sheet, Stage};
 use super::icons::Icon;
 use super::opts::{KEYS, LIST, Opts, name};
@@ -229,6 +229,7 @@ fn explain(act: Option<&Act>) -> &'static str {
     match act {
         Some(Act::Turn(k)) => LIST[*k].what,
         Some(Act::Card(w)) => w.card().brief,
+        Some(Act::Lab(t)) => t.what(),
         _ => "",
     }
 }
@@ -243,7 +244,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
     let dark = match sheet {
         // la mappa della guerra È il foglio
         Sheet::Main | Sheet::Table => 0.0,
-        Sheet::Wonders | Sheet::Wonder => 0.80,
+        Sheet::Wonders | Sheet::Wonder | Sheet::Lab => 0.80,
         _ => 0.66,
     };
     let node = Node {
@@ -268,6 +269,7 @@ fn page(cmd: &mut Commands, l: &mut Leaf, war: &Board, t: f32) {
             Sheet::Wonder => bench::one(l, p),
             Sheet::Table => front::page(l, p, war),
             Sheet::Rack => rack(l, p),
+            Sheet::Lab => lab::page(l, p),
             Sheet::None => {}
         }
     });
@@ -297,6 +299,7 @@ fn main(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     p.spawn(at).with_children(|p| {
         let all = [
             (Act::Play, "PLAY"),
+            (Act::Open(Sheet::Lab), "TEST MENU"),
             (Act::Open(Sheet::Keys), "CONTROLS"),
             (Act::Open(Sheet::Options), "OPTIONS"),
             (Act::Quit, "QUIT"),
@@ -315,17 +318,20 @@ fn pause(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         l.head(p, "PAUSED", 76.0, BONE);
         let leave = match stage {
             Stage::Depot => (Act::Menu, "MAIN MENU"),
-            Stage::Shift => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON MISSION"),
+            Stage::Shift if !l.flow.lab.on => (Act::Open(Sheet::Sure(Ask::Leave)), "ABANDON MISSION"),
             _ => (Act::Depot, "BACK TO DEPOT"),
         };
-        let quit = if stage == Stage::Shift { Act::Open(Sheet::Sure(Ask::Quit)) } else { Act::Quit };
-        let all = [
+        let quit = if stage == Stage::Shift && !l.flow.lab.on { Act::Open(Sheet::Sure(Ask::Quit)) } else { Act::Quit };
+        let mut all = vec![
             (Act::Resume, "RESUME"),
             (Act::Open(Sheet::Keys), "CONTROLS"),
             (Act::Open(Sheet::Options), "OPTIONS"),
             leave,
             (quit, "QUIT"),
         ];
+        if l.flow.testing() {
+            all.insert(1, (Act::Open(Sheet::Lab), "TEST MENU"));
+        }
         list(l, p, &all, 42.0);
     });
 }

@@ -62,7 +62,8 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 35] = [
+const GAME: [&str; 36] = [
+    "collaudo",
     "quadretti",
     "guerra",
     "tavolo",
@@ -623,6 +624,8 @@ pub fn from_args() -> Option<Script> {
         "guerra" => vec![60, 90, 120, 200, 240, 280, 345, 450, 490, 520, 600, 640, 690, 740, 760, 772, 784, 800],
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
+        // il menu di prova usato da cima a fondo: da filmare, oppure `--nido 1` per i giri lunghi
+        "collaudo" => vec![1_000_000],
         // gli arredi del deposito, uno per volta, da vicino
         "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
@@ -1817,10 +1820,103 @@ const SHEETS: [(Sheet, usize, usize); 15] = [
     (Sheet::Report, 0, 2),
 ];
 
+/// Il menu di prova come lo userebbe una persona: una voce dopo l'altra, senza mai tornare fuori. I fotogrammi passati a
+/// cadere non contano, e nel registro resta dove si è a ogni passo. Con `--nido 1` i giri lunghi: campo prova, missione
+/// su una mappa nuova, fallita, ricominciata, e ritorno al deposito.
+fn collaudo(v: &mut View, l: &mut Look, flow: &mut Flow) {
+    use super::flow::Act::{self, Back, Lab, Open};
+    use super::lab::Test::*;
+    use crate::sim::deck::Wonder;
+    use crate::sim::lab::Foe;
+    use crate::sim::quest::Goal;
+    enum Do {
+        Pick(Act),
+        Act(Act),
+        Click,
+        End,
+    }
+    use Do::*;
+    static STEP: std::sync::Mutex<(usize, u32)> = std::sync::Mutex::new((0, 0));
+    let m = Open(Sheet::Lab);
+    let hit = |t, wait| [(wait, Pick(Lab(t))), (14, Act(Lab(t)))];
+    let all: Vec<(u32, Do)> = if nest() == 1 {
+        vec![
+            (40, Act(m)),
+            (10, Act(Lab(Cast(Wonder::Hand)))),
+            (30, Click),
+            (60, Act(Lab(Spawn(Foe::Macina)))),
+            (30, Act(Lab(Mission(Goal::Raze)))),
+            (40, Act(Lab(Fail))),
+            (60, Act(Back)),
+            (30, Act(Lab(Mission(Goal::Hunt)))),
+            (40, Act(Lab(Arena))),
+            (30, Act(Act::Depot)),
+            (30, End),
+        ]
+    } else {
+        let mut a = vec![(30, Act(m))];
+        a.extend(hit(Mission(Goal::Hold), 18));
+        a.push((50, Act(m)));
+        a.extend(hit(Mission(Goal::Souls), 12));
+        a.push((45, Act(m)));
+        a.extend(hit(Tab(1), 8));
+        a.extend(hit(Cast(Wonder::Hand), 12));
+        a.extend([(34, Click), (75, Act(m))]);
+        a.extend(hit(Tab(2), 8));
+        a.extend(hit(Spawn(Foe::Flayed), 10));
+        a.extend(hit(Spawn(Foe::Hoarder), 10));
+        a.extend([(14, Act(Back)), (70, Act(m))]);
+        a.extend(hit(Tab(1), 8));
+        a.extend(hit(Cast(Wonder::Organ), 12));
+        a.extend([(30, Click), (110, Act(m))]);
+        a.extend(hit(Tab(3), 8));
+        a.extend(hit(Go(0), 24));
+        a.push((45, Act(m)));
+        a.extend(hit(Tab(4), 8));
+        a.extend(hit(Sky, 14));
+        a.extend([(8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (8, Act(Lab(Sky))), (14, Act(Back))]);
+        a.push((55, Act(m)));
+        a.extend(hit(Tab(0), 8));
+        a.extend(hit(Win, 14));
+        a.push((80, End));
+        a
+    };
+    if flow.stage == Stage::Drop || flow.force.is_some() {
+        return;
+    }
+    let mut s = STEP.lock().unwrap();
+    s.1 += 1;
+    let Some((wait, act)) = all.get(s.0) else { return };
+    if s.1 < *wait {
+        return;
+    }
+    let p = &v.sim.players[0];
+    let foes = v.sim.pack.len() + v.sim.fleas.len() + v.sim.hoard.len() + v.sim.wheels.len();
+    let goal = v.sim.shift.as_ref().map(|s| (s.quest.goal, s.phase));
+    println!("COLLAUDO {} {:?} {:?} {goal:?} nemici {foes} vita {:.0} a {:.0?}, zona {} prova {} mazzo {:?}: {}", s.0, flow.stage, flow.sheet, p.hp, p.pos, flow.zone.seed, flow.lab.on, p.halo.deck.0, flow.lab.told());
+    match act {
+        Pick(a) => match flow.acts.iter().position(|x| x == a) {
+            Some(k) => flow.pick = k,
+            None => println!("COLLAUDO manca la voce {a:?}"),
+        },
+        Act(a) => flow.force = Some(*a),
+        Click => l.cmd.fire = true,
+        End => {
+            println!("COLLAUDO fine");
+            FILM_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    *s = (s.0 + 1, 0);
+}
+static FILM_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Copioni che passano dal menu al deposito alla zona.
 fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
     let still = |from: Vec3, to: Vec3, fov: f32| Some((Transform::from_translation(from).looking_at(to, Vec3::Y), fov));
     l.cmd = Input::default();
+    if name == "collaudo" {
+        return collaudo(v, l, flow);
+    }
     if name == "menu" {
         match f {
             42 => flow.open(Sheet::Options),
@@ -5239,7 +5335,7 @@ fn capture(mut cmd: Commands, s: Res<Script>, busy: Query<(), With<Capturing>>, 
         let path = format!("{}/{}-{:03}.png", s.dir, s.name, s.frame);
         cmd.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
-    if s.frame > s.end && busy.is_empty() {
+    if (s.frame > s.end || FILM_OVER.load(std::sync::atomic::Ordering::Relaxed)) && busy.is_empty() {
         exit.write(AppExit::Success);
     }
 }

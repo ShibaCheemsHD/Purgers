@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 pub enum Order {
     Shift(Zone),
+    /// Dal menu di prova: si comincia già davanti a ciò che c'è da fare.
+    Trial(Zone),
     Range,
 }
 pub struct Baked {
@@ -146,6 +148,10 @@ impl Job {
             let _turn = KITCHEN.lock().unwrap_or_else(|e| e.into_inner());
             let sim = match order {
                 Order::Shift(z) => Sim::shift(z, 1, &quit),
+                Order::Trial(z) => Sim::shift(z, 1, &quit).map(|mut w| {
+                    w.begin();
+                    w
+                }),
                 Order::Range => Some(Sim::range(Mode::Dummy, 1)),
             };
             if let Some(b) = sim.and_then(|s| bake(s, STOCK.lock().unwrap().clone().unwrap_or_default(), &quit)) {

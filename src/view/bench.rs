@@ -14,7 +14,7 @@ pub fn stage() -> Node {
 pub fn spot(x: f32, y: f32, w: f32, h: f32) -> Node {
     free(|n| (n.left, n.top, n.width, n.height) = (px(x), px(y), px(w), px(h)))
 }
-fn figure(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &Card, size: f32, ink: Color, force: Color) {
+pub fn figure(l: &mut Leaf, p: &mut ChildSpawnerCommands, c: &Card, size: f32, ink: Color, force: Color) {
     let skin = l.skin(Panel::figure(c.wonder, ink, force));
     p.spawn((skin, Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }));
 }

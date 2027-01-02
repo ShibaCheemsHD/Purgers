@@ -4,6 +4,7 @@ use super::load::{Baked, Job, News, Order};
 use super::opts::{self, Do, Opts};
 use super::sheet::{Row, Track};
 use super::board::Board;
+use super::lab::{Lab, Test};
 use super::front::Front;
 use super::{Look, View, prova};
 use crate::sim::deck::Wonder;
@@ -44,6 +45,8 @@ pub enum Sheet {
     Wonder,
     Table,
     Rack,
+    /// Il menu di prova: vedi `lab.rs`.
+    Lab,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ask {
@@ -86,6 +89,8 @@ pub enum Act {
     Fit(Mod),
     /// Dal rapporto: al tavolo della guerra, a vedere che cosa è cambiato.
     Front,
+    /// Una voce del menu di prova.
+    Lab(Test),
 }
 
 /// Com'è andato il turno appena finito.
@@ -119,6 +124,8 @@ pub struct Flow {
     pub sheet: Sheet,
     /// Da che foglio si è arrivati alle opzioni.
     from: Sheet,
+    /// Il menu di prova, e ciò che si è scelto lì.
+    pub lab: Lab,
     /// Secondi da quando è cominciata questa fase.
     pub t: f32,
     pub zone: Zone,
@@ -128,7 +135,7 @@ pub struct Flow {
     pub range: bool,
     /// Si arriva dal menu: la telecamera plana fino alle spalle.
     pub glide: bool,
-    job: Option<Job>,
+    pub(super) job: Option<Job>,
     pub baked: Option<Box<Baked>>,
     /// Velo bianco sopra tutto, 0..1, e fotogrammi in cui resta mentre la scheda video riceve la zona.
     pub white: f32,
@@ -155,7 +162,7 @@ pub struct Flow {
     pub force: Option<Act>,
     pub spoils: f32,
     /// Il mazzo con cui si è entrati al campo prova, dove si prova anche ciò che non si possiede.
-    kept: Option<Deck>,
+    pub(super) kept: Option<Deck>,
     /// Nelle prove automatiche il salvataggio di chi gioca non si tocca.
     keeps: bool,
     /// Aspetta la costruzione invece di andare avanti: nelle prove automatiche il tempo non è quello vero.
@@ -175,7 +182,10 @@ impl Flow {
         let ledger = if scripted { Ledger::default() } else { read() };
         let zone = if scripted { super::prova::zone() } else { Zone::roll(next_seed(now)) };
         let zone_seed = zone.seed;
+        let mut lab = Lab::new(zone_seed);
+        lab.mods = ledger.mods;
         Flow {
+            lab,
             stage: if range { Stage::Range } else { Stage::Menu },
             sheet: if range { Sheet::None } else { Sheet::Main },
             from: Sheet::Main,
@@ -208,7 +218,7 @@ impl Flow {
     /// Il mondo è fermo?
     pub fn halted(&self) -> bool {
         self.hold > 0
-            || matches!(self.sheet, Sheet::Pause | Sheet::Options | Sheet::Keys | Sheet::Sure(_) | Sheet::Report)
+            || matches!(self.sheet, Sheet::Pause | Sheet::Options | Sheet::Keys | Sheet::Sure(_) | Sheet::Report | Sheet::Lab)
                 && self.stage != Stage::Menu
             || self.stage == Stage::Range && self.sheet != Sheet::None
     }
@@ -257,7 +267,7 @@ impl Flow {
     }
     /// Il miracolo si può portare: è suo, o si è al campo prova.
     pub fn open_to(&self, w: Wonder) -> bool {
-        self.stage == Stage::Range || self.ledger.owns(w)
+        self.testing() || self.ledger.owns(w)
     }
     pub fn title(&self) -> String {
         format!("Zone {:04}", self.zone.seed % 10_000)
@@ -277,7 +287,7 @@ fn read() -> Ledger {
     file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Ledger::default(), |t| Ledger::load(&t))
 }
 
-fn home(view: &mut View, look: &mut Look) {
+pub(super) fn home(view: &mut View, look: &mut Look) {
     view.enter(Sim::depot(1));
     (look.yaw, look.pitch, look.aim_t) = (0.0, -0.05, 0.0);
 }
@@ -345,6 +355,9 @@ pub fn run(
         }
         esc = false;
     }
+    if !busy {
+        flow.lab_keys(&keys, &mut view, &mut look, &mut opts);
+    }
     let lost = !window.0.focused && !scripted;
     let hand = flow.t > 0.2 && keys.just_pressed(opts.key(Do::Use));
     match flow.sheet {
@@ -358,6 +371,7 @@ pub fn run(
         Sheet::Sure(Ask::Reset) if esc => flow.open(Sheet::Options),
         Sheet::Sure(Ask::Retreat) if esc => flow.open(Sheet::Table),
         Sheet::Sure(_) if esc => flow.open(Sheet::Pause),
+        Sheet::Lab if esc => flow.close_lab(&mut view, &mut look, &mut opts),
         Sheet::Wonder if esc => flow.wonders(),
         Sheet::Wonders | Sheet::Table | Sheet::Rack if esc || hand => {
             opts.save();
@@ -368,7 +382,8 @@ pub fn run(
     let mut chosen = None;
     if !flow.acts.is_empty() && flow.sheet != Sheet::None && !busy {
         let act = flow.acts[flow.pick.min(flow.acts.len() - 1)];
-        let turn = matches!(act, Act::Turn(_));
+        let turns = |a: Act| matches!(a, Act::Turn(_)) || matches!(a, Act::Lab(t) if t.turns());
+        let turn = turns(act);
         let go = |a, b| keys.any_just_pressed([a, b]);
         let spots: Vec<_> = rows.iter().map(|r| (r.0.k, r.2.translation, r.1.size)).collect();
         let mut step = None;
@@ -430,7 +445,7 @@ pub fn run(
             || hit && mouse.just_pressed(MouseButton::Left)
         {
             chosen = Some((act, 1));
-        } else if matches!(act, Act::Turn(_)) && hit && mouse.just_pressed(MouseButton::Right) {
+        } else if turns(act) && hit && mouse.just_pressed(MouseButton::Right) {
             chosen = Some((act, -1));
         }
     }
@@ -493,6 +508,8 @@ pub fn run(
                 flow.go(Stage::Depot);
                 (look.yaw, look.pitch) = (0.0, -0.05);
             }
+            Act::Lab(t) => flow.test(t, by, &mut view, &mut look, &mut opts),
+            Act::Open(Sheet::Lab) => flow.open_lab(&view.sim),
             Act::Open(s) => {
                 if !matches!(s, Sheet::Sure(_)) {
                     flow.from = flow.sheet;
@@ -506,9 +523,11 @@ pub fn run(
                 flow.open(Sheet::Options);
             }
             Act::Quit | Act::Yes(Ask::Quit) => {
+                // chi se ne va a metà missione l'ha persa; a metà prova no
+                let trial = flow.lab.on;
+                flow.leave_lab(&mut opts);
                 opts.save();
-                // chi se ne va a metà missione l'ha persa
-                if flow.stage == Stage::Shift {
+                if flow.stage == Stage::Shift && !trial {
                     flow.report(false, 0);
                 }
                 flow.keep();
@@ -525,17 +544,11 @@ pub fn run(
             Act::Depot | Act::Front | Act::Yes(Ask::Leave) => {
                 home(&mut view, &mut look);
                 // la prossima zona è un'altra
-                if flow.stage == Stage::Range {
-                    if let Some(d) = flow.kept.take()
-                        && flow.ledger.allow(opts.deck) != opts.deck
-                    {
-                        opts.deck = d;
-                    }
-                } else {
-                    if flow.stage == Stage::Shift {
-                        flow.report(false, 0);
-                        flow.keep();
-                    }
+                if flow.testing() {
+                    flow.leave_lab(&mut opts);
+                } else if flow.stage == Stage::Shift {
+                    flow.report(false, 0);
+                    flow.keep();
                 }
                 flow.sheet = Sheet::None;
                 let told = act != Act::Depot && flow.ledger.war.is_some();
@@ -559,6 +572,7 @@ pub fn run(
                 opts.save();
                 match flow.sheet {
                     Sheet::Wonders | Sheet::Table | Sheet::Rack => flow.sheet = Sheet::None,
+                    Sheet::Lab => flow.close_lab(&mut view, &mut look, &mut opts),
                     Sheet::Wonder => flow.wonders(),
                     Sheet::Sure(Ask::Reset) => flow.open(Sheet::Options),
                     Sheet::Sure(Ask::Retreat) => flow.open(Sheet::Table),
@@ -599,6 +613,7 @@ pub fn run(
                 if flow.ledger.take(m) {
                     flow.keep();
                 }
+                flow.lab.mods = flow.ledger.mods;
                 flow.dirty = true;
             }
         }
@@ -606,7 +621,7 @@ pub fn run(
     }
 
     // --------------------------------------------------------------- le fasi
-    if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
+    if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) || flow.lab.on {
         let p = &mut view.sim.players[0];
         (p.halo.deck, p.kit.mods) = (opts.deck, flow.ledger.mods);
     }
@@ -678,7 +693,8 @@ pub fn run(
                 flow.another();
                 if flow.stage == Stage::Drop {
                     flow.range = false;
-                    flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
+                    let z = flow.zone.clone();
+                    flow.job = Some(Job::start(if flow.lab.on { Order::Trial(z) } else { Order::Shift(z) }));
                 }
             }
         }
@@ -689,7 +705,7 @@ pub fn run(
             view.enter_baked(*flow.baked.take().unwrap());
             let p = &mut view.sim.players[0];
             let endless = p.kit.endless;
-            p.kit = Kit::with(flow.ledger.mods);
+            p.kit = Kit::with(if flow.lab.on { flow.lab.mods } else { flow.ledger.mods });
             p.kit.endless = endless;
             if !flow.range && flow.zone.brief.helped(crate::sim::war::Mission::Groundwork) {
                 // i genieri hanno lasciato il doppio dei colpi
@@ -700,6 +716,7 @@ pub fn run(
             (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { -0.75 }, 0.0);
             (flow.white, flow.hold) = (1.0, 8);
             flow.go(if flow.range { Stage::Range } else { Stage::Shift });
+            flow.landed(&mut view, &mut look, &mut opts);
         }
     } else if flow.hold > 0 {
         flow.hold -= 1;
@@ -707,6 +724,12 @@ pub fn run(
         flow.white = (flow.white - dt / 0.7).max(0.0);
     }
     if flow.stage == Stage::Shift
+        && let Some(s) = view.sim.shift.as_ref()
+        && let Phase::Done(end) = s.phase
+        && flow.lab.on
+    {
+        flow.trial_over(end, &view);
+    } else if flow.stage == Stage::Shift
         && let Some(s) = view.sim.shift.as_ref()
         && let Phase::Done(end) = s.phase
     {

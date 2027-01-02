@@ -1762,7 +1762,7 @@ fn drill(c: &mut Canvas, sim: &Sim, look: &Look) {
         let mode = if look.mode == Mode::Dummy { "still" } else { "attacking" };
         format!(
             "Enemies {mode}\n\
-             F1 still, F2 attacking, F5 start over\n\
+             F1 test menu, F2 still or attacking, F5 start over\n\
              4 a flayed and a flea\n\
              5 a pack, 6 a swarm, 7 a hoarder\n\
              8 in front of the next nest\n\
@@ -1810,6 +1810,7 @@ fn drop_page(c: &mut Canvas, flow: &Flow) {
     }
     let wait = flow.t > 4.0;
     let (title, say) = match flow.range {
+        false if flow.lab.on => (flow.zone.goal().name().into(), flow.zone.goal().what().into()),
         true => ("Test range".into(), "One moment, getting it ready".into()),
         false if wait => (flow.title(), "The zone is still taking shape".into()),
         false => (flow.title(), format!("{}. {}", flow.zone.goal().name(), flow.zone.goal().what())),

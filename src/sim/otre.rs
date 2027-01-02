@@ -609,7 +609,7 @@ impl World {
             let room = rooms.filter(|p| gap(p) > CLOSE).min_by(|a, b| gap(a).total_cmp(&gap(b)));
             mouths.push(self.soil.on(room.unwrap_or(hive)));
         }
-        let room = FULL.saturating_sub(self.alive() + self.due.len());
+        let room = if self.lab.quiet { 0 } else { FULL.saturating_sub(self.alive() + self.due.len()) };
         let all = HORDE.0 + HORDE.1;
         // il tempo di arrivare al limite della vista e di girargli attorno
         let until = self.time + gap(&mouths[mouths.len() - 1]) / 6.0 + 14.0;
@@ -628,6 +628,9 @@ impl World {
     /// Mette in arrivo un gruppo attorno ad `at`.
     pub(super) fn gather_at(&mut self, at: Vec3, big: usize, small: usize, mind: Mind) {
         // le pulci chiamano i portali e basta: ne bastano poche per gruppo, e chi manca lo rimpiazza qualche scorticato
+        if self.lab.quiet {
+            return;
+        }
         let few = small.min(6 + big / 2);
         let (big, small) = (big + (small - few) / 6, few);
         for i in 0..big + small {

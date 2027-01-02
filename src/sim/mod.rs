@@ -29,6 +29,7 @@ pub mod gait;
 pub mod gloom;
 pub mod brawn;
 mod burrow;
+pub mod lab;
 mod gore;
 pub mod hand;
 pub mod hoarder;
@@ -760,6 +761,8 @@ pub struct World {
     /// Conti sulla stabilità in corso.
     sums: Vec<stand::Sum>,
     pub rng: Rng,
+    /// Le regole tolte dal menu di prova.
+    pub lab: lab::Lab,
     pub time: f32,
     ids: u32,
     pub ev: Vec<Ev>,
@@ -922,6 +925,7 @@ impl World {
             hinges: vec![],
             sums: vec![],
             rng: Rng::new(7),
+            lab: Default::default(),
             time: 0.0,
             ids: block(),
             phys,
@@ -1094,6 +1098,9 @@ impl World {
             let dmg = self.lodge(who, dmg - soak, out);
             let p = &mut self.players[who];
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
+            if self.lab.god {
+                p.hp = 100.0;
+            }
             p.hurt.last = dmg + if p.since_hurt < 0.8 { p.hurt.last } else { 0.0 };
             p.since_hurt = 0.0;
             p.strain.struck(dmg);
@@ -1266,6 +1273,7 @@ impl World {
             c.body.prev = c.body.pose;
         }
         let mut out = Out::default();
+        self.run_lab();
         for (i, inp) in inputs.iter().enumerate().take(self.players.len()) {
             if self.sprawl(i, inp.yaw, inp.pitch, &mut out) {
                 continue;

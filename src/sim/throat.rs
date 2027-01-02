@@ -804,6 +804,9 @@ impl World {
 
     /// Quante pulci e quanti scorticati possono ancora nascere da una bocca in `c`.
     fn berths(&self, c: Vec3) -> (usize, usize) {
+        if self.lab.quiet {
+            return (0, 0);
+        }
         let here = |p: Vec3, m: &super::mind::Mind| m.aware() && p.distance(c) < CROWD;
         let fleas = self.fleas.iter().filter(|f| here(f.pos, &f.mind)).count();
         let pack = self.pack.iter().filter(|f| here(f.pos, &f.mind)).count();

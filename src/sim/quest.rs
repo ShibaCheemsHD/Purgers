@@ -686,7 +686,7 @@ impl World {
             Some(Ambush::Hunters) => 25.0,
             _ => return,
         };
-        if s.time < due || !self.players[0].grounded {
+        if s.time < due || !self.players[0].grounded || self.lab.quiet {
             return;
         }
         let what = s.quest.trap.take().unwrap();
@@ -849,7 +849,7 @@ impl World {
         }
     }
     /// Un posto ha finito.
-    fn finish(&mut self, k: usize, s: &mut Shift, out: &mut Out) {
+    pub(super) fn finish(&mut self, k: usize, s: &mut Shift, out: &mut Out) {
         let goal = s.quest.goal;
         let p = &mut s.quest.posts[k];
         p.state = State::Done;

@@ -1254,7 +1254,7 @@ impl World {
 
     /// Chi dorme in una stanza si alza quando qualcuno sta per entrarci.
     fn stand_up(&mut self, i: usize) {
-        if self.tick % 15 != 0 || !self.nests[i].awake || self.nests[i].pure.is_some() || self.shift.is_none() {
+        if self.lab.quiet || self.tick % 15 != 0 || !self.nests[i].awake || self.nests[i].pure.is_some() || self.shift.is_none() {
             return;
         }
         let who = self.players[0].pos;
