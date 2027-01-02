@@ -242,6 +242,12 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
         Arm::Snare if k.ring.away => vec![
             ([vec3(HOOP + 0.10, -0.10, -0.82), vec3(-0.25, 0.70, -0.30)], hill(k.ring.since, 0.0, 0.07, 0.14, 0.34)),
             ([vec3(HOOP, -0.24 + 0.006 * (now * 5.0).sin(), -0.78), vec3(0.0, 0.50, 0.0)], span(k.ring.since, 0.14, 0.34)),
+            // uno strattone verso il petto, poi si regge il peso del fascio che si dibatte
+            ([vec3(HOOP + 0.03, -0.20, -0.46), vec3(0.10, 0.78, 0.10)], hill(k.ring.tug, 0.0, 0.10, 0.20, 0.60)),
+            (
+                [vec3(HOOP + 0.02, -0.27, -0.58) + vec3((now * 31.0).sin(), (now * 43.0).cos(), (now * 37.0).sin()) * 0.006, vec3(0.05, 0.62, 0.05)],
+                span(k.ring.tug, 0.25, 0.60),
+            ),
         ],
         // la si tiene sul ginocchio e si pompa: una canna a ogni colpo di mantice
         Arm::Mixer if u > 0.0 => vec![

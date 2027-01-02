@@ -94,12 +94,14 @@ pub struct Ring {
     pub away: bool,
     /// Da quanto è partita.
     pub since: f32,
+    /// Da quanto si tira la corda del Cappio, che si stringe o tiene il fascio.
+    pub tug: f32,
     pub crest: Crest,
     down: bool,
 }
 impl Default for Ring {
     fn default() -> Ring {
-        Ring { wait: 0.0, load: None, away: false, since: 9.0, crest: Crest::default(), down: true }
+        Ring { wait: 0.0, load: None, away: false, since: 9.0, tug: 0.0, crest: Crest::default(), down: true }
     }
 }
 impl Ring {
@@ -409,6 +411,13 @@ impl World {
         n.t += DT;
         let alive = self.players.get(n.who).is_some_and(|p| p.hp > 0.0 && p.limp.is_none());
         let held = alive && inp.is_some_and(|i| i.fire && i.arm == Arm::Snare);
+        if let Some(p) = self.players.get_mut(n.who) {
+            p.kit.ring.tug = match n.knot {
+                Knot::Fly | Knot::Open => 0.0,
+                Knot::Draw => n.t,
+                Knot::Tie => DRAW + n.t,
+            };
+        }
         match n.knot {
             Knot::Fly => {
                 let all = (n.from.distance(n.goal) / CAST).max(0.10);
