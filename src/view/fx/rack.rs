@@ -232,6 +232,28 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
         let pick = |k: isize| r[k.clamp(0, r.len() as isize - 1) as usize];
         let side = (r[r.len() - 1].0 - r[0].0).cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(r[r.len() - 1].0 - r[0].0).normalize_or(Vec3::Y);
+        // l'anima del getto: piena alla bocca, si assottiglia e si strappa a mezza strada
+        let mut line = vec![];
+        for k in 0..r.len() as isize - 1 {
+            let (a, b, c, d) = (pick(k - 1), pick(k), pick(k + 1), pick(k + 2));
+            for j in 0..5 {
+                let t = j as f32 / 5.0;
+                let (old, own) = (b.1 + (c.1 - b.1) * t, b.2 + (c.2 - b.2) * t);
+                let fat = (0.060 + 0.022 * (own * 1.3).sin() + 0.016 * (own * 2.9).sin()) * (1.0 - old / 0.42);
+                if fat > 0.008 {
+                    let p = ((b.0 * 2.0) + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
+                    line.push((p, fat));
+                }
+            }
+        }
+        let end = r[r.len() - 1];
+        if end.1 == 0.0 {
+            line.push((end.0, 0.05));
+        }
+        if line.len() > 2 {
+            line[0].1 = 0.003;
+            s.cord(&line, false, mat::PLASTER_C);
+        }
         // non un tubo: tante gocce lunghe che volano fitte, e si aprono a ventaglio man mano che vanno
         for k in 0..r.len() as isize - 1 {
             let (a, b, c, d) = (pick(k - 1), pick(k), pick(k + 1), pick(k + 2));
@@ -249,10 +271,10 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
                 let (turn, far) = (own(2) * TAU, own(3).sqrt());
                 let off = (side * turn.cos() + up * turn.sin()) * far * (0.015 + 0.75 * old);
                 // grosse quelle in mezzo, minute quelle che scappano di lato
-                let fat = (0.022 + 0.055 * own(4) * own(4)) * (1.25 - 0.6 * far) * (0.75 + 1.1 * old).min(1.35);
-                let long = (0.16 + 0.26 * own(5)) * (1.0 - 0.5 * old).max(0.5);
+                let fat = (0.018 + 0.042 * own(4) * own(4)) * (1.25 - 0.6 * far) * (0.75 + 1.1 * old).min(1.35);
+                let long = (0.26 + 0.42 * own(5)) * (1.0 - 0.5 * old).max(0.5);
                 let (q, tail) = (p + off, go * long + off * 0.25);
-                s.cord(&[(q - tail * 0.6, 0.003), (q, fat * 0.65), (q + tail * 0.25, fat), (q + tail * 0.38, fat * 0.7), (q + tail * 0.42, 0.003)], mat::PLASTER_C);
+                s.cord(&[(q - tail * 0.6, 0.003), (q, fat * 0.65), (q + tail * 0.25, fat), (q + tail * 0.38, fat * 0.7), (q + tail * 0.42, 0.003)], false, mat::PLASTER_C);
             }
         }
     }
