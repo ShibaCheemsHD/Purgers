@@ -410,3 +410,14 @@ pub fn show(
     }
 }
 const _: () = assert!(BIRDS <= 32);
+
+/// Lo spazio dei corvi sulla scheda si conta in corvi interi, e gli indici sono sempre gli stessi: vedi `fluid.rs`.
+#[test]
+fn ogni_corvo_ha_gli_stessi_vertici() {
+    let mut b = Buf::default();
+    for (k, open) in [0.0, 1.0, 1.0].into_iter().enumerate() {
+        crow(&mut b, Vec3::X * k as f32, Vec3::Z, Vec3::Y, 0.4 * k as f32, open, 1.2);
+        assert_eq!(b.pos.len(), (k + 1) * CROW);
+    }
+    assert!(b.idx.iter().enumerate().all(|(k, i)| k as u32 == *i));
+}

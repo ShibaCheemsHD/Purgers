@@ -30,6 +30,8 @@ pub struct Sown {
     /// Riquadri cambiati già pronti che aspettano gli altri dello stesso colpo, e da quanti fotogrammi.
     held: HashMap<usize, (usize, u32, Option<Mesh>)>,
     wait: u32,
+    /// Da dove, con che raggi e con che erba l'ultima volta era tutto a posto.
+    calm: Option<(Vec2, [f32; 3], Vec<u32>)>,
 }
 
 pub fn grow(
@@ -58,6 +60,11 @@ pub fn grow(
     let eye = look.eye().xz();
     let away = |k: usize| away(k, eye);
     let sown = &mut *sown;
+    // se l'ultima volta non mancava niente, non si è scritto sull'erba e ci si è mossi appena, non manca niente neanche adesso
+    if sown.calm.as_ref().is_some_and(|(p, r, revs)| p.distance_squared(eye) < 1.0 && *r == reach && *revs == sim.meadow.revs) {
+        return;
+    }
+    sown.calm = None;
     sown.tiles.retain(|k, t| {
         let keep = away(*k) < reach[2] + 2.0 * SLACK;
         if let Some(e) = t.2.filter(|_| !keep) {
@@ -89,6 +96,10 @@ pub fn grow(
                 }
             }
         }
+    }
+    if todo.is_empty() && sown.held.is_empty() {
+        sown.calm = Some((eye, reach, sim.meadow.revs.clone()));
+        return;
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
     // un poco per volta, a tempo; di più dopo un salto o un volo veloce: se no per un attimo il campo finisce a zig zag

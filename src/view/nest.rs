@@ -522,6 +522,13 @@ fn dirt(
     meshes: &mut Assets<Mesh>,
     drawn: &mut Drawn,
 ) {
+    // quasi sempre non è cambiato niente: lo si vede senza mettere in fila tutti i riquadri
+    let same = |(i, n): (usize, &crate::sim::nest::Nest)| {
+        n.filth.revs.iter().zip(&drawn.tiles[i]).all(|(r, t)| *r == t.0) && n.throats.iter().zip(&drawn.alive[i]).all(|(l, a)| l.alive == *a)
+    };
+    if !drawn.tiles.is_empty() && sim.nests.len() == drawn.tiles.len() && sim.nests.iter().enumerate().all(same) {
+        return;
+    }
     let all = squares(sim);
     if all.is_empty() {
         return;
