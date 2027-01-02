@@ -22,6 +22,8 @@ const WAIT: u32 = 24;
 const FAR: f32 = 400.0;
 /// Quanto lontano punta chi segue la strada.
 const AHEAD: f32 = 7.0;
+/// Entro quanti metri chi è fuori strada cerca un pavimento.
+const LOST: i32 = 7;
 const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 const NONE: i16 = i16::MIN;
 
@@ -125,6 +127,14 @@ impl Map {
             all.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 2.2)
         };
         here.or_else(around).map(|n| n.1)
+    }
+    /// Il pavimento più vicino a chi ne è finito lontano: in cima a una parete, o dentro la carne.
+    fn near(&self, p: Vec3) -> Option<usize> {
+        let q = ((vec2(p.x, p.z) - self.lo) / CELL).floor().as_ivec2();
+        let all = (-LOST..=LOST).flat_map(|z| (-LOST..=LOST).map(move |x| q + IVec2::new(x, z)));
+        let here = all.filter(|c| c.cmpge(IVec2::ZERO).all() && c.cmplt(self.dims).all()).map(|c| (c.x + c.y * self.dims.x) as usize);
+        let floors = here.flat_map(|i| (0..FLOORS).map(move |k| i * FLOORS + k)).filter(|n| self.get(*n).is_some());
+        floors.map(|n| (self.spot(n).distance(p), n)).filter(|n| n.0 < LOST as f32 + 2.0).min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }
     /// Quanto costa passare dal pavimento `a` a `b`, che sta nella colonna accanto. Giù ci si butta, su no.
     fn step(&self, a: usize, b: usize, long: f32) -> Option<f32> {
@@ -309,6 +319,10 @@ impl Burrow {
         let w = who.map_or(Some(&self.out), |k| self.preys.get(k))?;
         w.left.get(self.map.find(from)?).copied().filter(|d| *d < f32::MAX)
     }
+    /// Il pavimento più vicino a chi ha perso la strada.
+    pub fn back(&self, from: Vec3) -> Option<Vec3> {
+        self.map.near(from).map(|n| self.map.spot(n))
+    }
     /// Dove puntare per andare da `from` a `to`, dove sta `who`; senza `who`, verso l'uscita più vicina.
     pub fn way(&self, from: Vec3, to: Vec3, who: Option<usize>) -> Vec3 {
         let flat = |v: Vec3| v.with_y(0.0);
@@ -316,7 +330,8 @@ impl Burrow {
             return to;
         }
         let Some(w) = who.map_or(Some(&self.out), |k| self.preys.get(k)).filter(|w| !w.left.is_empty()) else { return to };
-        let Some(mut at) = self.map.find(from) else { return to };
+        // chi è in cima a una parete torna prima sulla strada: dritto verso la preda finirebbe nella carne
+        let Some(mut at) = self.map.find(from) else { return self.back(from).unwrap_or(to) };
         let mut aim = None;
         for k in 0..12 {
             let next = self.map.nexts(at).filter(|(j, long)| self.map.step(at, *j, *long).is_some());

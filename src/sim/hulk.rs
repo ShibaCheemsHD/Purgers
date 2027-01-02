@@ -599,6 +599,17 @@ impl Hulk {
         }
         best
     }
+    /// Chi è finito nel pieno della carne, senza aria sopra entro due metri: il pavimento più vicino da cui riemergere.
+    /// `floor` lo farebbe risalire attraverso tutto il corpo, fin sulla schiena.
+    pub fn sunk(&self, p: Vec3) -> Option<Vec3> {
+        let part = &self.parts[0];
+        let o = self.local(p) + Vec3::Y * KNEE;
+        let deep = part.covers(p, 0.0) && (0..=8).all(|k| part.vol.dist(o + Vec3::Y * 0.25 * k as f32) < 0.0);
+        if !deep {
+            return None;
+        }
+        self.nav.back(self.local(p)).map(|q| part.pose.transform_point(q))
+    }
     /// Verso fuori dalla superficie, se `p` ci sta sopra.
     pub fn face(&self, p: Vec3) -> Option<Vec3> {
         let near = self.parts.iter().enumerate().filter(|a| a.1.covers(p, 0.3) && a.1.near(p, 0.3));
@@ -1452,6 +1463,7 @@ mod tests {
                 }
             }
             let mut came: Option<f32> = None;
+            let mut deep = 0;
             let t = std::time::Instant::now();
             for i in 0..(most * 60.0) as usize {
                 w.rouse();
@@ -1465,6 +1477,10 @@ mod tests {
                     let l: Vec<_> = all.iter().map(|p| (h.local(*p) / SIZE).as_ivec3().to_string()).collect();
                     println!("  {:3} s, chi gioca {}: {} vicini di {}; {}", i / 60, (h.local(me) / SIZE).as_ivec3(), near, all.len(), l.join(" "));
                 }
+                // nessuno resta sepolto nella carne, né ci passa attraverso
+                let h = w.soil.hulk.as_ref().unwrap();
+                deep = if w.pack.iter().any(|f| h.sunk(f.pos).is_some()) { deep + 1 } else { 0 };
+                assert!(deep < 60, "{name}: uno scorticato sepolto nella carne da un secondo");
                 if near >= 4 {
                     came = Some(i as f32 / 60.0);
                     break;
