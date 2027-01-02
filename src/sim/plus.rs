@@ -85,6 +85,8 @@ pub struct Shell {
     /// Chi insegue, se è ancora vivo.
     prey: Option<u32>,
     pub hot: bool,
+    /// Un pezzo della Valanga: cade di peso e resta lì, non scoppia. Com'era girato quando è partito.
+    stone: Option<Quat>,
     pub body: Body,
 }
 impl Shell {
@@ -217,7 +219,42 @@ impl World {
         let body = Body::new(self.ids, grids()[hot as usize].clone(), Pose::from_translation(from));
         let far = flat(to - from).length();
         let (dur, high) = (0.45 + far / 42.0, 2.0 + far * 0.22);
-        self.hurled.push(Shell { from, to, t: -wait, dur, high, r, dmg, prey, hot, body });
+        self.hurled.push(Shell { from, to, t: -wait, dur, high, r, dmg, prey, hot, stone: None, body });
+    }
+    /// Lancia un pezzo vero, staccato da qualcosa che stava in `pose`.
+    pub(super) fn heave(&mut self, mut piece: Grid, mut pose: Pose, to: Vec3, prey: Option<u32>) {
+        super::pivot(&mut piece, &mut pose);
+        let r = (piece.count as f32 * piece.size.powi(3) * 0.24).cbrt();
+        let far = flat(to - pose.translation).length();
+        self.ids += 1;
+        let (from, turn) = (pose.translation, pose.rotation);
+        let body = Body::new(self.ids, piece, pose);
+        self.hurled.push(Shell { from, to, t: 0.0, dur: 0.75 + far / 34.0, high: 3.0 + far * 0.22, r, dmg: 2.2, prey, hot: false, stone: Some(turn), body });
+    }
+    /// Un pezzo grosso che ricade: chi c'è sotto è schiacciato, e il pezzo rotola ancora un poco.
+    fn plop(&mut self, mut s: Shell, at: Vec3, out: &mut Out) {
+        out.ev.push(Ev::Ball(super::avalanche::Sign::Stone { at, r: s.r }));
+        let wide = s.r + 1.6;
+        self.reap(
+            &mut BTreeMap::new(),
+            6,
+            |f| {
+                let d = f.at - at;
+                (d.length() < wide + f.r).then(|| (s.dmg, flat(d).normalize_or(Vec3::X) * 5.0 + Vec3::Y * 3.5))
+            },
+            out,
+        );
+        for w in self.props.touched(at, FIST.crack) {
+            let d = self.props[w].body.pose.translation - at;
+            self.hit_prop(w, at, flat(d).normalize_or(Vec3::NEG_Y), &FIST, out);
+        }
+        self.maul_throats(at, wide, &FIST, 2, out);
+        self.blast_portals(at, wide, &FIST, out);
+        self.scour(at, wide, Vec3::Y, 5.0, |_| 1.6, out);
+        super::avalanche::cool(&mut s.body.grid);
+        let go = flat(s.to - s.from).normalize_or(Vec3::X);
+        let pose = Pose::from_parts(self.soil.on(at).with_y(at.y.max(self.soil.at(at) + s.r * 0.7)), s.body.pose.rotation);
+        self.spawn_chunk(s.body.grid, pose, go * 4.5 + Vec3::Y * 2.5, Vec3::Y.cross(go) * 5.0, 0);
     }
     pub(super) fn run_shells(&mut self, out: &mut Out) {
         for mut s in std::mem::take(&mut self.hurled) {
@@ -236,14 +273,19 @@ impl World {
             }
             let u = (s.t / s.dur).min(1.0);
             let at = s.from.lerp(s.to, u) + Vec3::Y * s.high * 4.0 * u * (1.0 - u);
-            let turn = Quat::from_scaled_axis(vec3(5.0, 2.0, 3.0) * s.t * 1.6);
+            let spin = vec3(5.0, 2.0, 3.0) * s.t * if s.stone.is_some() { 0.9 } else { 1.6 };
+            let turn = Quat::from_scaled_axis(spin) * s.stone.unwrap_or(Quat::IDENTITY);
             s.body.prev = if was <= 0.0 { Pose::from_parts(at, turn) } else { s.body.pose };
             s.body.pose = Pose::from_parts(at, turn);
             if u < 1.0 {
                 self.hurled.push(s);
                 continue;
             }
-            self.boom(at, s.r, s.dmg, out);
+            if s.stone.is_some() {
+                self.plop(s, at, out);
+            } else {
+                self.boom(at, s.r, s.dmg, out);
+            }
         }
     }
     /// I bersagli di una raffica di `n` massi partita da `at`: ognuno un nemico diverso, dal più vicino, fra `near` e

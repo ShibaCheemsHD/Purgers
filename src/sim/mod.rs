@@ -377,6 +377,7 @@ pub enum Ev {
     /// La Mano, e gli altri miracoli giganti.
     Hand(hand::Sign),
     Star(star::Sign),
+    Ball(avalanche::Sign),
     Organ(organ::Sign),
     Chariot(chariot::Sign),
     Lazarus(lazarus::Sign),

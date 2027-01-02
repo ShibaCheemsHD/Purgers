@@ -872,6 +872,7 @@ pub fn spawn(
             Ev::Miracle(s) => wonder(&mut spray, &mut look, &view, s),
             Ev::Hand(s) => palm(&mut spray, &mut look, s),
             Ev::Star(s) => star(&mut spray, &mut look, s),
+            Ev::Ball(s) => boulder(&mut spray, &mut look, s),
             Ev::Organ(s) => organ(&mut spray, &mut look, s),
             Ev::Chariot(s) => chariot(&mut spray, &mut look, s),
             Ev::Lazarus(s) => lazarus(&mut spray, &mut look, s),
@@ -987,6 +988,79 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
         Sign::Lift { at } => {
             spray.skirt(at, 16, 7.0, 1.9, earth);
             spray.c.embers(at + Vec3::Y * 2.0, 4.0, 50, 4.0, gold);
+        }
+    }
+}
+
+/// La Valanga che si crepa e si schianta: terra, pietra e polvere; di luce solo quella che le esce da dentro.
+fn boulder(spray: &mut Spray, look: &mut Look, s: &crate::sim::avalanche::Sign) {
+    use crate::sim::avalanche::Sign;
+    let earth = dust() * vec4(1.0, 0.82, 0.62, 1.0);
+    let gold = vec4(5.0, 3.1, 1.2, 1.0);
+    let up = Vec3::Y;
+    match *s {
+        Sign::Crack { at, r } => {
+            spray.skirt(at - up * r * 0.9, 16, 7.0, 1.5, earth);
+            spray.c.sparks(at, up, 40, 9.0, 10.0, spark());
+            look.shake_at(at, 0.5);
+        }
+        Sign::Break { at, r } => {
+            spray.light(at + up * r, Color::srgb(1.0, 0.80, 0.48), 46_000_000.0, 0.45);
+            spray.c.glow(at + up * 1.5, r * 2.6, 0.13, vec4(3.4, 2.5, 1.3, 1.0));
+            for k in 0..9 {
+                // la luce che la teneva insieme scappa fra un pezzo e l'altro
+                let a = (k as f32 + 0.6 * spray.r()) / 9.0 * TAU;
+                let out = vec3(a.cos(), 0.35 + 0.7 * spray.r(), a.sin()).normalize();
+                let (long, wide, life) = (r * (2.2 + 1.6 * spray.r()), 0.7 + 0.6 * spray.r(), 0.30 + 0.25 * spray.r());
+                spray.c.trace(Kind::Shaft, at + up + out * r * 0.5, at + up + out * long, wide, life, gold * 0.9);
+            }
+            // la corona di terra, alta quanto tre volte la palla, e l'onda che corre via
+            let pale = vec4(0.34, 0.265, 0.185, 1.0);
+            spray.c.eject(at, 25.0, 0.80, 2.6, pale.with_w(3.0));
+            for k in 0..3 {
+                let a = k as f32 / 3.0 * TAU;
+                let fast = 15.0 + 4.0 * spray.r();
+                spray.c.eject(at + vec3(a.cos(), 0.0, a.sin()) * r * 1.1, fast, 0.78, 2.2, pale.with_w(2.4));
+            }
+            spray.skirt(at, 30, 26.0, 2.1, earth);
+            spray.c.surge(at, r * 4.6, r * 0.75, 3.0, pale.with_w(3.6));
+            for k in 0..4 {
+                let a = k as f32 / 4.0 * TAU + 0.4;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let big = r * (1.0 + 0.35 * spray.r());
+                spray.c.dustball(at + out * r * 1.3 + up, out * 7.0 + up * 5.0, big, 3.6, pale.with_w(2.8));
+            }
+            for k in 0..46 {
+                // la nuvola che resta: bassa e larga attorno, più alta in mezzo
+                let a = k as f32 * 2.4;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let far = (k as f32 / 46.0).sqrt();
+                let v = out * (4.0 + 15.0 * far) + up * (11.0 * (1.0 - far) + 2.5 + 3.0 * spray.r());
+                let (size, life) = (r * (0.30 + 0.28 * spray.r()), 1.3 + 1.1 * spray.r());
+                spray.c.smoke(at + out * r * 0.8 * far + up * 0.8, v, size, life, pale.with_w(0.95));
+            }
+            spray.c.shock(at + up, r * 7.0, 0.5, 1.5);
+            for _ in 0..90 {
+                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
+                let v = out * (4.0 + 13.0 * spray.r()) + up * (6.0 + 13.0 * spray.r());
+                let (size, life) = (0.10 + 0.55 * spray.r().powi(3), 2.0 + 1.6 * spray.r());
+                let m = if spray.r() < 0.55 { mat::ROCK } else { mat::EARTH };
+                spray.bit(at + out * r * 0.8 + up * 0.5, m, v, size, life);
+            }
+            spray.c.sparks(at + up, up, 70, 17.0, 14.0, spark());
+            look.shake_at(at, 2.2);
+        }
+        Sign::Stone { at, r } => {
+            let foot = at - up * r * 0.5;
+            spray.skirt(foot, 10, 8.0, 0.9 + 0.5 * r, earth);
+            spray.c.eject(foot, 8.0 + 2.5 * r, 0.5, 1.1, earth.with_w(1.2));
+            for _ in 0..10 {
+                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
+                let v = out * (2.0 + 5.0 * spray.r()) + up * (4.0 + 6.0 * spray.r());
+                let (size, life) = (0.08 + 0.3 * spray.r().powi(2), 1.2 + spray.r());
+                spray.bit(foot + out * 0.5 + up * 0.3, mat::ROCK, v, size, life);
+            }
+            look.shake_at(at, 0.30 + 0.25 * r);
         }
     }
 }

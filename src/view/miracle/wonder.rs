@@ -843,6 +843,44 @@ impl Canvas<'_> {
         let (dir, r) = (b.dir, b.r);
         let side = dir.cross(up);
         let foot = self.soil.on(at);
+        if let Some(h) = b.hop {
+            use crate::sim::avalanche::{CROUCH, FLY};
+            let u = (1.0 + h.t / CROUCH).clamp(0.0, 1.0);
+            let gold = vec4(5.0, 3.1, 1.2, 1.0);
+            self.lamp(at + up * r * 1.2, Color::srgb(1.0, 0.74, 0.36), 9.0e6 * u, 0.0);
+            if h.t < 0.0 {
+                // la luce cerca di uscire, e la polvere le corre sotto
+                for _ in 0..self.few(30.0 + 60.0 * u) {
+                    let d = self.cloud.any();
+                    self.cloud.trace(Kind::Shaft, at + d * r * 0.95, at + d * r * (1.2 + 0.9 * u), 0.10 + 0.14 * u, 0.12, gold * 0.7 * u);
+                }
+                for _ in 0..self.few(60.0) {
+                    let d = self.cloud.any().with_y(0.0).normalize_or(dir);
+                    let far = 1.5 + 0.6 * self.r();
+                    self.puff(foot + d * r * far + up * 0.3, -d * 5.0 + up * 0.5, 0.8, 0.5, DUST);
+                }
+                self.jolt(foot, 0.10 + 0.22 * u);
+                return;
+            }
+            let fly = (h.t / FLY).min(1.0);
+            if fly < 0.06 {
+                self.skirt(self.soil.on(h.from), 10, 13.0, 1.9, DUST);
+            }
+            // la scia: polvere che le resta dietro, sassi che perde
+            for _ in 0..self.few(60.0) {
+                let d = self.cloud.any();
+                let life = 0.9 + 0.5 * self.r();
+                self.puff(at + d * r * 0.8, d * 1.2, 0.5 + 0.35 * r, life, DUST);
+            }
+            if self.few(40.0) > 0 {
+                let d = self.cloud.any();
+                self.cloud.sparks(at + d * r * 0.9, d, 3, 5.0, 4.0, SPARK);
+            }
+            // dove cade
+            let k = ease(fly / 0.35);
+            self.flat(Kind::Glow, self.soil.on(h.to), r * 1.7 * (0.6 + 0.4 * fly), vec4(0.9, 0.5, 0.18, 1.0) * k * (0.4 + 0.9 * fly), 0.0, 0.0);
+            return;
+        }
         // appena toccata terra
         let fresh = ease(1.0 - b.t / 0.25);
         if b.t < 0.05 {

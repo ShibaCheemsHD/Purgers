@@ -7618,7 +7618,7 @@ fn trasformati_ognuno_a_modo_suo() {
     run(&mut w, 3.0);
     let b = &w.balls[0];
     println!("Valanga: raggio {r} -> {}, {} m", b.r, b.at.distance(from));
-    assert!(b.r > r && b.at.distance(from) > 20.0);
+    assert!(b.r > r && b.at.distance(from) > 4.0 && b.at.with_y(0.0).distance(b.home.with_y(0.0)) < avalanche::LEASH + 9.0);
     run(&mut w, 4.5);
     assert!(w.balls.is_empty());
     // e non torna addosso a chi l'ha chiamata, nemmeno se i nemici gli stanno attorno
@@ -7693,7 +7693,7 @@ fn valanga_mangia_i_muri() {
         cast(&mut w, vec3(0.0, 1.0, -16.0), 1.6);
         let mut big = 0.0;
         while let Some(b) = w.balls.first() {
-            big = b.r.max(big);
+            big = if b.hop.is_none() { b.r.max(big) } else { big };
             w.step(&[idle()]);
         }
         run(&mut w, 2.0);

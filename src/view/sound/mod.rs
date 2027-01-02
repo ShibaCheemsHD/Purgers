@@ -361,6 +361,7 @@ pub fn play(
             Ev::Miracle(s) => wonder(s, &mut all),
             Ev::Hand(s) => palm(s, &mut all),
             Ev::Star(s) => star(s, &mut all),
+            Ev::Ball(s) => boulder(s, &mut all),
             Ev::Organ(s) => organ(s, &mut all),
             Ev::Chariot(s) => chariot(s, &mut all),
             Ev::Lazarus(s) => lazarus(s, &mut all),
@@ -578,6 +579,23 @@ fn palm(s: &crate::sim::hand::Sign, all: &mut Vec<Say>) {
             all.push(at(Cue::Swish, p, 1.4).speed(0.4));
             all.push(here(Cue::Bell, 0.6).speed(0.75));
         }
+    }
+}
+fn boulder(s: &crate::sim::avalanche::Sign, all: &mut Vec<Say>) {
+    use crate::sim::avalanche::{CROUCH, Sign};
+    match *s {
+        Sign::Crack { at: p, .. } => {
+            all.push(at(Cue::Groan, p, 1.2).speed(0.45));
+            all.push(at(Cue::Collapse, p, 0.7).speed(1.4));
+            all.push(at(Cue::Swish, p, 1.3).speed(0.5).wait(CROUCH));
+        }
+        Sign::Break { at: p, .. } => {
+            all.push(here(Cue::Boom, 0.75).speed(0.5));
+            all.push(at(Cue::Boom, p, 1.4).speed(0.7));
+            all.push(at(Cue::Slam, p, 1.3).speed(0.45));
+            all.push(at(Cue::Collapse, p, 1.4).speed(0.7).wait(0.08));
+        }
+        Sign::Stone { at: p, r } => all.push(at(Cue::Slam, p, 0.8).speed((1.2 - 0.3 * r).max(0.55))),
     }
 }
 fn star(s: &crate::sim::star::Sign, all: &mut Vec<Say>) {

@@ -3496,7 +3496,7 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             static LAST: std::sync::Mutex<Option<(u32, Vec3)>> = std::sync::Mutex::new(None);
             if let Some(b) = v.sim.balls.first() {
                 // la Valanga la si segue con lo sguardo, e si resta lì a vedere lo scoppio
-                target = b.at.lerp(me.with_y(b.at.y), 0.1);
+                target = b.at.lerp(me.with_y(b.at.y), 0.1) - Vec3::Y * 2.0;
                 *LAST.lock().unwrap() = Some((g, target));
             } else if let Some((_, at)) = LAST.lock().unwrap().filter(|l| l.0 < g) {
                 target = at;
