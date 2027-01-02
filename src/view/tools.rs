@@ -450,9 +450,9 @@ pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
     all.iter().filter(|b| u >= b.0).map(|b| b.1).collect()
 }
 
-pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
+pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32, spool: brandish::Spool) -> Moves {
     if arm.nth().is_some() {
-        return brandish::moves(arm, k, since, now);
+        return brandish::moves(arm, k, since, now, spool);
     }
     let mut parts = [Transform::IDENTITY; PARTS];
     let grip = grips(arm)[1];

@@ -394,6 +394,8 @@ pub fn animate(
     let soar = look.soar.k;
     let gun = root * pose.gun;
     look.muzzle = Some(gun.transform_point(tools::tip(pose.shown)));
+    look.spots = brandish::spots(pose.shown).iter().map(|q| gun.transform_point(*q)).collect();
+    look.spool = pose.spool;
     look.sink = pose.sink;
     // passi, atterraggi e bossoli diventano polvere, tonfi e pezzi veri
     for (at, hard) in &pose.steps {
@@ -590,6 +592,7 @@ pub fn animate(
     look.palms = [0, 1].map(|n| (world(o.hand[n].transform_point(PALM)), if on { o.glow[n] } else { 0.0 }));
     if on {
         look.muzzle = Some(world(o.gun.transform_point(tools::tip(pose.shown))));
+        look.spots = brandish::spots(pose.shown).iter().map(|q| world(o.gun.transform_point(*q))).collect();
     }
     look.charm = super::charm::Held::of(&o, cam * root).filter(|_| on);
     look.edge = (on && pose.shown == Arm::Scraper).then(|| [-0.49, 0.49].map(|x| world(o.gun.transform_point(moves.parts[1].transform_point(vec3(x, 0.0, -1.74))))));

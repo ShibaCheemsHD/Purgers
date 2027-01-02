@@ -616,21 +616,22 @@ pub fn spawn(
             Ev::Jet { player, to } => {
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;
-                let life = 0.40;
-                // tanti sbuffi piccoli alla bocca che si allargano: un getto, non delle palle
-                for k in 0..4 {
-                    let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.45;
-                    // davanti agli occhi stretta: deve lasciar vedere chi brucia
-                    let size = if look.first { 0.17 + 0.20 * spray.r() } else { 0.34 + 0.34 * spray.r() };
-                    let ahead = (k as f32 + spray.r()) * 0.010;
-                    spray.c.fire(from + v * ahead, v * 1.7, size, life, fire());
+                // il proprio getto lo disegna `rack::alive`, continuo; qui quello degli altri
+                if *player != 0 {
+                    for k in 0..4 {
+                        let life = 0.40;
+                        let v = d / life * (0.75 + 0.35 * spray.r()) + spray.s() * 0.45;
+                        let size = 0.34 + 0.34 * spray.r();
+                        let ahead = (k as f32 + spray.r()) * 0.010;
+                        spray.c.fire(from + v * ahead, v * 1.7, size, life, fire());
+                    }
                 }
-                if spray.r() < if look.first { 0.15 } else { 0.4 } {
-                    spray.c.soot(from + d * 0.8, Vec3::Y * 1.2, 0.6, 1.2, soot() * vec4(1.0, 1.0, 1.0, 0.7), 0.4);
+                if spray.r() < 0.16 {
+                    spray.c.soot(from + d * 0.9, Vec3::Y * 1.2, 0.6, 1.2, soot() * vec4(1.0, 1.0, 1.0, 0.7), 0.4);
                 }
                 if lit < MAX_GLOWS {
                     lit += 1;
-                    spray.glow(from + d * 0.6, 60_000.0);
+                    spray.glow(from + d * 0.6, 95_000.0);
                 }
             }
             Ev::Blast(p) => {
@@ -1378,7 +1379,7 @@ pub fn update(
         if b.spin != Vec3::ZERO {
             t.rotate(Quat::from_scaled_axis(b.spin * dt));
         }
-        t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0) * look.veil(t.translation));
+        t.scale = Vec3::splat(b.size * ((1.0 - k) * 4.0).min(1.0) * look.veil(t.translation) * (0.25 + 0.34 * t.translation.distance(look.cam.translation)).min(1.0));
         // la scia: uno sbuffo ogni tanto di strada, non di tempo, così è un filo e non una collana
         if let Some(mut next) = trail
             && k < 0.75

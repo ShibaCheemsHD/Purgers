@@ -9,6 +9,40 @@ use bevy::math::{EulerRot, Mat3, Quat, Vec3, vec3};
 use bevy::prelude::Transform;
 use std::f32::consts::{PI, TAU};
 
+/// Un'arma che spruzza non si accende e si spegne: prende giri e li perde.
+#[derive(Clone, Copy, Default)]
+pub struct Spool {
+    /// 0 ferma, 1 a pieno regime.
+    pub warm: f32,
+    /// Quanto ha girato finora, in radianti.
+    pub turned: f32,
+    /// Da quanto spruzza senza smettere, e da quanto ha smesso.
+    pub run: f32,
+    pub idle: f32,
+}
+impl Spool {
+    pub fn step(&mut self, arm: Arm, since: f32, dt: f32) {
+        if matches!(arm, Arm::Seraph | Arm::Mixer) && since < 0.10 {
+            (self.run, self.idle) = (self.run + dt, 0.0);
+            self.warm += (1.0 - self.warm) * (1.0 - (-dt * 5.0).exp());
+        } else {
+            (self.run, self.idle) = (0.0, self.idle + dt);
+            self.warm *= (-dt * 2.4).exp();
+        }
+        self.turned = (self.turned + dt * (0.5 + 12.0 * self.warm)) % (TAU * 60.0);
+    }
+}
+/// I punti dell'arma da cui esce qualcosa oltre alla bocca: scarichi, isolatori, la fiammella, le nocche.
+pub fn spots(arm: Arm) -> &'static [Vec3] {
+    match arm {
+        Arm::Seraph => const { &[super::arsenal::PILOT] },
+        Arm::Storm => const { &[vec3(0.0, 0.05, 0.02), vec3(0.0, 0.05, -0.20), vec3(0.0, 0.05, -0.34), vec3(0.0, 0.05, -0.46), vec3(0.0, 0.05, -0.56)] },
+        Arm::Jack => const { &[vec3(0.125, 0.145, 0.03), vec3(-0.125, 0.145, 0.03)] },
+        Arm::Founder => const { &[vec3(0.0, 0.006, -0.24), vec3(0.0, 0.12, 0.058)] },
+        _ => &[],
+    }
+}
+
 /// Il modello di un'arma nuova.
 pub fn made(arm: Arm) -> Option<Made> {
     arm.nth().map(|k| Made::ALL[k])
@@ -185,6 +219,23 @@ pub fn fists(k: &Kit, since: f32, now: f32) -> [Transform; 2] {
             }
         }
     }
+    if k.rack.hold.is_none() && blow > 0 {
+        // all'arrivo il ferro trema, poi il peso se lo riporta indietro oltre la guardia prima di fermarsi
+        let n = since - if big { 0.085 } else { 0.055 };
+        let ring = if n > 0.0 { (-n * 26.0).exp() * if big { 0.030 } else { 0.018 } } else { 0.0 };
+        let heavy = vec3(0.0, -0.045, 0.085) * hill(since, 0.15, 0.26, 0.29, 0.55) * if big { 1.5 } else { 1.0 };
+        let shudder = vec3((n * 190.0).sin(), (n * 230.0).cos(), 0.0) * ring;
+        // attraversa il bersaglio: il diretto finisce dall'altra parte, non torna per la stessa strada
+        let across = hill(since, 0.055, 0.11, 0.12, 0.30);
+        if blow != 2 {
+            r.translation += shudder + heavy + if matches!(blow, 1 | 3) { vec3(-0.11, -0.05, 0.05) * across } else { Vec3::ZERO };
+            r.rotation = Quat::from_rotation_z(0.45 * across) * r.rotation;
+        }
+        if matches!(blow, 2 | 5) {
+            l.translation += shudder + heavy + if blow == 2 { vec3(0.11, -0.05, 0.05) * across } else { Vec3::ZERO };
+            l.rotation = Quat::from_rotation_z(-0.45 * across) * l.rotation;
+        }
+    }
     r.translation += sway(0.0);
     l.translation += sway(1.7);
     [r, l]
@@ -209,8 +260,8 @@ pub fn nurse(arm: Arm, k: &Kit, since: f32, now: f32) -> Vec<([Vec3; 2], f32)> {
             ([vec3(0.28, -0.36, -0.62), vec3(0.20, 0.16, -0.22)], hill(u, 0.60, 0.74, 0.84, 1.0)),
         ],
         Arm::Seraph if u > 0.0 => vec![
-            ([vec3(0.13, -0.20, -0.58), vec3(0.50, 0.32, 0.30)], hill(u, 0.0, 0.18, 0.66, 0.86)),
-            ([vec3(0.13, -0.25, -0.58), vec3(0.50, 0.24, 0.34)], hill(u, 0.44, 0.52, 0.55, 0.66)),
+            ([vec3(0.15, -0.36, -0.74), vec3(0.50, 0.26, 0.30)], hill(u, 0.0, 0.18, 0.66, 0.86)),
+            ([vec3(0.15, -0.42, -0.74), vec3(0.50, 0.18, 0.34)], hill(u, 0.44, 0.52, 0.55, 0.66)),
         ],
         Arm::Storm if u > 0.0 => vec![([vec3(0.14, -0.17, -0.52), vec3(0.34, 0.22, 0.10)], hill(u, 0.0, 0.16, 0.80, 0.98))],
         Arm::Eclipse if u > 0.0 => vec![
@@ -242,7 +293,7 @@ pub fn beats(arm: Arm, k: &Kit) -> Vec<(f32, f32, f32)> {
     if u <= 0.0 { vec![] } else { all.iter().filter(|b| u >= b.0).map(|b| b.1).collect() }
 }
 
-pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
+pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32, spool: Spool) -> Moves {
     let model = made(arm).unwrap();
     let grip = grips(arm)[1];
     let u = done(arm, k);
@@ -271,7 +322,7 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
     };
     match arm {
         Arm::Mixer => {
-            parts[1].rotation *= Quat::from_rotation_y(now * 1.3 + 7.0 * since.min(0.1) + TAU * 3.0 * span(u, 0.50, 0.98));
+            parts[1].rotation *= Quat::from_rotation_y(spool.turned + TAU * 3.0 * span(u, 0.50, 0.98));
             // il blocco di calce, calcato a fondo nella tramoggia
             let push = span(u, 0.42, 0.50);
             let mouth = vec3(0.0, 0.255 - 0.075 * push, 0.100);
@@ -280,27 +331,44 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             if !shown {
                 parts[2] = gone(parts[2]);
             }
-            let heave = vec3(0.16 * hill(u, 0.42, 0.50, 0.53, 0.64), 0.16 * o.left.1, 0.0);
+            let heave = vec3(0.16 * hill(u, 0.42, 0.50, 0.53, 0.64) + 0.10 * spool.warm, 0.16 * o.left.1, 0.0);
             Moves { heave, look: hill(u, 0.02, 0.16, 0.55, 0.75), parts, ..o }
         }
         Arm::Seraph => {
             // sputando fuoco le sei ali si spalancano e fremono
             let fire = 1.0 - span(since, 0.06, 0.45);
-            let open = 0.72 + 0.62 * fire + fire * 0.05 * (now * 71.0).sin() + 0.03 * (now * 1.9).sin();
+            // all'accensione scattano oltre e tornano; spegnendosi si richiudono a colpetti
+            let snap = if spool.run > 0.0 { 0.55 * (-spool.run * 8.0).exp() * (spool.run * 30.0).cos() } else { 0.16 * (-spool.idle * 5.0).exp() * (spool.idle * 24.0).sin() };
+            // avvitata l'ampolla, le prova
+            let test = hill(u, 0.76, 0.81, 0.86, 0.96);
+            let open = 0.66 + 0.66 * fire.max(test) + snap + spool.warm * 0.06 * (now * 71.0).sin() + 0.03 * (now * 1.9).sin();
             let c = vec3(0.0, 0.030, -0.262);
-            let s = vec3(open, open, 1.0);
-            parts[1] = Transform::from_translation(c - c * s).with_scale(s);
+            let s = vec3(open, open, 1.0 - 0.12 * fire);
+            // e prendono a girare attorno alla bocca come una turbina
+            let wheel = Quat::from_rotation_z(spool.turned + 2.0 * test);
+            parts[1] = Transform { translation: c - wheel * (c * s), rotation: wheel, scale: s };
+            // la fiammella trema, e si sdraia in avanti quando il getto se la tira dietro
+            let lick = 1.0 + 0.16 * (now * 17.0).sin() + 0.12 * (now * 29.0).sin();
+            parts[3].scale = vec3(1.0 - 0.3 * (lick - 1.0), 1.0 - 0.3 * (lick - 1.0), lick * (1.25 + 0.9 * spool.warm));
+            parts[3].rotation = Quat::from_euler(EulerRot::XYZ, 0.35 * (1.0 - spool.warm) + 0.12 * (now * 11.0).sin(), 0.16 * (now * 13.0).sin(), 0.0);
+            // l'olio cala, sciaborda, e con l'ampolla nuova risale
+            let full = arm.feed().map_or(1.0, |f| mag as f32 / f.size as f32);
+            let level = if u > 0.0 { full + (1.0 - full) * span(u, 0.54, 0.76) } else { full };
+            let slosh = Quat::from_euler(EulerRot::XYZ, 0.05 * (now * 3.3).sin() + 0.05 * spool.warm * (now * 23.0).sin(), 0.0, 0.05 * (now * 2.7).cos());
+            parts[4].rotation *= slosh;
+            parts[4].scale = vec3(0.55 + 0.45 * level.sqrt(), level.max(0.02), 0.55 + 0.45 * level.sqrt());
             // un'ampolla nuova, avvitata sopra
             let push = span(u, 0.44, 0.52);
             let top = vec3(0.0, 0.300 - 0.060 * push, 0.055);
             let turn = Quat::from_rotation_y(1.2 * span(u, 0.52, 0.64));
-            let hand = lay(top + Vec3::Y * 0.03, Vec3::NEG_Y, turn * vec3(0.9, 0.0, -0.45), -1.0);
+            // presa di fianco, dal basso: di sopra il dorso della mano copriva mezzo schermo e l'ampolla con lui
+            let hand = lay(top + turn * vec3(-0.055, 0.02, 0.0), turn * vec3(1.0, -0.1, 0.0), vec3(0.1, 0.75, -0.65), -1.0);
             let (o, shown) = fetch(hand, 2, vec3(0.0, 0.03, 0.0), 0.66);
             parts[2] = Transform::from_translation(top);
             if !shown {
                 parts[2] = gone(parts[2]);
             }
-            Moves { heave: vec3(0.10 * hill(u, 0.44, 0.52, 0.55, 0.66), 0.18 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.86), parts, ..o }
+            Moves { heave: vec3(0.10 * hill(u, 0.44, 0.52, 0.55, 0.66) + 0.07 * spool.warm, 0.18 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.86), parts, ..o }
         }
         Arm::Storm => {
             // tre spinte di palmo alla banderuola: ognuna la fa girare più forte
@@ -331,13 +399,23 @@ pub fn moves(arm: Arm, k: &Kit, since: f32, now: f32) -> Moves {
             let pale = if k.rack.pale { over } else { 1.0 - over };
             parts[1].rotation = Quat::from_rotation_y(PI * pale) * parts[1].rotation;
             let full = if k.rack.belly.is_empty() { 0.0 } else { 0.35 + 0.65 * (k.rack.belly.len() as f32 / 16.0).min(1.0) };
+            // ogni colpo la raggiera si stringe sul buio e scoppia in fuori; girandola si raccoglie a metà strada
+            let burst = if mag > 0 || k.rack.pale || since < 1.0 { 0.62 * hill(since, 0.02, 0.09, 0.10, 0.75) - 0.30 * hill(since, 0.0, 0.01, 0.015, 0.05) } else { 0.0 };
+            let fold = 0.34 * hill(k.rack.flip, 0.0, 0.12, 0.16, 0.42);
+            let wide = 1.0 + burst - fold + 0.16 * hill(u, 0.56, 0.62, 0.64, 0.80);
+            parts[1].scale = vec3(wide, wide, 1.0);
+            // il nero si tira dietro l'arma, il bianco la respinge addosso
+            let tug = hill(since, 0.0, 0.05, 0.08, 0.55) * if k.rack.pale { 0.085 } else { -0.095 };
+            let gun = Transform::from_xyz(0.0, 0.0, tug).with_rotation(Quat::from_rotation_z(0.75 * hill(k.rack.flip, 0.0, 0.14, 0.18, 0.46)));
             parts[2].scale = Vec3::splat(big * (1.0 - pale));
             parts[3].scale = Vec3::splat(full * pale * (1.0 + 0.07 * (now * 11.0).sin()));
-            Moves { heave: vec3(0.05, 0.20 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.90), parts, ..o }
+            Moves { gun, heave: vec3(0.05, 0.20 * o.left.1, 0.0), look: hill(u, 0.02, 0.16, 0.66, 0.90), parts, ..o }
         }
         Arm::Jack => {
             let run = span(k.rack.drill, 0.14, 0.22);
-            parts[1].translation.z = -0.060 * run * (0.5 + 0.5 * (now * TAU / 0.11).sin()) - 0.02 * run;
+            // la punta schizza fuori a ogni colpo e rientra più piano: non un'onda, una martellata
+            let beat = ((k.rack.drill - 0.22) / 0.11).max(0.0).fract();
+            parts[1].translation.z = -(0.090 * (-beat * 3.2).exp() + 0.01) * run;
             Moves { heave: vec3(0.20 * run, 0.0, 0.0), parts, ..still }
         }
         _ => {

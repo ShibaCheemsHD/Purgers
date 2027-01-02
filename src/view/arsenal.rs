@@ -143,6 +143,19 @@ fn drum(s: &mut Smith) {
 
 // ---------------------------------------------------------------- Serafino (lanciafiamme)
 
+/// Dove brucia la fiammella che non si spegne mai, e dove poggia l'ampolla.
+pub const PILOT: Vec3 = vec3(0.0, -0.022, -0.310);
+fn bowl() -> Transform {
+    along(vec3(0.0, 0.062, 0.006), vec3(0.0, 1.0, 0.18))
+}
+/// La fiammella, che si muove da sola.
+fn pilot(s: &mut Smith) {
+    lathe(s, along(Vec3::ZERO, vec3(0.0, 0.5, -1.0)), &[(0.007, 0.0), (0.011, 0.006), (0.010, 0.016), (0.0, 0.034)], 12, mat::FIRE);
+}
+/// L'olio che arde nell'ampolla, col piede nell'origine: scende man mano che lo si spruzza.
+fn oil(s: &mut Smith) {
+    lathe(s, Transform::IDENTITY, &[(0.0, 0.012), (0.026, 0.014), (0.045, 0.045), (0.047, 0.068), (0.036, 0.100), (0.016, 0.122), (0.0, 0.130)], 24, mat::FIRE);
+}
 fn seraph(s: &mut Smith) {
     // il corpo: un bruciatore di ghisa, l'ampolla d'olio che arde, il collo
     let t = ahead(vec3(0.0, 0.030, 0.0));
@@ -155,9 +168,8 @@ fn seraph(s: &mut Smith) {
         hoop(s, t, (0.020, 0.0335), (0.082 + 0.020 * k as f32, 0.090 + 0.020 * k as f32), 20, mat::STEEL);
     }
     // l'ampolla sopra, in piedi, dentro una gabbietta d'ottone
-    let v = along(vec3(0.0, 0.062, 0.006), vec3(0.0, 1.0, 0.18));
+    let v = bowl();
     lathe(s, v, &[(0.020, 0.0), (0.030, 0.006), (0.030, 0.014)], 18, mat::BRASS);
-    lathe(s, v, &[(0.026, 0.014), (0.045, 0.045), (0.047, 0.068), (0.036, 0.100), (0.016, 0.122), (0.015, 0.136)], 24, mat::FIRE);
     lathe(s, v, &[(0.019, 0.130), (0.021, 0.136), (0.021, 0.150), (0.010, 0.158), (0.010, 0.168), (0.0, 0.172)], 16, mat::BRASS);
     for k in 0..4 {
         let d = Vec2::from_angle(k as f32 / 4.0 * TAU + 0.78);
@@ -168,7 +180,6 @@ fn seraph(s: &mut Smith) {
     s.wire(&bend(vec3(0.026, 0.055, -0.020), vec3(0.062, 0.050, -0.090), vec3(0.030, 0.030, -0.160), 10), 0.0065, 8, mat::BRASS);
     // la fiammella che non si spegne mai, davanti sotto
     s.wire(&bend(vec3(0.0, 0.002, -0.150), vec3(0.0, -0.040, -0.220), vec3(0.0, -0.020, -0.310), 9), 0.0060, 8, mat::BRASS);
-    lathe(s, along(vec3(0.0, -0.022, -0.310), vec3(0.0, 0.5, -1.0)), &[(0.007, 0.0), (0.011, 0.006), (0.010, 0.016), (0.0, 0.034)], 12, mat::FIRE);
     // la bocca
     lathe(s, t, &[(0.026, 0.285), (0.020, 0.300), (0.020, 0.335), (0.026, 0.345), (0.018, 0.345), (0.014, 0.300)], 20, mat::STEEL);
     lathe(s, t, &[(0.015, 0.322), (0.0, 0.326)], 12, mat::FIRE);
@@ -521,12 +532,14 @@ pub fn pupil(m: u8) -> Mesh {
 }
 
 /// Quanti pezzi ha un'arma, al più.
-pub const PARTS: usize = 4;
+pub const PARTS: usize = 5;
 /// Un pezzo a riposo nelle coordinate dell'arma.
 pub fn rest(arm: Made, part: usize) -> Transform {
     match (arm, part) {
         (Made::Mixer, 1) => tub(),
         (Made::Eclipse, 1..=3) => at(SUN),
+        (Made::Seraph, 3) => at(PILOT),
+        (Made::Seraph, 4) => bowl(),
         (Made::Storm, 1) => at(VANE).with_scale(Vec3::splat(0.86)),
         (Made::Founder, 1) => at(vec3(-0.42, 0.0, 0.0)),
         _ => Transform::IDENTITY,
@@ -541,6 +554,8 @@ pub fn made(arm: Made, part: usize) -> Option<Mesh> {
         (Made::Seraph, 0) => seraph(&mut s),
         (Made::Seraph, 1) => plumes(&mut s, 0.45),
         (Made::Seraph, 2) => flask(&mut s),
+        (Made::Seraph, 3) => pilot(&mut s),
+        (Made::Seraph, 4) => oil(&mut s),
         (Made::Storm, 0) => storm(&mut s),
         (Made::Storm, 1) => crown(&mut s),
         (Made::Eclipse, 0) => eclipse(&mut s),

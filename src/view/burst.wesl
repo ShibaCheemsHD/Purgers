@@ -706,6 +706,24 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             o = vec4<f32>(vec3<f32>(0.05, 0.10, 0.24) * (1.0 - rim), 0.82) * live;
             glow = (heat(0.9, c) * rim * 0.75 + c * flash_ * 0.8 + c * 0.10) * live;
         }
+        case 37: { // lingua di fuoco: nasce chiara e liscia, invecchiando si arriccia, si scurisce e si strappa
+            if (d > 1.0) { discard; }
+            let q = vec3<f32>(uv.x * 0.26 - age * 0.55, uv.y * 0.34, age * 0.22) + seed * vec3<f32>(37.1, 13.7, 5.3);
+            let n = textureSampleLevel(billow, tile, q, 0.0).r;
+            let f = textureSampleLevel(billow, tile, q * 2.9, 0.0).g;
+            let tail = 1.0 + 0.45 * max(-uv.x, 0.0);
+            let body = 1.0 - length(vec2<f32>(uv.x, uv.y * tail)) - (1.0 - n) * 0.62 - (1.0 - f) * 0.34 * (0.35 + age);
+            let cut = mix(-0.30, 0.46, pow(age, 1.5));
+            let k = smoothstep(cut, cut + 0.03, body);
+            if (k <= 0.0) { discard; }
+            let t = clamp((body - cut) / 0.6, 0.0, 1.0);
+            let warm = 1.0 - smoothstep(0.02, 0.50, age);
+            let w = t * 0.62 + warm * 0.36 + (f - 0.5) * 0.34;
+            let v = 0.10 + 0.28 * step(0.22, w) + 0.26 * step(0.46, w) + 0.30 * step(0.80, w);
+            // il segno scuro solo sulle lingue vecchie: dentro il getto farebbe un cavolfiore
+            let line = (1.0 - smoothstep(0.02, 0.055, body - cut)) * smoothstep(0.35, 0.60, age);
+            o = vec4<f32>(mix(heat(v, c), c * c * 0.05, line * 0.85) * k, k);
+        }
         case 36: { // penna: x dal calamo alla punta, il vessillo più largo da una parte e con qualche barba staccata
             let h = uv.x * 0.5 + 0.5;
             let mid = 0.10 * sin(h * 2.6 + seed * 2.0);

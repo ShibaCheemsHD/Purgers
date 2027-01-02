@@ -91,6 +91,8 @@ pub enum Kind {
     Shard,
     /// Una penna sola: x dal calamo alla punta.
     Quill,
+    /// Una lingua del getto del Serafino, x è il verso; si disegna anche a un palmo dagli occhi.
+    Tongue,
 }
 
 /// Come sta girato.

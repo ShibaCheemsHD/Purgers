@@ -715,6 +715,9 @@ pub struct Own {
     /// Dove sta l'arma, che arriva dopo la sua posa: e la fatica di una raffica lunga.
     carry: Option<(Spring<Vec3>, Quat, Vec3)>,
     strain: Spring<f32>,
+    /// Sta spruzzando, e quanti colpi aveva già dato il Martello.
+    spraying: bool,
+    blows: u32,
     beat: usize,
     /// Da quanto non si fa niente, e a che punto era il gesto di chi aspetta.
     quiet: f32,
@@ -1079,7 +1082,8 @@ impl Own {
         self.beat = beats.len();
         let jerk = if blade || matches!(shown, Arm::Jack | Arm::Founder) { 0.0 } else { kick };
         // ---- il rinculo: un calcio secco indietro e in alto, ogni volta un po' diverso, che le braccia riportano giù
-        if p.since_shot < self.fired && !blade {
+        let struck = p.since_shot < self.fired;
+        if struck && !blade {
             self.count = self.count.wrapping_add(1);
             let odd = ((self.count as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
             let calm = 1.0 - 0.45 * aim;
@@ -1097,7 +1101,38 @@ impl Own {
         let twist = self.twist.to(Vec3::ZERO, firm, damp, dt).clamp(Vec3::splat(-0.35), Vec3::splat(0.75));
         gun.translation += vec3(-0.012, 0.050, 0.055) * strain;
         // la Caldaia a raffica scappa: le braccia la inseguono, sempre un po' in ritardo
-        let fight = if shown == Arm::Boiler { strain.max(0.0) } else { 0.0 };
+        let spool = c.pose.spool;
+        // chi spruzza regge una lancia antincendio: parte con una spinta, tira di qua e di là, e quando chiude cade in avanti
+        let hose: f32 = match shown { Arm::Seraph => 0.55, Arm::Mixer => 1.0, _ => 0.0 };
+        if hose > 0.0 {
+            if spool.run > 0.0 && !self.spraying {
+                self.push.v += vec3(0.0, 0.35, 1.9) * hose.max(0.8);
+                self.twist.v += vec3(3.4, -0.9, 2.2);
+            } else if spool.run == 0.0 && self.spraying {
+                self.push.v += vec3(0.0, -0.45, -1.0);
+                self.twist.v += vec3(-2.6, 0.5, -1.4);
+            }
+        }
+        self.spraying = spool.run > 0.0;
+        // il Martello: ogni colpo rimbalza nelle braccia, un po' di qua e un po' di là
+        if shown == Arm::Jack && k.rack.blows > self.blows {
+            let odd = if k.rack.blows % 2 == 0 { 1.0 } else { -1.0 };
+            self.push.v += vec3(0.10 * odd, 0.50, 0.75);
+            self.twist.v += vec3(0.9, 0.35 * odd, 0.9 * odd);
+        }
+        // i pugni li tira tutto il corpo: lo sguardo ruota con la spalla che va
+        if shown == Arm::Founder && struck {
+            jolt += match k.rack.blows {
+                2 => vec3(-0.05, -0.20, -0.30),
+                4 => vec3(0.60, 0.08, 0.24),
+                5 => vec3(-0.22, 0.0, 0.0),
+                _ => vec3(-0.05, 0.20, 0.30),
+            };
+        }
+        self.blows = k.rack.blows;
+        let fight = if shown == Arm::Boiler { strain.max(0.0) } else { hose * spool.warm * (1.0 - 0.6 * aim) };
+        let buzz = vec3((c.now * 91.0).sin(), (c.now * 103.0).cos(), (c.now * 77.0).sin()) * 0.0022 * hose * spool.warm;
+        gun.translation += buzz + vec3(0.0, 0.012, 0.030) * hose * spool.warm;
         let stray = vec3((c.now * 2.9).sin() + 0.5 * (c.now * 4.7).sin(), (c.now * 3.7).cos() + 0.4 * (c.now * 6.1).sin(), 0.0);
         gun.translation += stray * vec3(0.026, 0.018, 0.0) * fight;
         gun.rotation = Quat::from_euler(EulerRot::YXZ, stray.x * -0.050 * fight, stray.y * 0.030 * fight, stray.x * 0.060 * fight) * gun.rotation;
@@ -1451,7 +1486,7 @@ mod tests {
                 return;
             }
             let mut s = banco::Sheet::new();
-            let moves = tools::moves(arm, &p.kit, p.since_shot, n as f32 * DT);
+            let moves = tools::moves(arm, &p.kit, p.since_shot, n as f32 * DT, Default::default());
             let mut parts = moves.parts;
             if moves.fed.is_some() {
                 let grip = o.gun.compute_affine().inverse() * o.hand[1].compute_affine();

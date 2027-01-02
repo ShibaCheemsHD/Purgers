@@ -1,6 +1,6 @@
 //! Cosa si vede delle armi nuove: malta, fulmini, strette, il buco nero.
 use super::*;
-use crate::sim::rack::{LIFE, PULL, SPLAT, Sign, WET};
+use crate::sim::rack::{JET, LIFE, PULL, SPLAT, Sign, WET};
 use crate::view::burst::Card;
 
 /// La luce dell'aureola di fulmini, e quella della Presa.
@@ -289,6 +289,204 @@ pub fn jet(mut cmd: Commands, view: Res<View>, look: Res<Look>, mats: Res<Mats>,
         (None, Ok((_, mut v))) => *v = Visibility::Hidden,
         _ => {}
     }
+}
+
+/// Un batuffolo che esce da un'arma: fuoco del Serafino, vapore del Martello.
+struct Tongue {
+    at: Vec3,
+    vel: Vec3,
+    age: f32,
+    life: f32,
+    /// Mezzo lato appena uscito e alla fine.
+    size: (f32, f32),
+    color: Vec4,
+    seed: f32,
+    /// Quanta strada ha prima di toccare qualcosa, e se c'è qualcosa da toccare.
+    left: f32,
+    solid: bool,
+}
+/// Ciò che le armi in mano continuano a fare tra un colpo e l'altro.
+#[derive(Default)]
+pub struct Breath {
+    all: Vec<Tongue>,
+    /// Da quanto il getto è chiuso, e fin dove arriva.
+    off: f32,
+    reach: f32,
+    solid: bool,
+    /// Frazioni di batuffolo ancora da far uscire.
+    owed: f32,
+    blows: u32,
+    since: f32,
+    shimmer: f32,
+}
+
+pub fn alive(time: Res<Time>, view: Res<View>, mut look: ResMut<Look>, mut cloud: ResMut<Cloud>, mut b: Local<Breath>) {
+    let (dt, b, c) = (time.delta_secs().min(0.05), &mut *b, &mut *cloud);
+    let sim = &view.sim;
+    let p = &sim.players[0];
+    let from = muzzle(&look, sim, 0);
+    let (eye, ahead) = (look.cam.translation, *look.cam.forward());
+    // davanti agli occhi le armi sono disegnate più piccole e più vicine: ciò che ne esce parte in proporzione
+    let small = if look.first { 0.6 } else { 1.0 };
+    let arm = look.arm;
+    let drip = |c: &mut Cloud, at: Vec3, vel: Vec3, size: f32, color: Vec4| {
+        let m = Cloud::plain(Kind::Drop, at, vel, (size, size * 0.8), 1.2, color);
+        c.add(Mote { lay: Lay::Along(0.03), drag: 0.4, fall: 11.0, ..m });
+    };
+
+    // ---- il getto del Serafino
+    let was = b.off;
+    b.off += dt;
+    for e in &view.pending {
+        if let Ev::Jet { player: 0, to } = e {
+            b.reach = to.distance(eye).max(1.2);
+            b.solid = to.distance(from) < JET - 0.7;
+            b.off = 0.0;
+        }
+    }
+    let goal = eye + ahead * b.reach;
+    let dir = (goal - from).normalize_or(ahead);
+    let (on, lit) = (b.off < 0.10, b.off == 0.0 && was > 0.16);
+    if lit {
+        // prende: una vampa corta e larga, l'anello azzurro del gas, scintille
+        for _ in 0..16 {
+            let vel = dir * (3.0 + 8.0 * c.r()) + c.any() * 2.2;
+            let t = Tongue { at: from, vel, age: 0.0, life: 0.16 + 0.16 * c.r(), size: (0.05 * small, 0.13 + 0.10 * c.r()), color: fire(), seed: c.r(), left: 9.0, solid: false };
+            b.all.push(t);
+        }
+        c.ring(from + dir * 0.05, dir, 0.13 * small, 0.11, vec4(1.2, 2.4, 6.0, 1.0));
+        c.sparks(from, dir, 14, 11.0, 3.0, spark());
+        look.kick(0.014, 0.35);
+    }
+    // chiuso il rubinetto il fuoco non sparisce: tossisce, si accorcia, e gocciola
+    let gutter = if on { 0.0 } else { (1.0 - (b.off - 0.10) / 0.42).clamp(0.0, 1.0) };
+    // addosso a qualcuno il getto resta stretto, o coprirebbe chi sta bruciando
+    let close = (b.reach / 5.5).clamp(0.38, 1.0);
+    b.owed += dt * if on { 165.0 } else { 70.0 * gutter * gutter * (0.5 + 0.5 * (b.off * 60.0).sin()) };
+    while b.owed >= 1.0 {
+        b.owed -= 1.0;
+        let back = c.r() * dt;
+        let weak = if on { 1.0 } else { 0.22 + 0.25 * gutter };
+        let vel = (dir * (20.0 + 5.0 * c.r()) + c.any() * 0.75) * weak + p.vel;
+        let life = (0.44 + 0.20 * c.r()) * if on { 1.0 } else { 0.55 };
+        let size = (0.030 * small, (0.34 + 0.30 * c.r()) * weak.sqrt() * close);
+        b.all.push(Tongue { at: from + vel * back, vel, age: back, life, size, color: fire(), seed: c.r(), left: from.distance(goal) - 0.15, solid: b.solid });
+    }
+    if on {
+        // alla radice il gas brucia azzurro
+        for k in 0..3 {
+            let (s, far) = ((0.030 - 0.006 * k as f32) * small * (0.85 + 0.3 * c.r()), (0.02 + 0.045 * k as f32) * small);
+            b.all.push(Tongue { at: from + dir * far, vel: dir * 0.01, age: 0.0, life: dt * 1.01, size: (s, s), color: vec4(0.35, 1.0, 3.4, 1.0), seed: c.r(), left: 9.0, solid: false });
+        }
+        if c.r() < dt * 14.0 {
+            c.sparks(from + dir * 0.4, dir, 2, 14.0, 2.5, spark());
+        }
+        b.shimmer -= dt;
+        if b.shimmer <= 0.0 {
+            b.shimmer = 0.22;
+            let hot = from + dir * (1.5 + 2.5 * c.r());
+            c.shimmer(hot, 0.9, 0.45);
+        }
+    } else if was < 0.10 && b.off >= 0.10 && b.reach > 0.0 {
+        for _ in 0..5 {
+            let vel = dir * (0.6 + 1.6 * c.r()) + c.s() * 0.4;
+            drip(c, from, vel, 0.010, vec4(7.0, 2.4, 0.5, 1.0));
+        }
+    }
+
+    // ---- le altre
+    let since = p.since_shot;
+    let chance = |c: &mut Cloud, rate: f32| c.r() < dt * rate;
+    let spots = look.spots.clone();
+    match arm {
+        Arm::Seraph if spots.len() == 1 => {
+            if chance(c, 5.0 + 14.0 * look.spool.warm) {
+                c.motes(spots[0], spark() * 0.6);
+            }
+        }
+        // la carica che torna risale l'asta a scatti, e quando è pronta crepita sulla corona
+        Arm::Storm if spots.len() == 5 => {
+            let ready = ((since - 0.08) / 0.36).clamp(0.0, 1.0);
+            let (rate, k) = if since < 0.46 { (70.0, (ready * 3.99) as usize) } else { (3.5, 3) };
+            if p.kit.rack.mag[2] > 0 && p.kit.reload <= 0.0 && chance(c, rate) {
+                let (x, y) = (spots[k], spots[k + 1]);
+                let (s, t) = (c.any() * 0.05 * small, c.any() * 0.06 * small);
+                c.trace(Kind::Bolt, x + s, y + t, 0.030 * small, 0.07, volt() * 0.8);
+            }
+            if b.since < 0.45 && since >= 0.45 && p.kit.rack.mag[2] > 0 {
+                for _ in 0..5 {
+                    let tip = spots[4] + c.any() * 0.16 * small;
+                    c.trace(Kind::Bolt, spots[4], tip, 0.028 * small, 0.12, volt());
+                }
+                c.glow(spots[4], 0.10 * small, 0.10, volt() * 0.4);
+            }
+        }
+        // gli scarichi sbuffano a ogni colpo, uno per parte
+        Arm::Jack if spots.len() == 2 && p.kit.rack.blows > b.blows => {
+            let (at, up) = (spots[(p.kit.rack.blows % 2) as usize], Vec3::Y * 1.5 - ahead * 0.9);
+            for _ in 0..5 {
+                let (vel, size) = (up * (0.5 + 0.8 * c.r()) + c.s() * 0.35 + p.vel, (0.012 * small, (0.055 + 0.05 * c.r()) * small));
+                b.all.push(Tongue { at, vel, age: 0.0, life: 0.20 + 0.16 * c.r(), size, color: vec4(0.50, 0.46, 0.40, 1.0), seed: c.r(), left: 9.0, solid: false });
+            }
+        }
+        // il metallo nel crogiolo sfrigola, e a ogni pugno ne scappa via qualche goccia
+        Arm::Founder if spots.len() == 2 => {
+            if chance(c, 9.0) {
+                let k = (c.r() * 1.99) as usize;
+                c.motes(spots[k], spark() * 0.7);
+            }
+            if p.kit.rack.blows != b.blows && p.kit.rack.blows > 0 {
+                for _ in 0..4 {
+                    let vel = ahead * (2.0 + 3.0 * c.r()) + Vec3::Y * 1.2 + c.s() * 1.1;
+                    drip(c, spots[1], vel, 0.008, vec4(7.0, 2.4, 0.5, 1.0));
+                }
+            }
+        }
+        // chiusa la bocca, l'ultima malta cola dal labbro
+        Arm::Mixer if b.since < 0.12 && since >= 0.12 && since < 0.3 => {
+            for _ in 0..7 {
+                let vel = ahead * (0.4 + 1.8 * c.r()) + c.s() * 0.35;
+                let off = c.s() * 0.05 * small;
+                drip(c, from + off, vel, 0.014, vec4(0.52, 0.48, 0.40, 1.0));
+            }
+        }
+        Arm::Eclipse if chance(c, 7.0) => {
+            let color = if p.kit.rack.pale { dawn() } else { rim() };
+            c.motes(from, color * 0.6);
+        }
+        _ => {}
+    }
+    (b.blows, b.since) = (p.kit.rack.blows, since);
+
+    // ---- volano, e si disegnano
+    let soil = &sim.soil;
+    b.all.retain_mut(|t| {
+        let k = t.age / t.life;
+        let big = t.size.0 + (t.size.1 - t.size.0) * k.powf(0.85);
+        let to = (t.at - eye).normalize_or(ahead);
+        let d = t.vel.normalize_or(Vec3::Y);
+        let flat = d - to * d.dot(to);
+        // di fianco è lunga, vista in fila è tonda
+        let x = flat.normalize_or(to.any_orthonormal_vector());
+        c.cards.push(Card { kind: Kind::Tongue, at: t.at, x: x * big * (1.0 + 0.9 * flat.length()), y: to.cross(x) * big, color: t.color, age: k, heat: 0.0, seed: t.seed });
+        t.age += dt;
+        t.at += t.vel * dt;
+        t.left -= t.vel.length() * dt;
+        t.vel *= (-1.7 * dt).exp();
+        t.vel.y += 5.0 * k * dt;
+        if t.left <= 0.0 && t.left > -50.0 {
+            t.left = -99.0;
+            if t.solid {
+                // contro un corpo o un muro si apre a ventaglio
+                let r = c.any();
+                let r = (r - dir * r.dot(dir)).normalize_or(Vec3::Y);
+                t.vel = (r * (2.5 + 4.5 * c.r()) + Vec3::Y * 1.4) * close - dir * 1.2;
+                t.age = t.age.max(t.life * (0.62 - 0.20 * close));
+            }
+        }
+        t.at.y = t.at.y.max(soil.at(t.at) + 0.04);
+        t.age < t.life
+    });
 }
 
 /// La sfera di un buco nero.

@@ -65,6 +65,8 @@ pub struct Pose {
     /// L'arma che si vede in mano: mentre la si cambia è ancora quella di prima.
     pub shown: Arm,
     pub moves: Moves,
+    /// Quanto è lanciata l'arma che spruzza.
+    pub spool: super::brandish::Spool,
     pub gaze: Vec2,
     pub kick: f32,
     /// Ali: apertura, battito, e la punta che arriva dopo.
@@ -159,6 +161,7 @@ impl Plate {
 #[derive(Default)]
 pub struct Gait {
     on: bool,
+    spool: super::brandish::Spool,
     phase: f32,
     go: f32,
     air: f32,
@@ -1104,7 +1107,8 @@ impl Gait {
         let knees = legs.map(|(t, s, _)| Transform::from_translation(s.translation).with_rotation(t.rotation.slerp(s.rotation, 0.5)));
 
         // ---- busto: gira contro il bacino, e quando punta l'arma smette quasi di ondeggiare
-        let mut moves = tools::moves(shown, k, p.since_shot, now);
+        self.spool.step(shown, p.since_shot, dt);
+        let mut moves = tools::moves(shown, k, p.since_shot, now, self.spool);
         let square = match shown {
             Arm::Scraper => 0.0,
             // di fianco, come al tiro a segno: il braccio esce dalla sagoma e la pistola si vede da dietro
@@ -1508,6 +1512,7 @@ impl Gait {
             gun,
             shown,
             moves,
+            spool: self.spool,
             gaze: look,
             kick,
             spread,
