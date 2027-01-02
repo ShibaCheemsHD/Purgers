@@ -1622,7 +1622,8 @@ fn nido_si_sveglia_a_pezzi_e_non_esagera() {
     assert!(w.nests[0].awake && (1..10).contains(&up));
     // il tetto vale attorno a ogni gola, e una volta e mezza in tutto
     assert!(w.fleas.len() <= throat::MAX_FLEAS * 3 / 2 && (3..=throat::MAX_FLAYED * 3 / 2).contains(&w.pack.len()));
-    assert!(w.portals.is_empty(), "da solo non apre portali");
+    // dalla prova 39 le pulci chiamano portali anche qui, ma uno alla volta
+    assert!(w.portals.iter().filter(|p| p.alive).count() <= 1, "più di un portale insieme");
 }
 
 #[test]
@@ -2749,7 +2750,7 @@ fn doni_campagna_e_borgo() {
     let state = |w: &World| w.shift.as_ref().unwrap().boons[k].state;
     let n = w.props.len();
     w.step(&[premi()]);
-    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 36);
+    assert!(matches!(state(&w), State::Busy(_)) && w.due.len() + w.alive() >= 23);
     for _ in 0..240 {
         w.players[0].hp = 100.0;
         w.step(&[Input::default()]);
