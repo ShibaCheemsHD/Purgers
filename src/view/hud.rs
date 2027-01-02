@@ -853,7 +853,8 @@ pub fn update(
     let fight = live && !dove && matches!(flow.stage, Stage::Shift | Stage::Range);
     let map = look.map && live && flow.stage == Stage::Shift;
     c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
-    c.show(Tag::Goal, live && !map && down.is_none());
+    // chi balla non legge: lo schermo resta pulito
+    c.show(Tag::Goal, live && !map && down.is_none() && !look.rig.free);
     c.show(Tag::Drill, live && flow.stage == Stage::Range);
     c.show(Tag::Edges, fight && down.is_none());
     // resta nero un momento, poi si sbuca

@@ -51,10 +51,10 @@ fn shell(s: &mut Smith) {
     for (k, n) in [Vec3::NEG_X, Vec3::X, Vec3::NEG_Z, Vec3::Z].into_iter().enumerate() {
         s.within(duomo::wall(c - n * h, n), |s| {
             if k == 0 {
-                duomo::arched(s, h, HIGH, GATE, 2.6, 0.01, mat::STONE_B);
+                duomo::arched(s, h, HIGH, GATE, 2.6, 0.01, mat::VERDE);
                 duomo::voussoirs(s, vec2(0.0, 2.6), (GATE, GATE + 0.36), (-0.02, 0.12), 15, [mat::CAST, mat::DARK]);
             } else {
-                duomo::rect(s, -h, h, 0.0, HIGH, 0.0, mat::STONE_B);
+                duomo::rect(s, -h, h, 0.0, HIGH, 0.0, mat::VERDE);
             }
             duomo::block(s, -h, h, HIGH - 0.6, HIGH, 0.40, 0.03, mat::CAST);
             for x in [-7.6f32, -4.6, 4.6, 7.6] {
@@ -89,7 +89,7 @@ fn shell(s: &mut Smith) {
     for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
         let worn = 0.008 * ((i * 7 + j * 13) % 5) as f32;
         let at = c + vec3((i as f32 + 0.5) * step - h, -0.045 - worn, (j as f32 + 0.5) * step - h);
-        s.bx(at, vec3(step * 0.5 - 0.018, 0.045, step * 0.5 - 0.018), 0.012, if (i * 3 + j * 5) % 7 == 0 { mat::STONE_B } else { mat::DARK });
+        s.bx(at, vec3(step * 0.5 - 0.018, 0.045, step * 0.5 - 0.018), 0.012, if (i * 3 + j * 5) % 7 == 0 { mat::VERDE } else { mat::DARK });
     }
     duomo::star(s, c + Vec3::Y * 0.004, Vec3::Y, 2.7, mat::ROSA);
     for (r, w) in [(3.05f32, 0.06f32), (3.75, 0.10)] {

@@ -514,7 +514,7 @@ pub fn plume(c: &Dance, x: f32) -> Plume {
     let into = span(b - (b / 8.0).round() * 8.0, -0.5, 0.5);
     let hard = on(figure(b - 0.5)).mix(on(figure(b + 0.5)), into);
     let slow = (b * TAU / 8.0).sin();
-    let veil = Plume { main: vec3(0.10, 0.62 + 0.14 * slow, 0.10 - 0.08 * slow), crest: vec2(-0.95, -0.30), hem: vec2(0.42, -0.04) };
+    let veil = Plume { main: vec3(0.10, 0.58 + 0.26 * slow, 0.12 - 0.11 * slow), crest: vec2(-0.95, -0.30), hem: vec2(0.42, -0.04) };
     veil.mix(hard, span(c.hard, 0.15, 0.75))
 }
 
