@@ -16,6 +16,7 @@ use bevy::diagnostic::DiagnosticsStore;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::anti_alias::{fxaa::Fxaa, smaa::{Smaa, SmaaPreset}};
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::renderer::RenderAdapterInfo;
 use std::f32::consts::TAU;
@@ -31,6 +32,9 @@ enum Act {
     NoSun,
     NoSpots,
     NoSmooth,
+    /// Bordi morbidi ripassati sull'immagine finita, in due modi, invece di quattro campioni per punto.
+    Smaa,
+    Fxaa,
     NoAngel,
     NoGrass,
     NoGlow,
@@ -45,7 +49,7 @@ enum Act {
     /// Solo il lavoro del processore: la camera non guarda.
     Blind,
 }
-const LEGS: [(Act, &str); 29] = [
+const LEGS: [(Act, &str); 31] = [
     (Act::Nothing, "com'è"),
     (Act::NoInk, "senza contorni neri"),
     (Act::NoSun, "senza ombre del sole"),
@@ -74,6 +78,8 @@ const LEGS: [(Act, &str); 29] = [
     (Act::HideSun, "via ciò che è nascosto anche dalle ombre"),
     (Act::Shader(Ways::OLD_SOIL), "terreno coi conti di prima"),
     (Act::Shader(Ways::OLD_LIGHT), "luce coi conti di prima"),
+    (Act::Smaa, "bordi ripassati alla fine"),
+    (Act::Fxaa, "bordi ripassati alla fine, alla svelta"),
     (Act::Nothing, "com'è, dopo le prove"),
 ];
 
@@ -139,7 +145,9 @@ fn drive(
         let (cam, mut bloom, mut eye) = cam.into_inner();
         eye.is_active = act != Act::Blind;
         bloom.intensity = if act == Act::NoGlow { 0.0 } else { 0.1 };
-        cmd.entity(cam).insert(if act == Act::NoSmooth { Msaa::Off } else { tier(&opts).msaa });
+        cmd.entity(cam).insert(if matches!(act, Act::NoSmooth | Act::Smaa | Act::Fxaa) { Msaa::Off } else { tier(&opts).msaa });
+        put(&mut cmd, cam, Smaa { preset: SmaaPreset::Ultra }, act == Act::Smaa);
+        put(&mut cmd, cam, Fxaa::default(), act == Act::Fxaa);
         let early = tier(&opts).early;
         put(&mut cmd, cam, DepthPrepass, early && act != Act::Late);
         put(&mut cmd, cam, OcclusionCulling, early && act == Act::Early);

@@ -466,6 +466,7 @@ impl Plugin for ViewPlugin {
             Startup,
             (
                 setup,
+                dent::start,
                 day::setup,
                 style::setup,
                 fx::setup,
@@ -517,7 +518,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 44";
+pub const NAMED: &str = "Purgers - prova 45";
 
 #[derive(Component)]
 pub struct Cam;
@@ -544,7 +545,10 @@ fn setup(
         ..default()
     };
     let skin = skin::material(&mut images);
-    let m = Mats(skins.add(skin.clone()), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()));
+    // solo sulle cose vive e sul mondo che si rompe la superficie rientra ai colpi
+    let mut live = skin.clone();
+    live.extension.dents = dent::LIVE;
+    let m = Mats(skins.add(live), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()));
     let cam = cmd
         .spawn((
             Cam,

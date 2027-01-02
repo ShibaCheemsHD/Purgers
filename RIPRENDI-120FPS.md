@@ -1,7 +1,11 @@
-# 120 FPS: a che punto è (30/12, 18:45 Roma)
-- Fatto e provato, sulla base della prova 39: ritocco finale per quadretto (`last.rs`, `finish.wesl`), copia della distanza tolta
-  (`tier.rs::spare_copy`), fermi non ricontrollati (`mod.rs::sync`), rumori con metà conti (`skin.wesl`). Immagine uguale alla 38c
-  a 360 e 1080 righe in campagna (scarto medio 0,8 su 255). Suite 290 su 291 prima dell'unione con la 39, l'altra corretta da f47b278.
-- Tavolo leggero (`board.rs`, `realm.rs`, commit 54e049d): 33 -> 10 M triangoli. APPROVATO da Marco il 30/12 18:32 (Roma).
-- Seconda misura sul PC di Marco: pronta in `/mnt/project-files/misura-120b/` (`misura.cmd`, circa 6 minuti). Solo col suo via.
-- Poi, secondo i numeri: `long_shade` in `skin.wesl` (14 passi per 5 letture oltre i 62 m), processore in combattimento, bordi morbidi solo come scelta di Marco.
+# 120 FPS: a che punto è (30/12, sera)
+- Seconda misura sulla 4070: 12,1 ms (83 fps) in campagna, 75-81 in combattimento. Numeri per voce nella memoria, `prestazioni-120.md`.
+- Dopo la misura, stessa immagine, NON misurati: nascosti non più saltati (`tier.rs`), luce `whole_light` e terreno in due passate
+  (`skin.wesl`). I conti di prima restano nelle voci 26 e 27 di `--prova pesi`.
+- Chiesto a Marco: bordi con quattro campioni (ora) oppure ripassati alla fine (voce 28, SMAA; 29, FXAA). Se dice sì: in `tier.rs`
+  `msaa: Msaa::Off` al grado medio e `Smaa` sulla camera in `wear`. Foto in `project-files/bordi-morbidi`.
+- Terza misura: voci 0,4,26,27,28,29 più la folla. Solo col suo via.
+- Botte sulla carne (`dent.rs`): ora stanno in un `ShaderBuffer` e non nel materiale. Prima ogni colpo cambiava il materiale di tutto,
+  e Bevy rimandava alla scheda ogni oggetto a ogni fotogramma. Regola: mai toccare `Assets<Skin>` a ogni fotogramma. Resta
+  `style::wear`, due volte al secondo mentre cambia il tempo: possibile causa di scatti.
+- Poi: processore in combattimento (pezzi 2 ms, simulazione, ammaccature 1,15; filo del disegno 9-10 ms, scatti fino a 128 ms).
