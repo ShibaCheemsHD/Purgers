@@ -104,15 +104,15 @@ fn martello_le_scosse_reggono_la_folla() {
     }
     go(&mut w, inp, 5);
     let down = at(inp, vec3(0.0, 0.0, -1.4));
-    let mut up = 0;
+    let mut up = std::collections::BTreeSet::new();
     for _ in 0..240 {
         go(&mut w, Input { fire: true, ..down }, 1);
-        up = up.max(w.pack.iter().filter(|f| f.center().y > 1.1).count());
+        up.extend(w.pack.iter().filter(|f| matches!(f.act, super::flayed::Act::Toss(_))).map(|f| f.id));
     }
     let close = w.pack.iter().filter(|f| f.pos.length() < 4.0).count();
     let life = w.pack.iter().map(|f| f.pool).sum::<f32>();
-    println!("MARTELLO: in 4 s restano {} scorticati su 8 e {} pulci su 8, in aria insieme fino a {up}, entro 4 m {close}, vita rimasta {life:.1} su 8", w.pack.len(), w.fleas.len());
-    assert!(w.fleas.len() <= 2 && up >= 3 && close == 0 && life < 5.5);
+    println!("MARTELLO: in 4 s restano {} scorticati su 8 e {} pulci su 8, scagliati {}, entro 4 m {close}, vita rimasta {life:.1} su 8", w.pack.len(), w.fleas.len(), up.len());
+    assert!(w.fleas.len() <= 2 && up.len() >= 6 && close == 0 && life < 5.5);
 }
 
 #[test]
