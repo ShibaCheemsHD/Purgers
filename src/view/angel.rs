@@ -172,7 +172,7 @@ pub const LIMBS: [(Limb, Vec3); 47] = [
     (Limb::HemR, suit::HEM),
 ];
 /// Dove sta un pezzo a riposo rispetto a quello che lo regge; per le ali di sinistra è lo specchio della destra.
-pub(super) fn seat(l: Limb) -> Vec3 {
+pub fn seat(l: Limb) -> Vec3 {
     let at = LIMBS.iter().find(|x| x.0 == l).unwrap().1;
     if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL | Limb::ApronL | Limb::ArmL | Limb::LegL | Limb::PadL | Limb::TassetL) {
         at * LEFT

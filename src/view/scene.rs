@@ -289,7 +289,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         }
     }
     // il raggio sacro: un fascio largo e uno stretto dentro
-    for (r, k) in [(0.95, 0.10), (0.34, 0.22)] {
+    for (r, k) in [(1.05, 0.20), (0.42, 0.42)] {
         let tube = meshes.add(Cylinder::new(r, 1.0).mesh().resolution(32).without_caps());
         let high = 13.0;
         cmd.spawn((

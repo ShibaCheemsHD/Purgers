@@ -28,9 +28,9 @@ use std::sync::mpsc::{Receiver, channel};
 /// Metri del tavolo per ogni metro vero delle miniature.
 const K: f32 = 0.15;
 /// Dove sta la mappa: sotto la cupola, abbastanza giù perché i boschi non buchino il vetro.
-const SPOT: Vec3 = vec3(depot::DOME.0.x, -1.05, depot::DOME.0.z);
+const SPOT: Vec3 = vec3(depot::DOME.0.x, -1.42, depot::DOME.0.z);
 /// Quanto è grande rispetto alle misure di questo file.
-const SCALE: f32 = 0.46;
+const SCALE: f32 = 0.622;
 /// Dalle misure di questo file al mondo.
 fn out(p: Vec3) -> Vec3 {
     SPOT + p * SCALE

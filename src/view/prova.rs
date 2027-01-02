@@ -62,7 +62,7 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 35] = [
+const GAME: [&str; 36] = [
     "quadretti",
     "guerra",
     "tavolo",
@@ -81,6 +81,7 @@ const GAME: [&str; 35] = [
     "borgo",
     "luoghi",
     "arredi",
+    "mappa",
     "avamposti",
     "paesaggio",
     "suolo",
@@ -624,6 +625,7 @@ pub fn from_args() -> Option<Script> {
         "tavolo" => vec![100, 130, 230, 262, 300, 330, 350, 400, 440, 470, 560, 640, 760, 780, 820],
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
+        "mappa" => vec![90, 120, 150, 180, 210, 240, 270, 300, 330, 400],
         "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
         "deposito" => vec![90, 120, 150, 180, 210, 240, 270],
@@ -1901,6 +1903,37 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             _ => (vec3(0.0, 1.7, -8.0), vec3(0.0, 3.6, 11.0), 1.25),
         };
         l.fixed = still(eye, to, fov);
+        return;
+    }
+    if name == "mappa" {
+        // sulla mappa a piedi: si arriva, si guarda attorno, ci si ferma sulla seconda missione
+        use crate::sim::war::War;
+        if f == 2 {
+            let mut w = War::new(1, zone().seed, None);
+            for k in 0..3 {
+                w.play(k % 3, k % 2 == 0, 0);
+            }
+            flow.ledger.war = Some(w);
+            flow.front = super::front::Front::new(zone().seed);
+        }
+        let w = &mut v.sim.players[0];
+        let c = crate::sim::depot::DOME.0;
+        match f {
+            ..=90 => (w.pos, l.yaw, l.pitch) = (c + vec3(0.0, 0.0, 9.5), 0.0, -0.32),
+            ..=150 => {
+                let u = (f - 90) as f32 / 60.0;
+                (w.pos, l.yaw, l.pitch) = (c + vec3(-3.0 * u, 0.0, 9.5 - 7.5 * u), 0.3 * u, -0.32 - 0.25 * u);
+            }
+            ..=300 => {
+                let u = ((f - 150) as f32 / 120.0).min(1.0);
+                (w.pos, l.yaw, l.pitch) = (c + vec3(-3.0 + 7.0 * u, 0.0, 2.0 - 2.0 * u), 0.3 - 0.7 * u, -0.57);
+            }
+            _ => {}
+        }
+        w.prev = w.pos;
+        if f == 310 {
+            flow.open(Sheet::Table);
+        }
         return;
     }
     if name == "guerra" {

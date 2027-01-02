@@ -9,24 +9,24 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 /// La cattedrale, da sud a nord (si entra guardando verso -z): il battistero ottagonale dove si nasce, la navata con le
 /// cappelle dove ci si arma, e sotto la cupola la sala della guerra, con la mappa nel pavimento.
 /// Il battistero: centro e apotema.
-pub const FONT: (Vec3, f32) = (Vec3::new(0.0, 0.0, 17.0), 6.0);
+pub const FONT: (Vec3, f32) = (Vec3::new(0.0, 0.0, 24.0), 9.0);
 /// La crociera sotto la cupola.
-pub const DOME: (Vec3, f32) = (Vec3::new(0.0, 0.0, -22.0), 13.5);
+pub const DOME: (Vec3, f32) = (Vec3::new(0.0, 0.0, -34.0), 19.0);
 /// La navata: da dove a dove, mezza luce, fondo delle cappelle.
-pub const NAVE: (f32, f32) = (-8.1, 10.6);
-pub const AISLE: f32 = 5.0;
-pub const DEEP: f32 = 8.6;
+pub const NAVE: (f32, f32) = (-14.6, 14.6);
+pub const AISLE: f32 = 8.0;
+pub const DEEP: f32 = 13.6;
 /// Il centro di ogni campata, e mezza apertura dei suoi archi.
-pub const BAYS: [f32; 3] = [7.45, 1.25, -4.95];
-pub const ARCH: f32 = 2.2;
+pub const BAYS: [f32; 3] = [9.6, 0.0, -9.6];
+pub const ARCH: f32 = 3.2;
 /// Mezza luce del portale del battistero e dell'arco di trionfo.
-pub const PORTAL: f32 = 1.7;
-pub const TRIUMPH: f32 = 3.6;
+pub const PORTAL: f32 = 2.5;
+pub const TRIUMPH: f32 = 6.0;
 /// La vasca della mappa: mezze misure. I monti dell'ultimo tratto a nord escono dal pavimento, e lì non si cammina.
-pub const BASIN: Vec2 = Vec2::new(10.5, 6.6);
-pub const PEAKS: f32 = -4.5;
+pub const BASIN: Vec2 = Vec2::new(14.2, 8.9);
+pub const PEAKS: f32 = -6.1;
 /// Quanto è alto l'altare su cui si nasce.
-pub const DAIS: f32 = 0.45;
+pub const DAIS: f32 = 0.90;
 
 /// Ciò che si può usare o guardare da vicino.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,13 +41,13 @@ pub enum Stop {
     Range,
 }
 pub const STOPS: [(Stop, Vec3); 3] = [
-    (Stop::Rack, Vec3::new(-7.6, 0.0, BAYS[1])),
-    (Stop::Altar, Vec3::new(7.2, 0.0, BAYS[1])),
-    (Stop::Range, Vec3::new(7.9, 0.0, BAYS[2])),
+    (Stop::Rack, Vec3::new(-12.5, 0.0, BAYS[1])),
+    (Stop::Altar, Vec3::new(11.6, 0.0, BAYS[1])),
+    (Stop::Range, Vec3::new(12.8, 0.0, BAYS[2])),
 ];
 /// Dove si compare: sull'altare. E dove si torna risalendo dalla mappa.
-pub const START: Vec3 = Vec3::new(0.0, DAIS, 17.0);
-pub const BACK: Vec3 = Vec3::new(0.0, 0.0, -14.2);
+pub const START: Vec3 = Vec3::new(0.0, DAIS, 24.0);
+pub const BACK: Vec3 = Vec3::new(0.0, 0.0, -21.0);
 
 pub fn stop(k: Stop) -> Vec3 {
     STOPS.iter().find(|s| s.0 == k).map_or(DOME.0, |s| s.1)
@@ -75,18 +75,18 @@ pub fn confine(p: Vec3) -> Vec3 {
     let q = vec2(p.x, p.z);
     let rect = |x0: f32, x1: f32, z0: f32, z1: f32| q.clamp(vec2(x0, z0), vec2(x1, z1));
     let round = |(c, a): (Vec3, f32)| vec2(c.x, c.z) + into_octagon(q - vec2(c.x, c.z), a - SKIN);
-    let (aisle, deep) = (AISLE - SKIN, DEEP - SKIN);
+    let deep = DEEP - SKIN;
     let mut all = vec![
         round(FONT),
         round(DOME),
-        rect(-aisle, aisle, NAVE.0 + SKIN, NAVE.1 - SKIN),
+        rect(2.6 - AISLE, AISLE - 2.6, NAVE.0 + SKIN, NAVE.1 - SKIN),
         rect(SKIN - PORTAL, PORTAL - SKIN, NAVE.1 - 1.0, NAVE.1 + 1.4),
         rect(SKIN - TRIUMPH, TRIUMPH - SKIN, NAVE.0 - 1.8, NAVE.0 + 1.0),
     ];
     for z in BAYS {
         let w = ARCH - SKIN * 0.7;
-        all.push(rect(-deep, -aisle + 0.5, z - w, z + w));
-        all.push(rect(aisle - 0.5, deep, z - w, z + w));
+        all.push(rect(-deep, 3.0 - AISLE, z - w, z + w));
+        all.push(rect(AISLE - 3.0, deep, z - w, z + w));
     }
     let mut q = all.into_iter().min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q))).unwrap();
     // i monti della mappa
@@ -103,23 +103,19 @@ pub fn confine(p: Vec3) -> Vec3 {
     }
     vec3(q.x, p.y, q.y)
 }
-/// L'altare dove si nasce: tre gradini tondi.
+/// L'altare dove si nasce: sei gradini tondi, da salire e scendere. Quanto è largo ognuno, dal basso.
+pub const STEPS: usize = 6;
+pub fn tread(k: usize) -> f32 {
+    3.6 - 0.34 * k as f32
+}
 fn dais() -> Grid {
-    Grid::sculpt(vec3(-2.1, 0.0, -2.1), vec3(2.1, DAIS + 0.05, 2.1), 0.075, |p| {
-        let step = |k: f32| model::disc(p, Vec3::Y * 0.075 * (2.0 * k + 1.0), Vec3::Y, 2.0 - 0.32 * k, 0.075, 0.01);
-        model::add((0, 9.0), mat::CONCRETE, step(0.0).min(step(1.0)).min(step(2.0)))
+    Grid::sculpt(vec3(-3.7, 0.0, -3.7), vec3(3.7, DAIS + 0.05, 3.7), 0.075, |p| {
+        let h = DAIS / STEPS as f32 * 0.5;
+        let all = (0..STEPS).map(|k| model::disc(p, Vec3::Y * h * (2.0 * k as f32 + 1.0), Vec3::Y, tread(k), h, 0.01)).fold(f32::MAX, f32::min);
+        model::add((0, 9.0), mat::CONCRETE, all)
     })
 }
 
-/// Teste di bullone in cerchio attorno a `c`, asse y: `n` a distanza `r`.
-fn studs(p: Vec3, c: Vec3, r: f32, n: f32, size: f32) -> f32 {
-    let q = p - c;
-    let step = TAU / n;
-    let a = q.z.atan2(q.x);
-    let a = a - (a / step).round() * step;
-    let l = vec2(q.x, q.z).length();
-    vec3(l * a.cos() - r, q.y, l * a.sin()).length() - size
-}
 
 /// Rastrelliera: pannello forato in un telaio, ganci, una lampada in alto e una cassettiera sotto.
 fn rack() -> Grid {
@@ -307,10 +303,10 @@ fn crate_(s: f32) -> Grid {
 /// Le casse del cantiere, nelle cappelle libere: dove, giro, lato.
 pub fn crates() -> [(Vec3, f32, f32); 4] {
     [
-        (vec3(-7.6, 0.0, BAYS[2] - 1.2), 0.2, 1.1),
-        (vec3(-7.7, 0.0, BAYS[2] + 0.1), -0.1, 0.9),
-        (vec3(-6.7, 0.0, BAYS[2] - 1.1), 0.5, 0.7),
-        (vec3(-7.8, 0.0, BAYS[2] + 1.3), 0.3, 0.9),
+        (vec3(-12.6, 0.0, BAYS[2] - 1.9), 0.2, 1.1),
+        (vec3(-12.7, 0.0, BAYS[2] - 0.2), -0.1, 0.9),
+        (vec3(-11.5, 0.0, BAYS[2] - 1.8), 0.5, 0.7),
+        (vec3(-12.8, 0.0, BAYS[2] + 1.4), 0.3, 0.9),
     ]
 }
 /// Gli armadietti, in fondo alla cappella degli attrezzi: dove, giro, quanti.
@@ -320,7 +316,7 @@ impl World {
     pub fn depot(players: usize) -> World {
         let mut w = World::new(players);
         w.clear();
-        w.fence = Some(vec3(14.0, 0.0, 36.0));
+        w.fence = Some(vec3(20.0, 0.0, 56.0));
         w.add(FONT.0, 0.0, dais());
         w.add(stop(Stop::Rack), FRAC_PI_2, rack());
         w.add(stop(Stop::Altar), 0.0, altar());

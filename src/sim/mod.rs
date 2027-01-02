@@ -1661,7 +1661,7 @@ impl World {
         };
         // lo sporco appiccica le suole, e un atterraggio pesante inchioda per un attimo
         // tra le navate non si combatte: si va più svelti
-        let mud = if self.fence.is_some() { mud * 1.35 } else { mud };
+        let mud = if self.fence.is_some() { mud * 1.6 } else { mud };
         let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         // con la lama sopra la testa si va piano
