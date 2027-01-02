@@ -232,8 +232,8 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     let light = SpotLight { color: Color::linear_rgb(1.0, 0.86, 0.66), intensity: 0.0, range: 20.0, radius: 0.15, inner_angle: 0.13, outer_angle: 0.20, shadow_maps_enabled: true, ..default() };
     cmd.spawn((Scene, Part::Follow, light, super::lit(), Transform::from_translation(CLUB.0 + vec3(2.0, HIGH - 0.4, 3.0))));
     let warm = |c: Vec3, power: f32, range: f32| PointLight { color: Color::linear_rgb(c.x, c.y, c.z), intensity: power, range, ..default() };
-    cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 900_000.0, 9.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, -6.4))));
-    cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 900_000.0, 9.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, 6.4))));
+    cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 2_200_000.0, 11.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, -6.4))));
+    cmd.spawn((Scene, warm(vec3(1.0, 0.60, 0.28), 2_200_000.0, 11.0), Transform::from_translation(CLUB.0 + vec3(1.0, 3.4, 6.4))));
     cmd.spawn((Scene, warm(vec3(1.0, 0.72, 0.42), 700_000.0, 7.0), Transform::from_translation(DECKS + vec3(1.3, 3.2, 0.0))));
 }
 
@@ -288,7 +288,7 @@ pub fn pulse(
                 let p = view.sim.players[0].pos;
                 t.look_at(p + Vec3::Y, Vec3::X);
                 if let Some(mut l) = spot {
-                    l.intensity = 2.6e7 * decks.on;
+                    l.intensity = 1.1e8 * decks.on;
                 }
             }
             Part::Ray(k) => {

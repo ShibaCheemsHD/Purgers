@@ -30,7 +30,7 @@ pub fn wall(c: Vec3, n: Vec3) -> Transform {
     Transform::from_translation(c).with_rotation(Quat::from_mat3(&Mat3::from_cols(Vec3::Y.cross(n), Vec3::Y, n)))
 }
 /// Il lato `k` di una sala ottagonale; lo zero guarda a sud, il quarto a nord.
-fn side(room: (Vec3, f32), k: usize) -> Transform {
+pub fn side(room: (Vec3, f32), k: usize) -> Transform {
     let t = k as f32 * TAU / 8.0;
     let out = vec3(t.sin(), 0.0, t.cos());
     wall(room.0 + out * room.1, -out)

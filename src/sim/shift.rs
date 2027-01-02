@@ -1082,6 +1082,20 @@ impl World {
     /// Chi scende dal cielo tocca terra: cratere, polvere, e chi c'era sotto non c'è più.
     fn arrive(&mut self, out: &mut Out) {
         for i in 0..self.players.len() {
+            if let Some(at) = self.crashed(i) {
+                // la Colombina non atterra, esplode: una buca larga, e chi stava attorno vola
+                for k in 0..5 {
+                    let a = k as f32 * std::f32::consts::TAU / 5.0;
+                    self.blast(at + vec3(a.cos(), 0.15, a.sin()) * 2.3, out);
+                }
+                for f in self.foes().into_iter().filter(|f| f.at.distance(at) < 12.0) {
+                    let d = (f.at - at).with_y(0.0).normalize_or(Vec3::X);
+                    self.fling(f, d * 12.0 + Vec3::Y * 7.0, out);
+                }
+                let at = self.clear_spot(at);
+                let p = &mut self.players[i];
+                (p.pos, p.prev, p.leap, p.drop, p.grounded) = (at, at, None, true, true);
+            }
             let p = &self.players[i];
             if !p.drop || !p.grounded || p.hp <= 0.0 {
                 continue;

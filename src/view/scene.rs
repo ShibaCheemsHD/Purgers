@@ -225,7 +225,7 @@ pub struct Petal(pub usize);
 /// La cattedrale: i muri di `duomo.rs`, gli arredi, l'insegna sopra il portale e le luci.
 fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, images: &mut Assets<Image>, mats: &Mats) {
     let skin = MeshMaterial3d(mats.0.clone());
-    for m in duomo::all().into_iter().chain([duomo::crown()]) {
+    for m in duomo::all() {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), Transform::default()));
     }
     // le statue stanno cento metri sopra nella loro forma: così la pietra sa di essere un blocco solo, senza fughe
@@ -301,6 +301,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     }
     sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.30);
     super::club::build(cmd, meshes, beams, plain, images, mats);
+    super::launch::build(cmd, meshes, beams, plain, mats);
     cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
     if let Some(m) = mesh::build(&furnish::overall(), false) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
@@ -372,12 +373,22 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
         cmd.spawn((Scene, Hoop(k), look, Transform::from_translation(DOME.0 - Vec3::Y * (DEEP + STEP * k as f32))));
     }
 }
+/// Da dove cominciano gli anelli sopra la cupola.
+const UP: f32 = 64.0;
 /// Quanto sotto la mappa comincia la caduta.
 pub const DEEP: f32 = 16.0;
 
 /// Gli anelli scorrono all'infinito finché dura la caduta.
 pub fn hoops(view: Res<View>, flow: Res<Flow>, mut hoops: Query<(&Hoop, &mut Transform)>) {
-    let y = if flow.stage == Stage::Drop { view.sim.players[0].pos.y } else { 0.0 };
+    if flow.stage == Stage::Drop && !flow.range {
+        // si parte dal tetto: gli anelli si infilano salendo, il primo appena fuori dalla cupola
+        let gone = ((view.sim.players[0].pos.y - UP - 12.0) / STEP).floor().max(0.0) as i32;
+        for (h, mut t) in &mut hoops {
+            t.translation.y = UP + STEP * (gone + (h.0 - gone).rem_euclid(HOOPS)) as f32;
+        }
+        return;
+    }
+    let y = 0.0f32;
     // quanti se n'è già lasciati sopra la testa
     let past = ((-y - DEEP - 16.0) / STEP).floor().max(0.0) as i32;
     for (h, mut t) in &mut hoops {

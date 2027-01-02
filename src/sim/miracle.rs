@@ -536,6 +536,21 @@ pub enum Leap {
     Plunge { from: Vec3, to: Vec3, t: f32 },
     /// Sul Carro di fuoco: dove sono i piedi lo dice lui, a ogni passo.
     Ride { seat: Vec3 },
+    /// Appesi alla Colombina, dal cielo fino al punto dove ci si schianta: `to` si corregge in volo (`World::swoop`).
+    Dove { from: Vec3, to: Vec3, first: Vec3, t: f32, holes: u8 },
+}
+/// Il volo della Colombina: quanto dura, quanto si può correggere attorno al punto scelto, da quando non si corregge più.
+pub const FLIGHT: f32 = 5.6;
+pub const STRAY: f32 = 45.0;
+pub const LOCK: f32 = FLIGHT - 0.7;
+/// Da quanto in alto e da quanto indietro arriva.
+const SKYWARD: (f32, f32) = (250.0, 190.0);
+/// Dov'è la Colombina a `k` del suo volo: esce dalle nuvole quasi in piano, poi piega e viene giù sempre più ripida.
+pub fn swoop(from: Vec3, to: Vec3, k: f32) -> Vec3 {
+    let k = k.clamp(0.0, 1.0);
+    let u = k * (0.45 + 0.55 * k);
+    let knee = from.lerp(to, 0.74).with_y(to.y + (from.y - to.y) * 0.80);
+    from * (1.0 - u) * (1.0 - u) + knee * 2.0 * u * (1.0 - u) + to * u * u
 }
 impl Leap {
     /// Dove si è dopo un passo, e se è finito. Dal cielo si scende solo scegliendo: vedi `World::aloft`.
@@ -562,6 +577,11 @@ impl Leap {
                 (top.lerp(*to, k * k), *t >= PLUNGE)
             }
             Leap::Ride { seat } => (*seat, false),
+            Leap::Dove { from, to, t, .. } => {
+                *t += DT;
+                // a terra lo mette `World::arrive`, che sa che cosa ha sfondato
+                (swoop(*from, *to, *t / FLIGHT), false)
+            }
         }
     }
     /// Secondi che restano in cielo, se si sta scegliendo dove cadere.
@@ -997,6 +1017,47 @@ impl World {
         out.ev.push(Ev::Wing(p.pos));
         self.miracles.casts.push(Cast::new(i, Make::Cast(Piece::Dive, Element::Rock), to, None, 0.0));
         true
+    }
+
+    /// Si entra in zona sulla Colombina: il punto scelto sulla mappa, e da che parte si arriva (verso `yaw`).
+    pub fn launch_dove(&mut self, i: usize, at: bevy::math::Vec2, yaw: f32) {
+        let to = self.soil.on(vec3(at.x, 0.0, at.y));
+        let back = vec3(yaw.sin(), 0.0, yaw.cos());
+        let from = to + back * SKYWARD.1 + Vec3::Y * SKYWARD.0;
+        let p = &mut self.players[i];
+        (p.pos, p.prev, p.vel, p.drop, p.grounded, p.yaw) = (from, from, Vec3::ZERO, false, false, yaw);
+        p.leap = Some(Leap::Dove { from, to, first: to, t: 0.0, holes: 0 });
+    }
+    /// In volo si corregge il punto; prima di toccare terra si sfonda ciò che c'è in mezzo, tetti compresi.
+    pub(super) fn steer(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        let Some(Leap::Dove { from, to, first, t, mut holes }) = self.players[i].leap else { return };
+        let mut aim = to;
+        if t < LOCK {
+            let (s, c) = inp.yaw.sin_cos();
+            let mv = inp.mv.clamp_length_max(1.0);
+            let push = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c) * 26.0 * DT;
+            let off = (flat(to - first) + push).clamp_length_max(STRAY);
+            let lim = super::ARENA - 12.0;
+            aim = self.soil.on((first + off).clamp(Vec3::splat(-lim), Vec3::splat(lim)).with_y(0.0));
+        }
+        let me = swoop(from, aim, t / FLIGHT);
+        let on = swoop(from, aim, (t + DT) / FLIGHT);
+        if t > FLIGHT * 0.6 && holes < 3 {
+            let d = on - me;
+            let (far, what, ..) = self.look(me, d.normalize_or(Vec3::NEG_Y), d.length() * 1.5);
+            if matches!(what, super::Target::Prop(_) | super::Target::Chunk(_)) {
+                holes += 1;
+                self.blast(me + d.normalize_or(Vec3::NEG_Y) * far, out);
+            }
+        }
+        self.players[i].leap = Some(Leap::Dove { from, to: aim, first, t, holes });
+    }
+    /// La Colombina è arrivata?
+    pub(super) fn crashed(&mut self, i: usize) -> Option<Vec3> {
+        match self.players[i].leap {
+            Some(Leap::Dove { to, t, .. }) if t >= FLIGHT => Some(to),
+            _ => None,
+        }
     }
 
     /// Un'arma ha toccato questo nemico.

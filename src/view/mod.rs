@@ -55,6 +55,7 @@ mod charm;
 mod own;
 mod pace;
 mod plow;
+mod launch;
 mod plunge;
 pub mod prova;
 mod ranges;
@@ -273,6 +274,8 @@ pub struct Look {
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
     /// Sul Carro di fuoco si guarda da più lontano, 0..1.
+    /// Dietro alla Colombina: l'ultima inquadratura, e quanto comanda ancora dopo lo schianto.
+    pub dove: (Transform, f32),
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -441,6 +444,7 @@ impl Plugin for ViewPlugin {
             cam: Transform::from_xyz(0.7, 1.9, 11.0),
             muzzle: None,
             sink: 0.0,
+            dove: (Transform::IDENTITY, 0.0),
             fixed: None,
             orda: None,
             orda_way: None,
@@ -502,9 +506,9 @@ impl Plugin for ViewPlugin {
             Update,
             (
                 ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
-                (plunge, pace::mark::<1>).chain(),
+                ((launch::leave, launch::petals, launch::scope).chain(), pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
-                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse).chain(), pace::mark::<3>).chain(),
+                ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse, launch::show).chain(), pace::mark::<3>).chain(),
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
                 (dent::update, pace::mark::<5>).chain(),
                 (skin::follow, pace::mark::<6>).chain(),
@@ -514,7 +518,7 @@ impl Plugin for ViewPlugin {
                 ((fx::sweep, fx::spawn, fx::update, (miracle::update, charm::show, flock::show, omen::show).chain(), miracle::notches, miracle::shade, hand::show, great::star, great::rockets, great::locks, great::chariot, burst::weave, volume::show).chain(), pace::mark::<9>).chain(),
                 ((style::outline, style::chalk).chain(), pace::mark::<10>).chain(),
                 (gabber::spin, sound::play, pace::mark::<11>).chain(),
-                ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate).chain(), pace::mark::<12>).chain(),
+                ((hud::fit, hud::setup, hud::charted, hud::update, sheet::draw, front::animate, front::gauge).chain(), pace::mark::<12>).chain(),
             )
                 .chain(),
         );
@@ -784,24 +788,6 @@ fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pac
     view.pending.append(&mut ev);
 }
 
-/// La caduta dentro la botola: qui il mondo è fermo e si muove solo chi cade, finché la zona non è pronta.
-fn plunge(time: Res<Time>, flow: Res<Flow>, mut view: ResMut<View>, mut wind: Local<f32>) {
-    if flow.stage != Stage::Drop || flow.range {
-        return;
-    }
-    let dt = time.delta_secs().min(0.05);
-    let view = &mut *view;
-    let p = &mut view.sim.players[0];
-    p.vel.y = (p.vel.y - 26.0 * dt).max(-34.0);
-    p.pos = (p.pos + p.vel.with_x(0.0).with_z(0.0) * dt).lerp(depot::DOME.0.with_y(p.pos.y.min(-scene::DEEP)), 1.0 - (-4.0 * dt).exp());
-    (p.prev, p.air, p.grounded) = (p.pos, 1.0, false);
-    *wind -= dt;
-    if *wind < 0.0 {
-        *wind = 0.28;
-        view.pending.push(Ev::Sound(Snd::Whoosh, p.pos, 0.9));
-    }
-}
-
 fn camera(
     time: Res<Time>,
     flow: Res<Flow>,
@@ -823,7 +809,7 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !decks.dancing && !matches!(flow.stage, Stage::Menu);
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !decks.dancing && !matches!(flow.stage, Stage::Menu | Stage::Drop) && !matches!(p.leap, Some(Leap::Dove { .. })) && look.dove.1 < 0.35;
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -854,7 +840,7 @@ fn camera(
     // chi balla si vede intero, e gli si gira attorno guardando dove si vuole: il corpo resta com'era
     if decks.on > 0.0 {
         let (c, h) = (crate::sim::depot::CLUB.0, crate::sim::depot::CLUB.1 - 0.4);
-        let round = eye - Vec3::Y * 0.55 + rot * vec3(0.0, 0.0, 3.9);
+        let round = eye - Vec3::Y * 0.55 + rot * vec3(0.0, 0.0, 3.1);
         let round = round.clamp(c + vec3(-h, 0.35, -h), c + vec3(h, 6.6, h));
         at = at.lerp(round, decks.on * decks.on * (3.0 - 2.0 * decks.on));
     }
@@ -875,11 +861,19 @@ fn camera(
     } else if flow.stage == Stage::Depot && flow.glide {
         look.cam = mix(menu, look.cam, ease(flow.t / 1.1));
     } else if drop && !flow.range {
-        // dall'alto, girando piano: sotto si vedono scorrere gli anelli
-        let turn = Quat::from_rotation_y(look.yaw + flow.t * 0.35);
-        let up = eye + turn * vec3(0.0, 3.6, 1.7);
-        let down = Transform::from_translation(up).looking_at(eye - Vec3::Y * 1.2, turn * Vec3::NEG_Z);
-        look.cam = mix(look.cam, down, ease(flow.t / 0.7));
+        look.cam = launch::watch(flow.t, view.sim.players[0].pos);
+    }
+    // appesi alla Colombina si guarda da dietro; dopo lo schianto si torna piano negli occhi
+    if let Some((at, d)) = view.sim.players[0].leap.as_ref().filter(|_| flow.stage == Stage::Shift).and_then(|l| launch::course(l, (1.0 - view.alpha) * crate::sim::DT)) {
+        look.dove = (launch::chase(at, d), 1.0);
+        // verso terra il mondo si allarga
+        look.fov_kick = look.fov_kick.max(0.10 + 0.25 * motion::span(-d.y, 0.4, 0.95));
+    } else if look.dove.1 > 0.0 {
+        look.dove.1 = (look.dove.1 - dt / 1.15).max(0.0);
+        look.dove.0.translation.y = look.dove.0.translation.y.max(view.sim.soil.at(look.dove.0.translation) + 0.6);
+    }
+    if look.dove.1 > 0.0 {
+        look.cam = mix(look.cam, look.dove.0, ease(look.dove.1));
     }
     let rot = look.cam.rotation;
     let s = look.trauma * look.trauma * opts.shake();

@@ -1621,6 +1621,7 @@ impl World {
         let push = self.players[i].kit.push.as_ref().map(|k| k.pace());
         let slam = self.players[i].kit.slam.is_some();
         let mud = if push.is_some() { 1.0 } else { 1.0 - 0.30 * self.dirt(self.players[i].pos) };
+        self.steer(i, inp, out);
         let p = &mut self.players[i];
         p.prev = p.pos;
         p.yaw = inp.yaw;

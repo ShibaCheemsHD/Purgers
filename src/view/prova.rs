@@ -63,8 +63,9 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Edges, Parts, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 37] = [
+const GAME: [&str; 38] = [
     "ballo",
+    "calata",
     "quadretti",
     "guerra",
     "tavolo",
@@ -628,6 +629,7 @@ pub fn from_args() -> Option<Script> {
         "menu" => vec![40, 70, 160],
         // gli arredi del deposito, uno per volta, da vicino
         "ballo" => vec![60, 70, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135],
+        "calata" => vec![80, 110, 140, 168, 180, 190, 200, 212, 224, 240, 256, 272, 290, 308, 330, 360, 400, 450, 500, 560, 600, 630, 650, 662, 680, 720],
         "mappa" => vec![90, 120, 150, 180, 210, 240, 270, 300, 330, 400],
         "arredi" => vec![90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190],
         // le quattro postazioni, poi la zona cambiata, poi l'arrivo dalla botola
@@ -1921,6 +1923,31 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         l.yaw = std::f32::consts::FRAC_PI_2 + 2.75 * super::motion::span(t, 1.5, 5.5) + 0.5 * super::motion::span(t, 8.0, 13.0);
         l.pitch = if f < 60 { 0.16 } else { -0.10 - 0.08 * super::motion::span(t, 2.0, 5.0) };
         l.cmd.mv.y = if (62..118).contains(&f) { 1.0 } else { 0.0 };
+        return;
+    }
+    if name == "calata" {
+        // la partenza per intero: la pianta sul vetro, il punto, la cupola che si apre; poi lo schianto lo fa la simulazione
+        let q = if brisk() { 2 } else { 1 };
+        let g = f * q;
+        if flow.stage == Stage::Shift {
+            let t = v.sim.players[0].leap.as_ref().is_some();
+            l.cmd = Input { mv: vec2(if t { 0.5 } else { 0.0 }, 0.0), yaw: l.yaw, pitch: l.pitch, ..default() };
+            return;
+        }
+        let p = vec2(zone().land.x * 0.4, zone().land.y * 0.4);
+        let to = super::launch::inked(p);
+        if g <= 150 {
+            let w = &mut v.sim.players[0];
+            let from = to + vec3(4.0, 0.0, 5.0);
+            (w.pos, l.yaw, l.pitch) = (from.lerp(to, super::motion::span(g as f32, 70.0, 145.0)), 0.45, -0.62);
+            w.prev = w.pos;
+        }
+        if g == 2 {
+            (flow.scope, flow.dirty) = (true, true);
+        }
+        if g == 156 {
+            (flow.scope, flow.crash, flow.launch) = (false, Some(p), true);
+        }
         return;
     }
     if name == "mappa" {

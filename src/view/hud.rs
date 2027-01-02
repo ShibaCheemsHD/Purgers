@@ -1618,6 +1618,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
+            _ if flow.scope => match super::launch::barred(&flow.zone, super::launch::ashore(p.pos)) {
+                Some(_) => (false, "", ""),
+                None => (true, "Crash here", "Walk the map to move the crash point"),
+            },
             Some(Stop::Map) if flow.here().is_some() => (true, "Drop here", "Or walk onto another mission"),
             Some(Stop::Map) => (true, "Rise to the dome", "See the whole war from above, and choose"),
             Some(Stop::Rack) => (true, "Weapon rack", "What each weapon does, and its mods"),
@@ -1856,6 +1860,12 @@ pub struct Chart {
     pub image: Handle<Image>,
     /// Il disegno in corso: ci vuole quasi un secondo, e il gioco non lo aspetta.
     coming: Option<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>>,
+}
+impl Chart {
+    /// Il disegno di questa zona è arrivato?
+    pub fn ready(&self, z: &crate::sim::shift::Zone) -> bool {
+        self.seed == Some(z.seed) && self.coming.is_none()
+    }
 }
 pub fn charted(
     flow: Res<Flow>,

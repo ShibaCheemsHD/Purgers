@@ -1978,6 +1978,35 @@ mod turno {
         }
     }
 
+    /// La Colombina cade dove si è scelto, si corregge in volo, e chi la cavalca resta intero.
+    #[test]
+    fn la_colombina_cade_dove_si_sceglie() {
+        let mut w = zone(3);
+        let at = w.shift.as_ref().unwrap().zone.land * 0.5;
+        let before = w.soil.at(vec3(at.x, 0.0, at.y));
+        w.launch_dove(0, at, 0.0);
+        let steps = (miracle::FLIGHT / DT) as usize + 3;
+        let mut last = w.players[0].pos;
+        for k in 0..steps {
+            idle(&mut w, 1);
+            let p = w.players[0].pos;
+            assert!(p.distance(last) < 4.0, "salta a {k}: {last} {p}");
+            last = p;
+        }
+        idle(&mut w, 60);
+        let p = &w.players[0];
+        assert!(p.leap.is_none() && !p.drop && p.hp == 100.0, "{} {}", p.hp, p.pos);
+        assert!(Vec2::new(p.pos.x, p.pos.z).distance(at) < 3.0, "voleva {at}, è in {}", p.pos);
+        assert!(w.soil.at(vec3(at.x, 0.0, at.y)) < before - 0.3, "nessuna buca");
+        // col comando a destra il punto si sposta, ma non oltre il guinzaglio
+        w.launch_dove(0, at, 0.0);
+        for _ in 0..steps + 30 {
+            w.step(&[Input { mv: Vec2::X, ..Default::default() }]);
+        }
+        let off = w.players[0].pos.x - at.x;
+        assert!((20.0..miracle::STRAY + 8.0).contains(&off), "spostato di {off}");
+    }
+
     #[test]
     fn si_scende_e_si_riparte() {
         let t = std::time::Instant::now();

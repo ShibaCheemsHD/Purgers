@@ -155,6 +155,9 @@ pub struct Flow {
     pub force: Option<Act>,
     /// La missione è scelta e confermata: si parte.
     pub launch: bool,
+    /// Si sta scegliendo dove schiantarsi, sulla pianta stesa sotto la cupola; e il punto scelto.
+    pub scope: bool,
+    pub crash: Option<Vec2>,
     /// Si cammina sulla mappa della guerra: le scritte stanno attorno a chi cammina.
     pub walk: bool,
     pub spoils: f32,
@@ -190,6 +193,8 @@ impl Flow {
             spoils: 1.0,
             force: None,
             launch: false,
+            scope: false,
+            crash: None,
             walk: false,
             kept: None,
             keeps: !scripted,
@@ -627,12 +632,23 @@ pub fn run(
             flow.job = Some(Job::start(Order::Shift(flow.zone.clone())));
         }
         let near = view.sim.stop();
-        if flow.walk && flow.sheet == Sheet::None && keys.just_pressed(opts.key(Do::Map)) {
+        if flow.scope && (!flow.ready() || flow.sheet != Sheet::None || near != Some(Stop::Map)) {
+            (flow.scope, flow.dirty) = (false, true);
+        }
+        if flow.scope && keys.just_pressed(opts.key(Do::Map)) {
+            (flow.scope, flow.dirty) = (false, true);
+        } else if flow.walk && flow.sheet == Sheet::None && keys.just_pressed(opts.key(Do::Map)) {
             flow.open(Sheet::Table);
             (flow.t, flow.toured) = (0.0, true);
         }
         if std::mem::take(&mut look.hand) {
             match near {
+                Some(Stop::Map) if flow.scope => {
+                    let p = super::launch::ashore(view.sim.players[0].pos);
+                    if super::launch::barred(&flow.zone, p).is_none() {
+                        (flow.crash, flow.launch, flow.scope, flow.dirty) = (Some(p), true, false, true);
+                    }
+                }
                 Some(Stop::Map) if let Some(k) = flow.here() => flow.depart(k),
                 Some(Stop::Map) => {
                     flow.open(Sheet::Table);
@@ -658,6 +674,12 @@ pub fn run(
                 }
                 None => {}
             }
+        }
+        // la missione è scelta: prima di partire si sceglie dove cadere. Le prove automatiche partono e basta
+        if flow.launch && flow.crash.is_none() && !scripted && near == Some(Stop::Map) {
+            (flow.launch, flow.scope, flow.dirty) = (false, true, true);
+            let at = view.sim.players[0].pos;
+            view.pending.push(Ev::Sound(Snd::Wood, at, 0.9));
         }
         if flow.stage == Stage::Depot && std::mem::take(&mut flow.launch) && flow.ready() {
             flow.range = false;
@@ -699,6 +721,12 @@ pub fn run(
             if !flow.range && flow.zone.brief.helped(crate::sim::war::Mission::Groundwork) {
                 // i genieri hanno lasciato il doppio dei colpi
                 (p.kit.spare_tank, p.kit.spare_drum) = (p.kit.spare_tank * 2, p.kit.spare_drum * 2);
+            }
+            if let Some(c) = flow.crash.take().filter(|_| !flow.range) {
+                // si arriva dalla parte opposta all'obiettivo: cadendo lo si ha davanti
+                let to = flow.zone.lift - c;
+                let yaw = (-to.x).atan2(-to.y);
+                view.sim.launch_dove(0, c, yaw);
             }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;

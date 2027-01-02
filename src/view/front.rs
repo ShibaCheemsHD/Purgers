@@ -489,6 +489,8 @@ enum Moves {
     Tip(usize),
     /// Il sigillo della missione che vola sulla mappa.
     Seal,
+    /// Un punto del mondo, col segno che gli sta sopra.
+    Spot(Vec3),
     /// La scritta di ciò che succede.
     Say,
 }
@@ -506,9 +508,78 @@ const SEAL: Vec2 = vec2(1200.0, 420.0);
 
 /// Chi cammina sulla mappa legge solo ciò che ha attorno: a che punto è la guerra in alto, i segni delle missioni sulla
 /// terra, e la scheda della contrada sotto i piedi.
+fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
+    use super::{chart, ui::Sign};
+    let z = l.flow.zone.clone();
+    p.spawn(stage()).with_children(|p| {
+        title(l, p, "CHOOSE YOUR CRASH POINT");
+        // ciò che c'è laggiù, scritto sopra la pianta; l'obiettivo più grande degli altri
+        let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), n.kind.name(), ALARM));
+        let posts = z.stations().into_iter().map(|k| (z.yards[k].0, chart::goal_icon(z.goal()), "OBJECTIVE", LAMP));
+        let beast = z.route.first().map(|p| (*p, Icon::Beast, "THE BEAST", ALARM));
+        for (at, icon, name, tone) in nests.chain(posts).chain(beast).chain([(z.lift, Icon::Lift, "WAY OUT", GRACE)]) {
+            let aimed = name == "WOMB" && z.goal() == crate::sim::quest::Goal::Purge;
+            let (tone, name) = if aimed { (LAMP, "OBJECTIVE") } else { (tone, name) };
+            let node = Node { position_type: PositionType::Absolute, left: px(-90), top: px(-62), width: px(180), align_items: AlignItems::Center, ..column(0.0) };
+            p.spawn((fly(Moves::Spot(super::launch::inked(at))), Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() })).with_children(|p| {
+                p.spawn(node).with_children(|p| {
+                    p.spawn(l.kit.icon(icon, if tone == LAMP { 52.0 } else { 38.0 }, tone));
+                    let tag = Node { padding: UiRect::new(px(8), px(8), px(0), px(2)), border_radius: BorderRadius::all(px(4)), ..default() };
+                    p.spawn((tag, BackgroundColor(Color::srgba(0.03, 0.02, 0.015, 0.82)))).with_children(|p| l.head(p, name, 16.0, tone));
+                });
+            });
+        }
+        // in basso a destra, quanto si cammina da lì a ciò che conta
+        let node = Node { right: px(34), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(24)), ..column(8.0) };
+        hide(l, p, node, |l, p| {
+            let goal = z.goal();
+            heading(l, p, chart::goal_icon(goal), goal.name(), "From where you stand");
+            for (k, (icon, what, tone)) in [(Icon::Check, "to the objective", LAMP), (Icon::Horde, "to the nearest nest", ALARM), (Icon::Lift, "to the way out", GRACE)].into_iter().enumerate() {
+                p.spawn(row(12.0)).with_children(|p| {
+                    p.spawn(l.kit.icon(icon, 32.0, tone));
+                    p.spawn(Node { width: px(96), ..default() }).with_children(|p| _ = p.spawn((Gauge(k), l.kit.head("0 m", 24.0, tone))));
+                    l.say(p, what, 20.0, BONE);
+                });
+            }
+            p.spawn((Gauge(3), l.kit.say("", 20.0, ALARM)));
+        });
+    });
+}
+/// Un numero che segue i passi di chi sceglie.
+#[derive(Component)]
+pub struct Gauge(usize);
+pub fn gauge(flow: Res<Flow>, view: Res<super::View>, mut all: Query<(&Gauge, &mut Text)>) {
+    if !flow.scope {
+        return;
+    }
+    let (z, at) = (&flow.zone, super::launch::ashore(view.sim.players[0].pos));
+    let goal = z.stations().into_iter().map(|k| z.yards[k].0).chain(z.route.first().copied().filter(|_| z.goal() == crate::sim::quest::Goal::Hunt));
+    let near = |it: &mut dyn Iterator<Item = Vec2>| it.map(|p| p.distance(at)).min_by(f32::total_cmp);
+    let nests = near(&mut z.nests.iter().map(|n| n.at));
+    for (g, mut t) in &mut all {
+        let far = match g.0 {
+            // dove non c'è un posto, l'obiettivo sono i nidi
+            0 => near(&mut goal.clone()).or(nests),
+            1 => nests,
+            2 => Some(z.lift.distance(at)),
+            _ => None,
+        };
+        let say = match (g.0, super::launch::barred(z, at)) {
+            (3, Some(_)) => "Too close to the nest: the ground is hollow here".into(),
+            (3, None) => String::new(),
+            _ => far.map_or("-".into(), |f| format!("{:.0} m", (f / 5.0).round() * 5.0)),
+        };
+        if t.0 != say {
+            t.0 = say;
+        }
+    }
+}
 pub fn walk(l: &mut Leaf, p: &mut ChildSpawnerCommands, b: &Board) {
     let f = &l.flow.front;
     let (foot, here) = (f.foot, l.flow.here());
+    if l.flow.scope {
+        return scope(l, p);
+    }
     let Some(w) = l.flow.ledger.war.clone() else {
         p.spawn(stage()).with_children(|p| {
             title(l, p, "WAR ROOM");
@@ -1115,6 +1186,12 @@ pub fn animate(
                 let hop = if chosen { 5.0 * (t * 3.4).sin().abs() } else { 0.0 };
                 at = project(k) + vec2(0.0, -16.0 - 5.0 * big - hop - 90.0 * (1.0 - e));
                 size = Vec2::splat(if f.slam.is_some() || t < f.dealt + 0.3 || !seen(k) { 0.0 } else { 0.82 + 0.26 * big });
+            }
+            Moves::Spot(p) => {
+                let v = pose.rotation.inverse() * (p - pose.translation);
+                let ahead = v.z < -0.8 && v.x.abs() < -v.z * 1.7;
+                at = vec2(800.0, 450.0) + vec2(v.x, -v.y) / (-v.z).max(0.1) / (fov * 0.5).tan() * half.y;
+                size = Vec2::splat(if ahead { (7.0 / -v.z).clamp(0.55, 1.05) } else { 0.0 });
             }
             Moves::Tip(k) => {
                 let q = project(k);

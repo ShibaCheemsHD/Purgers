@@ -355,26 +355,26 @@ pub fn figure(beat: f32) -> Move {
 fn foot(m: Move, x: f32, k: f32, d: f32) -> (Transform, Vec3) {
     let rest = vec3(x * 0.17, ANKLE, 0.13);
     let (to, pitch, yaw, knee) = match m {
-        Move::Kick | Move::Spin => (vec3(x * 0.15, 0.19, -0.50), 0.42, 0.0, vec3(x * 0.15, 0.2, -1.0)),
-        Move::Side => (vec3(x * 0.56, 0.15, -0.14), 0.22, -x * 0.85, vec3(x * 0.9, 0.2, -0.7)),
-        Move::Cross => (vec3(x * -0.17, 0.20, -0.47), 0.35, x * 0.45, vec3(x * 0.2, 0.2, -1.0)),
+        Move::Kick | Move::Spin => (vec3(x * 0.14, 0.33, -0.60), 0.62, 0.0, vec3(x * 0.15, 0.3, -1.0)),
+        Move::Side => (vec3(x * 0.68, 0.24, -0.16), 0.30, -x * 0.95, vec3(x * 0.9, 0.2, -0.7)),
+        Move::Cross => (vec3(x * -0.24, 0.30, -0.52), 0.50, x * 0.45, vec3(x * 0.2, 0.2, -1.0)),
         Move::Stomp => (vec3(x * 0.24, ANKLE, -0.20), 0.0, -x * 0.25, vec3(x * 0.35, 0.2, -1.0)),
-        Move::Double => (vec3(x * 0.16, 0.16, -0.46), 0.40, 0.0, vec3(x * 0.15, 0.2, -1.0)),
+        Move::Double => (vec3(x * 0.16, 0.26, -0.55), 0.55, 0.0, vec3(x * 0.15, 0.2, -1.0)),
     };
     let mut p = rest.lerp(to, k);
     // tra un appoggio e l'altro il piede si stacca: mai strisciato
-    p.y += 0.09 * (k * PI).sin();
+    p.y += 0.17 * (k * PI).sin();
     let mut tilt = pitch * k;
     if m == Move::Stomp {
         // su alto prima del colpo, poi giù di peso
         let up = span(d, -0.95, -0.45) * (1.0 - span(d, -0.22, 0.0));
-        p = p.lerp(vec3(x * 0.19, 0.60, -0.24), up);
+        p = p.lerp(vec3(x * 0.19, 0.72, -0.30), up);
         tilt = -0.35 * up;
     }
     if m == Move::Double {
         // il secondo colpo: la punta batte dietro
         let back = span(d, 0.28, 0.50) * (1.0 - span(d, 0.60, 0.95));
-        p = p.lerp(vec3(x * 0.20, 0.24, 0.46), back);
+        p = p.lerp(vec3(x * 0.20, 0.24, 0.34), back);
         tilt -= 1.0 * back;
     }
     (at(p, turn(yaw * k, tilt, 0.0)), knee)
@@ -399,11 +399,11 @@ pub fn pose(c: &Dance) -> Frame {
     let drop = (1.0 - u).powi(3) + u.powi(5);
     let hop = (u * PI).sin();
     let crouch = 0.05 * is(Move::Stomp);
-    let hips = vec3(-0.055 * side, 0.845 - crouch - 0.060 * drop + 0.035 * hop, 0.05);
+    let hips = vec3(-0.075 * side, 0.845 - crouch - 0.085 * drop + 0.060 * hop, 0.08);
     let sway = 1.0 + 0.5 * is(Move::Side);
     let mut f = Frame {
-        hips: at(hips, turn(0.26 * side * sway, -0.10, 0.05 * side)),
-        chest: turn(-0.34 * side * sway, -0.24 - 0.09 * drop, -0.07 * side),
+        hips: at(hips, turn(0.38 * side * sway, 0.02, 0.09 * side)),
+        chest: turn(-0.52 * side * sway, -0.14 - 0.20 * drop, -0.12 * side),
         feet: legs.map(|l| l.0),
         knees: legs.map(|l| l.1),
         toes: [0, 1].map(|n| if own[n] == Move::Double { 0.7 * span(since[n], 0.28, 0.5) * (1.0 - span(since[n], 0.6, 0.95)) } else { 0.0 }),
@@ -419,8 +419,8 @@ pub fn pose(c: &Dance) -> Frame {
         let pump = kick[1 - n];
         let shape = |m: Move| match m {
             Move::Kick | Move::Spin | Move::Double => {
-                let back = vec3(x * 0.44, 0.06, -0.20);
-                let out = vec3(x * 0.20, 0.34, -0.58);
+                let back = vec3(x * 0.50, 0.04, -0.08);
+                let out = vec3(x * 0.16, 0.46, -0.58);
                 (back.lerp(out, pump), vec3(-x * 0.3, 0.5 - 0.3 * pump, -1.0), vec3(-x, 0.0, 0.0))
             }
             // le due braccia falciano insieme, dalla parte opposta al piede

@@ -18,6 +18,8 @@ pub enum Step {
     Hang,
     Wind,
     Dive,
+    /// Appeso alla Colombina.
+    Haul,
     Land,
 }
 /// Quanto resta in ginocchio, e quando è di nuovo in piedi.
@@ -180,8 +182,16 @@ impl Plunge {
                     t => (Some(Step::Dive), t - WIND),
                 }
             }
+            Some(l @ Leap::Dove { t, .. }) => {
+                // tutto il corpo tirato lungo la corsa: in salita è dritto, in piano disteso, in picchiata a testa in giù
+                let d = super::launch::course(&l, late).map_or(Vec3::Y, |c| c.1);
+                let d = Quat::from_rotation_y(-yaw) * d;
+                let flat = d.with_y(0.0).length();
+                self.aim = (-(FRAC_PI_2 + (-d.y).atan2(flat).min(1.35)), if flat > 0.15 { (-d.x).atan2(-d.z) } else { 0.0 });
+                (Some(Step::Haul), t)
+            }
             _ => match self.step {
-                Some(Step::Wind | Step::Dive) if p.hp > 0.0 && p.limp.is_none() => (Some(Step::Land), 0.0),
+                Some(Step::Wind | Step::Dive | Step::Haul) if p.hp > 0.0 && p.limp.is_none() => (Some(Step::Land), 0.0),
                 Some(Step::Land) if self.t < STAND && p.hp > 0.0 && p.limp.is_none() && p.fly.is_none() => {
                     // chi ha fretta si rialza prima: camminare, sparare o chiamare un altro miracolo non aspettano
                     let hurry = p.vel.with_y(0.0).length() > 0.6 || p.since_shot < 0.3 || p.kit.swing.is_some() || p.halo.open.is_some();
@@ -236,6 +246,16 @@ impl Plunge {
                 f.gun.translation += (shoulder - f.gun.translation).normalize_or_zero() * 0.09 * (((u - 0.84) / 0.16).clamp(0.0, 1.0) * PI).sin();
                 f
             }
+            Step::Haul => {
+                let (tilt, side) = self.aim;
+                let mut f = dive();
+                // le gambe sbandierano nel vento
+                for (n, foot) in f.feet.iter_mut().enumerate() {
+                    let w = (t * 11.0 + n as f32 * 2.2).sin();
+                    foot.translation += vec3(0.03 * w, 0.03 * (t * 8.0 + n as f32).cos(), 0.07 * w);
+                }
+                about(&f, Quat::from_rotation_y(side) * Quat::from_rotation_x(tilt) * Quat::from_rotation_y(0.12 * (t * 2.3).sin()), vec3(0.0, 1.15, 0.0))
+            }
             Step::Land => {
                 let mut f = land();
                 // l'urto lo schiaccia ancora un poco, poi il ferro rimbalza
@@ -260,6 +280,7 @@ impl Plunge {
             Step::Rise => 0.10,
             Step::Hang => 0.38,
             Step::Wind => 0.15,
+            Step::Haul => 0.22,
             Step::Dive | Step::Land => 0.05,
         };
         if let Some(from) = self.from {
@@ -270,7 +291,7 @@ impl Plunge {
         self.last = Some(f);
         let big = match step {
             Step::Land => 1.0 - span(t, 0.60, 1.35),
-            Step::Dive => 0.6,
+            Step::Dive | Step::Haul => 0.6,
             _ => 1.0,
         };
         self.grand += (big - self.grand) * (1.0 - (-14.0 * dt).exp());
@@ -291,6 +312,8 @@ impl Plunge {
             }
             Step::Wind => (1.0, -1.0),
             Step::Dive => (0.12, 0.15),
+            // ali raccolte che tremano: non vola lui, vola lei
+            Step::Haul => (0.30 + 0.05 * (t * 23.0).sin(), 0.10),
             // si spalancano per frenare, restano su, poi si richiudono una piega alla volta
             Step::Land => (1.05 - 0.85 * span(t, 0.60, 1.40), -0.95 * (1.0 - span(t, 0.45, 1.20))),
         };
