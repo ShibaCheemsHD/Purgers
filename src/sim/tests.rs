@@ -4666,7 +4666,8 @@ mod otri {
             let gap = |p: Vec3| p.distance(w.players[0].pos);
             let born: Vec<f32> = w.pack.iter().map(|f| gap(f.pos)).chain(w.fleas.iter().map(|f| gap(f.pos))).collect();
             let first = born.iter().copied().fold(f32::MAX, f32::min);
-            assert!(born.len() > 75 && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
+            let horde = super::super::otre::HORDE.0 + super::super::otre::HORDE.1;
+            assert!(born.len() >= horde && first > 24.0, "{} nati, il più vicino a {first} m", born.len());
             let mut met = vec![0; 5];
             for t in 0..60 * 75 {
                 w.step(&[still()]);
@@ -4678,7 +4679,7 @@ mod otri {
                 }
             }
             println!("ORDA cerchi {buzz:.0} s, volo {fly:.0} s, nati {} da {first:.0} m, entro 45 m ogni 15 s {met:?}", born.len());
-            assert!(met.iter().any(|n| *n > 40), "l'orda si perde per strada: {met:?}");
+            assert!(met.iter().any(|n| *n > horde / 2), "l'orda si perde per strada: {met:?}");
         }
     }
 }
