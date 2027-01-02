@@ -606,27 +606,33 @@ impl Canvas<'_> {
         }
         let beat = 1.0 + 0.07 * (self.now * 47.0).sin() + 0.05 * (self.now * 31.0).sin();
         // stretta fra le mani, piena dopo qualche metro
-        let wide = |l: f32| (0.10 + 1.05 * ease(l / 12.0)) * fat * beat;
+        let wide = |l: f32| (0.12 + 1.25 * ease(l / 11.0)) * fat * beat;
         let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(d);
-        // corpo d'oro a fasce chiare che corrono via: tutta bianca sarebbe una macchia, e non si vedrebbe che va
-        let run = self.now * 7.0;
+        // un cuore bianco, e attorno la luce: da fuori la si vede per lungo, e i foglietti reggono. Le pulsazioni che le
+        // corrono dentro la gonfiano a tratti: è quello che fa vedere che va
+        let run = self.now * 9.0;
         let cut = |k: f32| 0.16 * k.max(0.0).powf(1.75);
         for k in 0..26 {
             let (p, q) = (cut(k as f32 - 1.0 + run.fract()).min(long), cut(k as f32 + run.fract()).min(long));
             if q - p < 0.01 {
                 continue;
             }
-            let pale = (k - run.floor() as i32).rem_euclid(3) == 0;
-            let r = wide(0.5 * (p + q));
-            let (x, y) = (a + d * p, a + d * (q + 0.02));
-            self.rod(Paint::Solid(if pale { Hue::Pale } else { Hue::Gold }), x, y, r * if pale { 0.92 } else { 0.80 });
+            let swell = (k - run.floor() as i32).rem_euclid(4) == 0;
+            let r = wide(0.5 * (p + q)) * if swell { 0.74 } else { 0.54 };
+            self.rod(Paint::Solid(Hue::Pale), a + d * p, a + d * (q + 0.02), r);
+        }
+        for (p, q) in [(0.0, 0.10), (0.06, 0.28), (0.20, 1.0)].map(|(p, q)| (long * p, long * q)) {
+            let r = wide(p + (q - p) * 0.6);
+            let (x, y) = (a + d * p, a + d * q);
+            self.strip(Kind::Lance, x, y, r * 2.1, vec4(2.6, 1.15, 0.14, 1.0), 0.15, 0.31);
+            self.strip(Kind::Beam, x, y, r * 1.5, AMBER * 0.9, 0.05, 0.62);
         }
         // anelli che corrono via, e due nastri che le si avvitano attorno
         for k in 0..7 {
             let l = ((self.now * 26.0 + k as f32 * 6.5) % 45.5) + 1.2;
             if l < long {
-                self.ring(Paint::Solid(Hue::Pale), a + d * l, side, up, wide(l) * 1.35, 0.018 + 0.05 * (l / 12.0).min(1.0), 0.0);
+                self.ring(Paint::Solid(el(Element::Fire)), a + d * l, side, up, wide(l) * 1.25, 0.018 + 0.05 * (l / 12.0).min(1.0), 0.0);
             }
         }
         let now = self.now;
@@ -638,7 +644,7 @@ impl Canvas<'_> {
             let n = (long.min(24.0) / 0.7) as i32;
             for k in 1..n {
                 let l = k as f32 * 0.7;
-                self.strip(Kind::Beam, on(l), on(l + 0.75), 0.03 + 0.05 * (l / 10.0).min(1.0), HOLY * 1.1, 0.1, 0.3);
+                self.strip(Kind::Beam, on(l), on(l + 0.75), 0.03 + 0.05 * (l / 10.0).min(1.0), AMBER * 1.3, 0.1, 0.3);
             }
         }
         self.halo_at(a, 0.30 * fat * beat, HOLY * 0.5);

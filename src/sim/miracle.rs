@@ -198,6 +198,8 @@ pub struct Halo {
     pub gifts: Gifts,
     /// Secondi che restano al Raggio trasformato: finché esce dalle mani, le mani sono sue.
     pub beam: f32,
+    /// Dove batte il mirino, molto lontano, se lo si sa.
+    aim: Option<Vec3>,
     /// Lo Slancio trasformato: quanti ne restano senza pagare, e per quanti secondi.
     pub free: (u8, f32),
     /// La Caduta trasformata: quante volte si risale ancora.
@@ -212,7 +214,7 @@ pub struct Halo {
 impl Default for Halo {
     fn default() -> Halo {
         let (wait, keys) = ([0.0; SEATS], [false; 2]);
-        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, gifts: Gifts::default(), beam: 0.0, free: (0, 0.0), falls: 0, heap: vec![], keys, mute: false }
+        Halo { deck: Deck::default(), grace: GRACE, wait, guest: Wonder::Hand, loan: false, open: None, pick: 0, last: None, gifts: Gifts::default(), beam: 0.0, aim: None, free: (0, 0.0), falls: 0, heap: vec![], keys, mute: false }
     }
 }
 impl Halo {
@@ -975,6 +977,7 @@ impl World {
         }
         h.wait.iter_mut().for_each(|w| *w = (*w - DT).max(0.0));
         h.beam = (h.beam - DT).max(0.0);
+        h.aim = (inp.ray_d.length_squared() > 0.5).then(|| inp.ray_o + inp.ray_d * 40.0);
         if let Some(l) = &mut h.last {
             // col Raggio trasformato il gesto resta a braccia tese finché esce
             l.1 += if h.beam > 0.0 && l.1 > 0.46 { 0.0 } else { DT };
@@ -1330,10 +1333,12 @@ impl World {
             }
             Form::Ray { from, to, .. } => {
                 // segue lo sguardo, ma pesa: gira piano anche se chi gioca si volta di scatto
+                // chi guarda da fuori ha il mirino un passo più in là delle mani: conta dove punta lui
+                let eye = me + Vec3::Y * 1.62;
+                let look = self.players[c.who].halo.aim.map_or(look, |a| (a - eye).normalize_or(look));
                 let was = (*to - *from).normalize_or(look);
                 let turn = was.angle_between(look);
                 let d = if turn > 1e-3 { was.lerp(look, (HEAVY * DT / turn).min(1.0)).normalize_or(look) } else { look };
-                let eye = me + Vec3::Y * 1.62;
                 // dalle mani, che stanno più in basso degli occhi: così chi la tiene la vede andare via per lungo
                 let up = d.cross(Vec3::Y).normalize_or(Vec3::X).cross(d);
                 *from = eye + d * 0.95 - up * 0.34;

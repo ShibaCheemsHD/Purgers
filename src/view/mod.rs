@@ -239,6 +239,8 @@ pub struct Look {
     pub aim_t: f32,
     /// Quanto si guarda dai propri occhi senza mirare: la vista di sempre. In volo, sul Carro e a terra si esce.
     pub own: f32,
+    /// Per quanto si resta ancora fuori dal corpo, dopo un miracolo che si guarda da lì.
+    out: f32,
     /// In questo fotogramma si guarda da lì, e del corpo si vedono solo le gambe.
     pub first: bool,
     /// Come lo sguardo segue i passi e i colpi (`own.rs`), e il campo visivo di adesso, in verticale.
@@ -418,6 +420,7 @@ impl Plugin for ViewPlugin {
             pitch: 0.0,
             aim_t: 0.0,
             own: 0.0,
+            out: 0.0,
             first: false,
             sway: Vec3::ZERO,
             tilt: Vec3::ZERO,
@@ -821,7 +824,10 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
+    // la Caduta è il corpo che sale e si schianta, e il Raggio trasformato dagli occhi si vede d'infilata: si guardano da fuori
+    let outer = rig::outer(p);
+    look.out = if outer { 0.75 } else { (look.out - dt).max(0.0) };
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && look.out <= 0.0 && !matches!(flow.stage, Stage::Menu);
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
