@@ -4830,16 +4830,17 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
         "scatto" | "scatto-fuori" => {
             let p = v.sim.players[0].pos;
             arm = Arm::Boiler;
-            // dove si guarda si va: avanti, a destra, poi in alto
+            // avanti dove si guarda, di lato e indietro coi tasti, poi in alto
             target = p + match f {
-                90..=140 => vec3(12.0, 1.5, 0.0),
                 400..=600 => vec3(0.0, 12.0, -12.0),
                 _ => vec3(0.0, 1.5, -12.0),
             };
             v.sim.players[0].hp = 100.0;
             dash = matches!(f, 48 | 100 | 152 | 436 | 488);
             mv = match f {
-                48..=175 | 436..=500 => Vec2::Y,
+                48..=80 | 436..=500 => Vec2::Y,
+                96..=130 => Vec2::X,
+                148..=175 => Vec2::NEG_Y,
                 _ => Vec2::ZERO,
             };
             if s.name == "scatto-fuori" {
