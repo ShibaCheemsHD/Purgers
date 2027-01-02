@@ -3854,7 +3854,9 @@ fn drive(mut opts: ResMut<super::opts::Opts>, mut s: ResMut<Script>, mut v: ResM
             let (half, tree) = *BUILT.get().unwrap();
             let many = [5, 9, 0, 20, 0, 20][nest().min(5)];
             // la torre si mina finché non parte, e poi basta
-            let gone = nest() == 5 && v.sim.chunks.iter().any(|c| c.body.grid.count > 3000);
+            static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let gone = [3, 5].contains(&nest()) && v.sim.chunks.iter().any(|c| c.body.grid.count > 3000);
+            let gone = GONE.fetch_or(gone, std::sync::atomic::Ordering::Relaxed) || gone;
             if f >= 30 && (f - 30) % 14 == 0 && (f - 30) / 14 < many && !gone {
                 let k = ((f - 30) / 14) as f32 / 8.0;
                 let (mut from, mut dir) = (vec3(half.x * (0.7 - 1.4 * k), 0.9, half.z + 4.0), Vec3::NEG_Z);

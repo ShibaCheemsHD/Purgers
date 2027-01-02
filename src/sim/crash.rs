@@ -200,6 +200,9 @@ const HOLDS: f32 = 2.5;
 const IDLE: f32 = 0.03;
 /// Entro quanti metri dalla crepa ci dev'essere ancora muro.
 const GRIP: f32 = 0.6;
+/// Quanto peso di traverso regge, rispetto al suo, un muro spesso `SPAN` volte la sua larghezza: una casa di mattoni (`misura_scatole`).
+const ASKEW: f32 = 0.3;
+const SPAN: f32 = 0.023;
 const NONE: u32 = u32::MAX;
 
 /// Ciò che si è rotto ma non ancora staccato: due monconi, o un tronco e il suo ceppo, uniti dal lato che non si è aperto.
@@ -652,6 +655,13 @@ fn height(c: &Chunk) -> f32 {
     (c.body.grid.dims.as_vec3() * c.body.grid.size).dot((c.body.pose.rotation.inverse() * Vec3::Y).abs())
 }
 
+/// Spessore medio dei muri di una scatola, e quanto è largo il più largo senza uno spigolo in mezzo. I solai contano come muro.
+fn slim(g: &Grid) -> (f32, f32) {
+    let mut side = (g.dims.as_vec3() * g.size).to_array();
+    side.sort_by(f32::total_cmp);
+    let skin = 2.0 * (side[0] * side[1] + side[0] * side[2] + side[1] * side[2]);
+    (g.count as f32 * g.size.powi(3) / skin, side[1])
+}
 /// Quante volte regge più della sua materia un pezzo lungo così.
 fn sound(long: f32) -> f32 {
     (FLAW / long).max(1.0).sqrt()
@@ -1072,6 +1082,50 @@ impl World {
         self.part(id, crack, out);
     }
 
+    /// Una casa sta su perché i suoi muri, sottili, portano per il lungo. Coricata, o presa di fianco, ogni muro diventa una mensola e
+    /// non regge nemmeno un terzo del suo peso: la scatola si apre in lastre, piccole dove batte e grandi lontano. Conta quanto sono
+    /// larghi i muri fra uno spigolo e l'altro: una torre stretta regge quattro volte una casa. In volo libero non pesa e resta intera.
+    pub(super) fn unfold(&mut self, out: &mut Out) {
+        let g0 = -self.phys.gravity.y;
+        let due = |c: &&Chunk| {
+            if c.age < 0.1 || !huge(c) || !wall(c) || c.leafy || branchy(&c.body.grid) || self.tied(c.body.id) {
+                return false;
+            }
+            let on = c.body.pose.rotation.inverse() * c.load;
+            let over = on.with_y(0.0).length() + (on.y.abs() - 5.0 * g0).max(0.0) * 0.5;
+            let (thick, wide) = slim(&c.body.grid);
+            over > ASKEW * g0 * (thick / wide / SPAN).powi(2)
+        };
+        let Some(c) = self.chunks.iter().filter(due).max_by_key(|c| c.body.grid.count) else { return };
+        let (id, pose, splits, main) = (c.body.id, c.body.pose, c.splits, c.main);
+        let touches = self.touches(c, &Knock { id, vel: c.vel, spin: c.spin, jerk: 0.0, weight: 0.0 });
+        let b = &self.phys.bodies[c.rb];
+        let (com, vel, spin) = (b.center_of_mass(), b.linvel(), b.angvel());
+        let g = &c.body.grid;
+        let thin = 1.5 - 0.5 * self.room();
+        let all: Vec<usize> = g.solid().collect();
+        let parts = g.grade(&all, LUMP, |p| {
+            let p = pose.transform_point(p);
+            let far = touches.iter().map(|t| t.far(p)).fold(f32::MAX, f32::min).min(12.0);
+            (1.3 + 0.35 * far) * thin
+        });
+        if parts.len() < 2 {
+            return;
+        }
+        let k = self.chunk(id).unwrap();
+        let mut grid = self.remove_chunk(k).grid;
+        let at = touches.first().map_or(com, |t| t.at);
+        out.ev.push(Ev::Fell { at, m: main, bulk: 1.4 });
+        out.ev.push(Ev::Sound(Snd::Fall(main), com, 1.0));
+        let first = self.chunks.len();
+        for cells in parts {
+            let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            self.shard(&mut grid, &cells, pose, (vel + spin.cross(mid - com), spin), splits, out);
+        }
+        // appena nati si toccano ancora: non è un urto
+        self.chunks[first..].iter_mut().for_each(|c| c.numb = 0.15);
+    }
+
     /// Quanto posto c'è per altri pezzi, da 1 a 0: quando sono già tanti ci si rompe in pezzi più grossi, se no i piccoli in
     /// eccesso spariscono e dell'edificio resta poco.
     fn room(&self) -> f32 {
@@ -1478,8 +1532,7 @@ impl World {
             return;
         }
         parts.extend(g.extract_parts(&whole));
-        let mut grid = g.clone();
-        self.remove_chunk(k);
+        let (mut grid, stay) = self.whittle(k, &mut parts);
         // un pezzo pesante che batte coricato alza polvere per tutta la sua lunghezza
         if long > 6.0 && speed > 5.0 && (pose.rotation * Vec3::Y).y < 0.6 {
             out.ev.extend(slam(&grid, pose, com, at.y, main));
@@ -1513,10 +1566,60 @@ impl World {
             v.y = v.y.min(1.0);
             self.shard(&mut grid, &cells, pose, (v, spin), splits.saturating_add(1), out);
         }
+        if let Some((id, cells)) = stay {
+            let mid = cells.iter().map(|&i| pose.transform_point(grid.center(grid.cell_of(i)))).sum::<Vec3>() / cells.len() as f32;
+            let mut v = vel + spin.cross(mid - com);
+            v.y = v.y.min(1.0);
+            self.resume(id, grid, (v, spin), splits.saturating_add(1));
+        }
+    }
+
+    /// Prima di rompere il pezzo `k`: se il grosso resta, resta lui, con il suo nome, e gli altri gli si staccano di dosso. Rifarlo
+    /// da capo a ogni urto costava la sua superficie intera, e per un fotogramma mezzo edificio spariva o tornava dov'era. Dà il
+    /// muro da dividere e chi deve restare, che va rimesso a posto con `resume`; se non resta nessuno il pezzo non c'è già più.
+    pub(super) fn whittle(&mut self, k: usize, parts: &mut Vec<Vec<usize>>) -> (Grid, Option<(u32, Vec<usize>)>) {
+        let g = &self.chunks[k].body.grid;
+        let most = (0..parts.len()).max_by_key(|&p| parts[p].len()).filter(|&p| {
+            // un resto piccolo in una griglia grande costa a ogni conto: meglio rifarlo su misura
+            let at = parts[p].iter().map(|&i| g.cell_of(i));
+            let (lo, hi) = at.fold((IVec3::MAX, IVec3::MIN), |b, c| (b.0.min(c), b.1.max(c)));
+            parts[p].len() as f32 * g.size.powi(3) > SLAB && parts[p].len() * 2 > g.count && (hi - lo + 1).as_vec3().element_product() > 0.5 * g.dims.as_vec3().element_product()
+        });
+        match most {
+            Some(p) => {
+                let none = Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0);
+                let b = &mut self.chunks[k].body;
+                self.parent = b.id;
+                (std::mem::replace(&mut b.grid, none), Some((b.id, parts.swap_remove(p))))
+            }
+            None => (self.remove_chunk(k).grid, None),
+        }
+    }
+    /// Il pezzo `id` prosegue con ciò che gli è rimasto.
+    pub(super) fn resume(&mut self, id: u32, grid: Grid, (vel, spin): (Vec3, Vec3), splits: u8) {
+        let Some(k) = self.chunk(id) else { return };
+        let rb = self.chunks[k].rb;
+        for c in self.phys.bodies[rb].colliders().to_vec() {
+            self.phys.remove_collider(c);
+        }
+        if let Some(s) = World::collider(&grid) {
+            self.phys.insert_collider(s, Some(rb));
+        }
+        let b = &mut self.phys.bodies[rb];
+        b.recompute_mass_properties_from_colliders(&self.phys.colliders);
+        b.set_angvel(spin, true);
+        b.set_linvel(vel.clamp_length_max(24.0), true);
+        let c = &mut self.chunks[k];
+        c.main = grid.main();
+        c.body.grid = grid;
+        // ha un'altra forma: urti, appoggi e riposo si contano da adesso
+        (c.vel, c.spin, c.splits, c.age, c.numb, c.load, c.jolt) = (vel, spin, splits, 0.0, 0.0, Vec3::ZERO, Vec3::ZERO);
+        (c.perch, c.looks, c.pinch, c.rest) = ((c.body.pose, 0.0), 0, 0.0, 0.0);
     }
 
     /// Stacca una lastra di muro: gira attorno al piede verso `tilt`, o scende dritta se nessun lato cede prima.
     pub(super) fn tumble(&mut self, w: usize, cells: Vec<usize>, tilt: Vec3, out: &mut Out) {
+        self.parent = self.props[w].body.id;
         let pose = self.props[w].body.pose;
         let g = &self.props[w].body.grid;
         let at = |i: usize| pose.transform_point(g.center(g.cell_of(i)));
@@ -1563,6 +1666,7 @@ impl World {
 
     /// Stacca da una struttura un pezzo lungo: non scivola via dritto, si ribalta attorno al piede.
     pub(super) fn fell(&mut self, w: usize, cells: Vec<usize>, lean: Vec3, out: &mut Out) {
+        self.parent = self.props[w].body.id;
         let pose = self.props[w].body.pose;
         let g = &self.props[w].body.grid;
         let low = cells.iter().filter(|&&i| matter::firm(g.cells[i])).min_by_key(|&&i| g.cell_of(i).y);
@@ -1706,4 +1810,16 @@ pub fn falling(tall: f32, wide: f32, lean: f32) -> (f32, f32, f32) {
     let at = g.centroid().with_y(0.0);
     let k = bend(&g, &[Load { at, push }], Vec3::ZERO).unwrap();
     (k.mid.y / tall, k.open.x, k.over)
+}
+
+/// Quanto sono spessi i muri di ogni edificio rispetto a quanto è largo (`unfold`).
+#[test]
+#[ignore]
+fn misura_scatole() {
+    use super::flora::Kind;
+    for k in [Kind::House(0), Kind::House(1), Kind::House(2), Kind::House(4), Kind::Belfry(0), Kind::Belfry(1), Kind::Church(0), Kind::Church(1)] {
+        let g = k.grid(0);
+        let (t, s) = slim(&g);
+        eprintln!("{k:?} muro {t:.2} largo {s:.2} regge {:.2} g, {:.0} m3", ASKEW * (t / s / SPAN).powi(2), g.count as f32 * g.size.powi(3));
+    }
 }

@@ -7800,11 +7800,15 @@ fn perched(kind: flora::Kind, turn: f32, many: usize, sunk: f32) -> Vec<(usize, 
                 w.absorb(&mut out);
             }
         }
-        let was: std::collections::HashMap<u32, f32> = w.chunks.iter().map(|c| (c.body.id, w.phys.bodies[c.rb].center_of_mass().y)).collect();
+        // lo stesso punto del muro, prima e dopo: a chi perde il piede il baricentro sale, ma lui non si è mosso
+        let was: std::collections::HashMap<u32, (Vec3, f32)> = w.chunks.iter().map(|c| {
+            let mid = w.phys.bodies[c.rb].center_of_mass();
+            (c.body.id, (c.body.pose.inverse_transform_point(mid), mid.y))
+        }).collect();
         w.step(&[idle()]);
         for c in &w.chunks {
             let b = &w.phys.bodies[c.rb];
-            let up = b.center_of_mass().y - was.get(&c.body.id).copied().unwrap_or(f32::MAX);
+            let up = was.get(&c.body.id).map_or(f32::MIN, |p| c.body.pose.transform_point(p.0).y - p.1);
             // una vecchia regola riportava su di colpo chi aveva il piede sotto terra, e mezza casa risaliva di un metro
             assert!(b.mass() < 20e3 || up < 0.1, "{kind:?} {turn:.2} {t}: {:.0} t risalgono di {up:.2}", b.mass() / 1e3);
         }

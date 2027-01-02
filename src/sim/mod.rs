@@ -200,10 +200,12 @@ pub struct Body {
     pub salt: bool,
     /// Ingrandito: un suo punto `p` si vede in `p * k + base`.
     pub lens: Option<(f32, Vec3)>,
+    /// Da chi si è staccato, o 0: finché non ha la sua superficie al suo posto si vede ancora quello.
+    pub from: u32,
 }
 impl Body {
     pub fn new(id: u32, grid: Grid, pose: Pose) -> Body {
-        Body { id, grid, pose, prev: pose, salt: false, lens: None }
+        Body { id, grid, pose, prev: pose, salt: false, lens: None, from: 0 }
     }
 }
 
@@ -797,6 +799,8 @@ pub struct World {
     pub rng: Rng,
     pub time: f32,
     ids: u32,
+    /// Chi si sta rompendo adesso: i pezzi che nascono sono suoi (`Body::from`).
+    parent: u32,
     pub ev: Vec<Ev>,
 }
 
@@ -964,6 +968,7 @@ impl World {
             rng: Rng::new(7),
             time: 0.0,
             ids: block(),
+            parent: 0,
             phys,
             ev: vec![],
         };
@@ -1308,6 +1313,7 @@ impl World {
     }
     pub fn step(&mut self, inputs: &[Input]) {
         self.time += DT;
+        self.parent = 0;
         for c in &mut self.chunks {
             c.body.prev = c.body.pose;
         }
@@ -1496,7 +1502,8 @@ impl World {
         self.phys.bodies[rb].set_linvel(vel.clamp_length_max(24.0), true);
         self.ids += 1;
         let tips = gore::tips(&grid, main);
-        let body = Body::new(self.ids, grid, pose);
+        let mut body = Body::new(self.ids, grid, pose);
+        body.from = self.parent;
         self.chunks.push(Chunk { body, rb, vel, spin: ang, leafy, plucked: 0.0, held: None, numb: 0.0, load: Vec3::ZERO, jolt: Vec3::ZERO, main, splits, age: 0.0, tips, rest: 0.0, perch: (pose, 0.0), looks: 0, given: 0, pinch: 0.0 });
         self.ids
     }
@@ -1533,6 +1540,7 @@ impl World {
 
     fn remove_chunk(&mut self, k: usize) -> Body {
         let c = self.chunks.swap_remove(k);
+        self.parent = c.body.id;
         self.links.retain(|l| l.ends.iter().all(|e| e.0 != c.body.id));
         self.phys.remove_body(c.rb);
         c.body
@@ -1720,6 +1728,7 @@ impl World {
             }
         }
         self.run_crash(knocks, out);
+        self.unfold(out);
         self.snap(out);
         self.sag(out);
         self.poise(out);
@@ -2493,6 +2502,7 @@ impl World {
             return;
         }
         let pose = self.props[w].body.pose;
+        self.parent = self.props[w].body.id;
         let none = Grid::build(Vec3::ZERO, Vec3::ONE, 1.0, |_, _| 0);
         let mut grid = std::mem::replace(&mut self.props[w].body.grid, none);
         for cells in pieces {
@@ -2699,6 +2709,7 @@ impl World {
             self.remove_chunk(k);
             return;
         }
+        self.parent = id;
         let comps = c.body.grid.components();
         let mut grid = c.body.grid.clone();
         let old = self.phys.bodies[c.rb].colliders().to_vec();

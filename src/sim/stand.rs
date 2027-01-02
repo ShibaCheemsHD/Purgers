@@ -308,15 +308,24 @@ impl World {
         }
         let b = &self.phys.bodies[c.rb];
         let (com, vel, spin) = (b.center_of_mass(), b.linvel() * vec3(0.8, 0.6, 0.8), b.angvel() * 0.8);
-        self.remove_chunk(k);
+        let mut parts = g.extract_parts(&rest);
+        let stay;
+        (g, stay) = self.whittle(k, &mut parts);
         let mid = low.iter().map(|&i| at(&g, i)).sum::<Vec3>() / low.len() as f32;
         out.ev.push(Ev::Fell { at: mid.with_y(self.soil.at(mid)), m: main, bulk: 0.6 });
         let first = self.chunks.len();
-        for cells in g.extract_parts(&rest) {
+        for cells in parts {
             let mid = cells.iter().map(|&i| at(&g, i)).sum::<Vec3>() / cells.len() as f32;
             self.shard(&mut g, &cells, pose, (vel + spin.cross(mid - com), spin), splits, out);
         }
-        self.chunks[first..].iter_mut().for_each(|c| (c.numb, c.given) = (0.05, given));
+        low.iter().for_each(|&i| _ = g.remove(i));
+        let id = stay.map(|(id, cells)| {
+            let mid = cells.iter().map(|&i| at(&g, i)).sum::<Vec3>() / cells.len() as f32;
+            self.resume(id, g, (vel + spin.cross(mid - com), spin), splits);
+            id
+        });
+        let new = self.chunks.iter_mut().enumerate().filter(|(k, c)| *k >= first || Some(c.body.id) == id);
+        new.for_each(|(_, c)| (c.numb, c.given) = (0.05, given));
     }
     fn give_way(&mut self, id: u32, f: super::truss::Fall, out: &mut Out) {
         let Some(k) = self.chunks.iter().position(|c| c.body.id == id) else { return };
@@ -342,26 +351,35 @@ impl World {
                 kind[i] = 2;
             }
         }
-        let [stay, fall, dust] = [0, 1, 2].map(|k| g.solid().filter(|&i| kind[i] == k).collect::<Vec<_>>());
-        self.remove_chunk(k);
+        let [still, fall, dust] = [0, 1, 2].map(|k| g.solid().filter(|&i| kind[i] == k).collect::<Vec<_>>());
+        let (mut parts, rubble) = (g.extract_parts(&still), g.grade(&dust, 2.4, |_| 0.5));
+        parts.extend(g.extract_parts(&fall));
+        let stay;
+        (g, stay) = self.whittle(k, &mut parts);
         let at = match weak.is_empty() {
             true => com,
             false => pose.transform_point(weak.iter().sum::<Vec3>() / weak.len() as f32),
         };
         out.ev.push(Ev::Fell { at, m: main, bulk: 0.9 });
         out.ev.push(Ev::Sound(Snd::Fall(main), at, 0.9));
-        for cells in g.grade(&dust, 2.4, |_| 0.5) {
+        for cells in rubble {
             let mid = cells.iter().map(|&i| pose.transform_point(mid(&g, i))).sum::<Vec3>() / cells.len() as f32;
             let go = (mid - com).with_y(0.0).normalize_or_zero() * (0.5 + 1.5 * self.rng.f());
             self.shard(&mut g, &cells, pose, (go, Vec3::ZERO), splits.saturating_add(1), out);
         }
         let first = self.chunks.len();
-        for cells in g.extract_parts(&stay).into_iter().chain(g.extract_parts(&fall)) {
+        for cells in parts {
             let mid = cells.iter().map(|&i| pose.transform_point(mid(&g, i))).sum::<Vec3>() / cells.len() as f32;
             self.shard(&mut g, &cells, pose, (vel + spin.cross(mid - com), spin), splits, out);
         }
+        let id = stay.map(|(id, cells)| {
+            let mid = cells.iter().map(|&i| pose.transform_point(mid(&g, i))).sum::<Vec3>() / cells.len() as f32;
+            self.resume(id, g, (vel + spin.cross(mid - com), spin), splits);
+            id
+        });
         // appena nati si toccano ancora: non è un urto
-        self.chunks[first..].iter_mut().for_each(|c| (c.numb, c.given) = (0.1, given));
+        let new = self.chunks.iter_mut().enumerate().filter(|(k, c)| *k >= first || Some(c.body.id) == id);
+        new.for_each(|(_, c)| (c.numb, c.given) = (0.1, given));
     }
 
     /// Il peso di ciò che cade su una struttura, o ci si appoggia, finisce nel suo conto: una torre addosso a una casa la

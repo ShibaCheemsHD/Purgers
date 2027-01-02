@@ -129,6 +129,8 @@ pub struct View {
     veiled: Vec<(u32, (usize, bool))>,
     /// L'appello di chi c'era nell'ultimo fotogramma, quando nessuno aspettava: se torna uguale non c'è niente da togliere.
     roll: Option<(usize, u64)>,
+    /// Di ogni pezzo staccato, l'ultimo antenato che si è visto: finché lui non ha la sua superficie al suo posto si vede quello.
+    kin: HashMap<u32, u32>,
     known: HashSet<usize>,
     /// Pezzi grandi mostrati un istante sotto terra all'avvio, perché poi non rallentino il gioco comparendo.
     warm: Vec<Body>,
@@ -409,6 +411,7 @@ impl Plugin for ViewPlugin {
             fine: default(),
             veiled: vec![],
             roll: None,
+            kin: default(),
             known: default(),
             warm: if prova::old() { warm() } else { vec![] },
             hidden: false,
@@ -1110,6 +1113,11 @@ fn sync(
         if let Some((_, k)) = rising.iter().find(|r| r.0 == b.id) {
             t.translation.y -= 1.9 * k;
         }
+        if b.from != 0 && !view.shown.contains_key(&b.id) {
+            let seen = view.shown.get(&b.from).is_some_and(|s| !s.parts.is_empty());
+            let old = if seen { b.from } else { view.kin.get(&b.from).copied().unwrap_or(b.from) };
+            view.kin.insert(b.id, old);
+        }
         let s = view.shown.entry(b.id).or_insert_with(|| Shown {
             root: cmd.spawn((t, Visibility::default())).id(),
             parts: default(),
@@ -1184,13 +1192,17 @@ fn sync(
     // un pezzo grosso appena staccato aspetta qualche fotogramma la sua superficie. Fino ad allora ciò che gli stava
     // attorno resta com'era: se no il muro spariva per un attimo e ricompariva mentre cadeva
     let ids: Vec<u32> = view.shapes.iter().filter(|(id, s)| s.unborn(time) && view.shown.get(id).is_some_and(|s| s.parts.is_empty())).map(|x| *x.0).collect();
+    // gli antenati ancora in scena al posto loro
+    let late: HashSet<u32> = ids.iter().filter_map(|id| view.kin.get(id).copied()).collect();
     let reach = |b: &Body| (b.pose.transform_point(b.grid.origin + b.grid.dims.as_vec3() * b.grid.size * 0.5), b.grid.dims.as_vec3().length() * b.grid.size * 0.5);
     let unborn: Vec<(Vec3, f32)> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).map(|b| reach(b)).collect() };
     let mut held = vec![];
     for mut f in fresh {
         let key = (f.block, f.glass);
-        // un pezzo appena staccato compare tutto insieme: blocco per blocco, mentre cade, lampeggiava
-        if ids.contains(&f.id) {
+        // un pezzo appena staccato compare tutto insieme, e con lui chi si è staccato dallo stesso muro: blocco per blocco, mentre
+        // cade, lampeggiava; e accanto a ciò da cui viene, ancora intero, si vedeva due volte
+        let new = view.shown.get(&f.id).is_some_and(|s| !s.foe && s.parts.is_empty());
+        if ids.contains(&f.id) || new && view.kin.get(&f.id).is_some_and(|k| *k != 0 && late.contains(k)) {
             held.push(f);
             continue;
         }
@@ -1268,6 +1280,7 @@ fn sync(
             }
         }
     }
+    let held_n = held.len();
     view.fresh = held;
     // in volo la cima di un albero abbattuto cade tra gli occhi e l'angelo: finché ci si passa dentro non si disegna.
     // L'ombra resta, e così pure la rete di sicurezza di `BULKY`: un varco appena aperto e non ancora ridisegnato
@@ -1322,6 +1335,12 @@ fn sync(
         }
     }
     view.veiled = hide;
+    if std::env::var_os("SPIA").is_some() {
+        let big = |b: &&&Body| b.grid.count > 1500 && view.sim.chunks.iter().any(|c| c.body.id == b.id);
+        let now: Vec<String> = stage.iter().filter(big).map(|b| format!("{}:{}c {}p{}{}", b.id, b.grid.count, view.shown.get(&b.id).map_or(0, |s| s.parts.len()), if ids.contains(&b.id) { " NO" } else { "" }, view.shapes.get(&b.id).map_or(0, |s| s.pending()))).collect();
+        let left: Vec<u32> = view.shown.iter().filter(|(id, s)| !alive.contains(id) && !s.parts.is_empty() && !s.foe).map(|x| *x.0).collect();
+        eprintln!("SPIA {:.3} tenuti {} | {} | vecchi {:?}", view.sim.time, held_n, now.join(", "), left);
+    }
     pace.bodies = alive.len();
     // quasi sempre sono gli stessi di prima: cercarli a migliaia uno per uno non serve
     let sum = alive.iter().fold(0u64, |a, id| a.wrapping_add((*id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29).wrapping_mul(0xD6E8_FEB8_6659_FD93)));
@@ -1330,20 +1349,18 @@ fn sync(
         view.roll = roll;
         alive.sort_unstable();
         view.shapes.retain(|id, _| alive.binary_search(id).is_ok());
+        view.kin.retain(|id, _| alive.binary_search(id).is_ok());
         // chi non c'è più, se ne è uscito un pezzo che ancora non si vede, resta e si muove con lui: fermo a mezz'aria mentre il
         // teschio di un nido cadeva e si rompeva, compariva e spariva di continuo
         let heirs: Vec<&&Body> = if ids.is_empty() { vec![] } else { stage.iter().filter(|b| ids.contains(&b.id)).collect() };
         view.shown.retain(|id, s| {
             let keep = alive.binary_search(id).is_ok() || !s.foe && !s.parts.is_empty() && !heirs.is_empty() && {
-                let was = tr.get(s.root).map_or(Transform::default(), |(t, _)| *t);
                 let home = s.parts.values().next().unwrap().home;
-                let near = |b: &&&&Body| was.translation.distance(reach(b).0) < reach(b).1 + 4.0;
-                heirs.iter().filter(near).max_by_key(|b| b.grid.count).is_some_and(|b| {
+                heirs.iter().filter(|b| view.kin.get(&b.id) == Some(id)).max_by_key(|b| b.grid.count).is_some_and(|b| {
                     // le superfici di uno stesso pezzo sono tutte nelle misure dell'intero da cui viene
                     let t = Transform::from_translation(b.prev.translation.lerp(b.pose.translation, view.alpha)).with_rotation(b.prev.rotation.slerp(b.pose.rotation, view.alpha))
                         * Transform::from_translation(home - b.grid.home);
-                    if t.translation.distance(was.translation) < 3.0
-                        && let Ok((mut q, _)) = tr.get_mut(s.root)
+                    if let Ok((mut q, _)) = tr.get_mut(s.root)
                     {
                         *q = t;
                     }

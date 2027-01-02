@@ -1460,6 +1460,8 @@ pub struct Shape {
     time: f32,
     /// Quando l'ho visto la prima volta.
     born: f32,
+    /// Le sue prime superfici non sono ancora arrivate tutte.
+    raw: bool,
     /// Disegnato in un pezzo solo, con la sua veste (`dress.rs`): alla prima rottura si divide in blocchi.
     joined: bool,
 }
@@ -1478,7 +1480,10 @@ impl Shape {
     /// Appena staccato, e ancora senza superficie. Dopo un poco non conta più: nessuno deve aspettarlo per sempre.
     pub fn unborn(&self, time: f32) -> bool {
         // le schegge no: se mancano un istante non se ne accorge nessuno
-        self.grid.count > 200 && !self.busy.is_empty() && (time - self.born).abs() < LABOR
+        self.grid.count > 200 && self.raw && !self.busy.is_empty() && (time - self.born).abs() < LABOR
+    }
+    pub fn pending(&self) -> usize {
+        self.busy.len()
     }
     /// Il blocco che si vede è ancora quello di prima del colpo.
     pub fn late(&self, k: usize) -> bool {
@@ -1542,6 +1547,7 @@ pub fn refresh<'a>(
             busy: vec![],
             time,
             born: time,
+            raw: false,
             joined: false,
         });
         if fresh {
@@ -1571,6 +1577,8 @@ pub fn refresh<'a>(
             }
             None => true,
         });
+        // finché nasce non si rifà niente: un pezzo che batte e si sbriciola a ogni passo non arrivava mai a vedersi
+        o.raw = fresh || o.raw && !o.busy.is_empty();
         // anche dove il vetro è finito: la sua vecchia superficie va tolta
         let panes = g.form.as_ref().is_some_and(|(f, _)| f.has(mat::GLASS));
         if fresh {
@@ -1628,7 +1636,7 @@ pub fn refresh<'a>(
             continue;
         }
         for (k, (lo, hi)) in list.into_iter().enumerate() {
-            if !o.wait[k] {
+            if !o.wait[k] || o.raw && !fresh {
                 continue;
             }
             let id = b.id;
