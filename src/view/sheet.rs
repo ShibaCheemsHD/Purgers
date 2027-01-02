@@ -495,7 +495,6 @@ fn rack(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     (Arm::Boiler, _) => format!("{TANK} rounds and {SPARE_TANK} spare. Reloading vents steam forward: it pushes back and cleans."),
                     (Arm::Punch, _) => format!("{DRUM} shells in the drum and {SPARE_DRUM} spare."),
                     (Arm::Scraper, _) => "Never runs out. Shovel and smash cost breath, like running and wing beats.".into(),
-                    (Arm::Organ, Some(f)) => format!("{} pipes and {} spare.", f.size, f.spare),
                     (_, Some(f)) if f.size > 0 => format!("{} loaded and {} spare.", f.size, f.spare),
                     (Arm::Grasp, _) => "No ammo. Let it cool down.".into(),
                     (Arm::Jack, _) => "Never runs out. The tremor shakes filth off the ground.".into(),

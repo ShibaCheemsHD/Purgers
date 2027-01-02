@@ -1,5 +1,5 @@
-//! Le prove delle nove armi nuove (`rack.rs`): una per arma, sulla cosa che la giustifica.
-use super::rack::{LIFE, SPLAT};
+//! Le prove delle armi nuove (`rack.rs`): una per arma, sulla cosa che la giustifica.
+use super::rack::LIFE;
 use super::tests::empty;
 use super::*;
 use std::f32::consts::PI;
@@ -47,97 +47,109 @@ fn wall() -> voxel::Grid {
 }
 
 #[test]
-fn canne_cancellano_la_prima_fila_e_si_ricaricano_una_a_una() {
-    let (mut w, inp) = field(Arm::Organ);
-    // due file: cinque scorticati davanti, cinque dietro, e le pulci in mezzo
-    for k in 0..5 {
-        w.spawn_flayed(vec3(k as f32 * 1.9 - 3.8, 0.0, -7.0), PI, Mode::Dummy);
-        w.spawn_flayed(vec3(k as f32 * 1.9 - 3.8, 0.0, -11.5), PI, Mode::Dummy);
-        w.spawn_flea(vec3(k as f32 * 1.5 - 3.0, 0.0, -5.5), PI, Mode::Dummy);
+fn betoniera_spruzza_impasta_e_indurisce_un_gruppo() {
+    let (mut w, inp) = field(Arm::Mixer);
+    for k in 0..8 {
+        w.spawn_flayed(vec3(k as f32 * 1.6 - 5.6, 0.0, -10.0 - (k % 2) as f32 * 1.5), PI, Mode::Dummy);
     }
     go(&mut w, inp, 5);
-    let back: Vec<u32> = w.pack.iter().filter(|f| f.pos.z < -9.0).map(|f| f.id).collect();
-    go(&mut w, Input { fire: true, ..at(inp, vec3(0.0, 1.0, -7.0)) }, 1);
-    let mag = w.players[0].kit.rack.mag[0];
-    go(&mut w, inp, 3);
-    let front = w.pack.iter().filter(|f| !back.contains(&f.id)).count();
-    let kept = w.pack.len() - front;
-    println!("CANNE: della prima fila restano {front} su 5, della seconda {kept} su 5, pulci {}", w.fleas.len());
-    assert_eq!(mag, 0);
-    assert!(front <= 1 && w.fleas.len() <= 1, "la prima fila deve sparire");
-    assert!(kept >= 2, "la seconda no: l'arma deve avere un limite");
-    // a mezza ricarica spara con quelle che ha
-    go(&mut w, inp, 33 + 18 * 3 + 6);
-    let half = w.players[0].kit.rack.mag[0];
-    go(&mut w, Input { fire: true, ..inp }, 1);
-    println!("CANNE: dopo un secondo e mezzo ne sono pronte {half}");
-    assert!((2..7).contains(&half) && w.players[0].kit.rack.mag[0] == 0);
-    go(&mut w, inp, 240);
-    assert_eq!(w.players[0].kit.rack.mag[0], 8);
-}
-
-#[test]
-fn betoniera_ferma_un_gruppo_che_poi_si_spacca() {
-    let (mut w, inp) = field(Arm::Mixer);
-    for k in 0..6 {
-        let a = k as f32 * PI / 3.0;
-        w.spawn_flayed(vec3(a.cos() * 1.7, 0.0, -12.0 + a.sin() * 1.7), PI, Mode::Dummy);
+    // tre secondi, da una parte all'altra e ritorno
+    for t in 0..180 {
+        let x = 6.0 * (t as f32 / 180.0 * std::f32::consts::TAU).sin();
+        go(&mut w, Input { fire: true, ..at(inp, vec3(x, 1.0, -10.5)) }, 1);
     }
-    w.spawn_flayed(vec3(0.0, 0.0, -12.0 - SPLAT * 2.5), PI, Mode::Dummy);
-    go(&mut w, Input { fire: true, ..at(inp, vec3(0.0, 1.0, -12.0)) }, 1);
-    go(&mut w, inp, 80);
+    go(&mut w, inp, 40);
     let hard = w.pack.iter().filter(|f| f.still > 0.0).count();
-    println!("BETONIERA: induriti {hard} su 7, vivi {}", w.pack.len());
-    assert!(hard >= 4 && w.pack.len() == 7, "blocca il gruppo, non lo uccide, e chi è lontano resta fuori");
-    // uno induriti va in pezzi con un colpo solo di Raschiatoio o di qualunque altra cosa
+    println!("BETONIERA: induriti {hard} su 8 in 3 s, vivi {}, pozze {}, colpi {}", w.pack.len(), w.yard.splats.len(), w.players[0].kit.rack.mag[0]);
+    assert!(hard >= 5 && w.pack.len() == 8, "blocca il gruppo, non lo uccide");
+    // un indurito va in pezzi con un colpo solo di qualunque altra cosa
     let to = w.pack.iter().filter(|f| f.still > 0.0).map(|f| f.center()).min_by(|a, b| b.z.total_cmp(&a.z)).unwrap();
-    w.try_shot(vec3(to.x, to.y, 0.0), to, &BURST.clone());
-    go(&mut w, inp, 1);
     w.try_shot(vec3(to.x, to.y, 0.0), to, &arms::BLADE);
     go(&mut w, inp, 2);
-    assert!(w.pack.len() < 7, "indurito si deve spaccare");
+    assert!(w.pack.len() < 8, "indurito si deve spaccare");
 }
 
 #[test]
-fn lanciatravi_inchioda_al_muro() {
-    let (mut w, inp) = field(Arm::Ballista);
-    w.add(vec3(-3.0, 0.0, -14.0), 0.0, wall());
-    w.spawn_flayed(vec3(0.0, 0.0, -8.0), PI, Mode::Dummy);
-    go(&mut w, Input { fire: true, ..at(inp, vec3(0.0, 0.9, -8.0)) }, 1);
-    go(&mut w, inp, 40);
-    let hung = w.chunks.iter().filter(|c| c.body.grid.count > 200).map(|c| c.body.pose.translation).min_by(|a, b| a.z.total_cmp(&b.z));
-    println!("LANCIATRAVI: scorticati vivi {}, travi {}, corpo in {hung:?}", w.pack.len(), w.yard.girders.len());
-    assert!(w.pack.is_empty() && w.yard.girders.len() == 1);
-    let p = hung.expect("il corpo resta");
-    assert!(p.z < -11.5 && p.y > 0.45, "appeso al muro, non per terra: {p}");
-}
-
-#[test]
-fn lanciatravi_apre_e_trascina_il_rigattiere() {
-    let (mut w, inp) = face(Arm::Ballista, 9.0);
-    let was = w.hoard[0].pos;
-    // un muro sei metri dietro di lui
-    let (ahead, yaw) = (w.hoard[0].forward(), w.hoard[0].yaw);
-    let side = vec3(yaw.cos(), 0.0, -yaw.sin());
-    w.add(w.soil.on(was - ahead * 6.0 - side * 3.0), yaw, wall());
-    let (load, pool) = (w.hoard[0].load(), w.hoard[0].pool);
-    let aim = at(inp, w.hoard[0].center());
-    let mut shots = 1;
-    go(&mut w, Input { fire: true, ..aim }, 1);
-    go(&mut w, inp, 60);
-    let h = &w.hoard[0];
-    println!("LANCIATRAVI sul Rigattiere: corazza {load} -> {}, vita {pool:.2} -> {:.2}, spostato di {:.1} m", h.load(), h.pool, h.pos.distance(was));
-    assert!(h.pos.distance(was) > 2.0 && h.load() < load);
-    while !w.hoard.is_empty() && shots < 15 {
-        go(&mut w, inp, 130);
-        let Some(h) = w.hoard.first() else { break };
-        let aim = at(inp, h.center());
-        go(&mut w, Input { fire: true, ..aim }, 1);
-        go(&mut w, inp, 20);
-        shots += 1;
+fn betoniera_la_pozza_ferma_chi_ci_passa() {
+    let (mut w, inp) = field(Arm::Mixer);
+    for t in 0..90 {
+        go(&mut w, Input { fire: true, ..at(inp, vec3(3.0 * (t as f32 * 0.14).sin(), 0.0, -7.0)) }, 1);
     }
-    println!("LANCIATRAVI: Rigattiere morto in {shots} travi");
-    assert!((3..=8).contains(&shots));
+    let pools = w.yard.splats.len();
+    for k in 0..4 {
+        w.spawn_flayed(vec3(k as f32 * 1.5 - 2.2, 0.0, -14.0), 0.0, Mode::Fight);
+    }
+    w.rouse();
+    let mut hard = 0;
+    for _ in 0..330 {
+        go(&mut w, inp, 1);
+        hard = hard.max(w.pack.iter().filter(|f| f.still > 0.0).count());
+    }
+    let z: Vec<String> = w.pack.iter().map(|f| format!("{:.1}", f.pos.z)).collect();
+    println!("BETONIERA: {pools} pozze, induriti passandoci {hard} su 4, ora a z {z:?}");
+    assert!(pools >= 3 && hard >= 2);
+}
+
+#[test]
+fn martello_le_scosse_reggono_la_folla() {
+    let (mut w, inp) = field(Arm::Jack);
+    for k in 0..16 {
+        let (a, r) = (k as f32 / 16.0 * std::f32::consts::TAU, 3.0 + (k % 3) as f32);
+        let p = vec3(a.cos() * r, 0.0, a.sin() * r);
+        if k % 2 == 0 {
+            w.spawn_flayed(p, 0.0, Mode::Dummy);
+        } else {
+            w.spawn_flea(p, 0.0, Mode::Dummy);
+        }
+    }
+    go(&mut w, inp, 5);
+    let down = at(inp, vec3(0.0, 0.0, -1.4));
+    let mut up = 0;
+    for _ in 0..240 {
+        go(&mut w, Input { fire: true, ..down }, 1);
+        up = up.max(w.pack.iter().filter(|f| f.center().y > 1.1).count());
+    }
+    let close = w.pack.iter().filter(|f| f.pos.length() < 4.0).count();
+    let life = w.pack.iter().map(|f| f.pool).sum::<f32>();
+    println!("MARTELLO: in 4 s restano {} scorticati su 8 e {} pulci su 8, in aria insieme fino a {up}, entro 4 m {close}, vita rimasta {life:.1} su 8", w.pack.len(), w.fleas.len());
+    assert!(w.fleas.len() <= 2 && up >= 3 && close == 0 && life < 5.5);
+}
+
+#[test]
+fn guanti_il_metallo_schizza_dietro() {
+    let (mut w, inp) = field(Arm::Founder);
+    w.spawn_flayed(vec3(0.0, 0.0, -1.9), PI, Mode::Dummy);
+    for k in 0..4 {
+        w.spawn_flayed(vec3(k as f32 * 1.2 - 1.8, 0.0, -3.8), PI, Mode::Dummy);
+    }
+    go(&mut w, inp, 5);
+    for _ in 0..120 {
+        let Some(f) = w.pack.iter().min_by(|a, b| b.pos.z.total_cmp(&a.pos.z)) else { break };
+        let aim = at(inp, f.center());
+        go(&mut w, Input { fire: true, ..aim }, 1);
+    }
+    println!("GUANTI: 5 scorticati ammassati, dopo 2 s ne restano {}", w.pack.len());
+    assert!(w.pack.len() <= 3);
+}
+
+#[test]
+fn aureola_attraversa_la_folla() {
+    let left = |gap: f32| {
+        let (mut w, inp) = field(Arm::Storm);
+        for k in 0..12 {
+            w.spawn_flayed(vec3((k % 4) as f32 * gap - gap * 1.5, 0.0, -9.0 - (k / 4) as f32 * gap), PI, Mode::Dummy);
+        }
+        go(&mut w, inp, 5);
+        for _ in 0..4 {
+            let Some(c) = w.pack.iter().min_by(|a, b| b.pos.z.total_cmp(&a.pos.z)).map(|f| f.center()) else { break };
+            go(&mut w, Input { fire: true, ..at(inp, c) }, 1);
+            go(&mut w, inp, 30);
+        }
+        w.pack.len()
+    };
+    let (near, far) = (left(2.4), left(6.0));
+    println!("AUREOLA: quattro colpi su 12 scorticati, ne restano {near} ammassati e {far} sparsi");
+    assert!(near <= 5 && far >= near + 4);
 }
 
 #[test]
@@ -152,7 +164,7 @@ fn serafino_brucia_chi_e_vicino() {
         let x = (n as f32 * 0.09).sin() * 1.6;
         go(&mut w, Input { fire: true, ..at(inp, vec3(x, 0.7, -5.5)) }, 1);
     }
-    println!("SERAFINO dopo 2,5 s: pulci {}, scorticati {}, carburante {}", w.fleas.len(), w.pack.len(), w.players[0].kit.rack.mag[3]);
+    println!("SERAFINO dopo 2,5 s: pulci {}, scorticati {}, carburante {}", w.fleas.len(), w.pack.len(), w.players[0].kit.rack.mag[1]);
     go(&mut w, inp, 240);
     println!("SERAFINO 4 s dopo: pulci {}, scorticati {}", w.fleas.len(), w.pack.len());
     for f in &w.pack {
@@ -172,7 +184,7 @@ fn aureola_salta_da_uno_all_altro() {
     go(&mut w, Input { fire: true, ..aim }, 1);
     go(&mut w, inp, 3);
     println!("AUREOLA: pulci rimaste {} su 8", w.fleas.len());
-    assert!((1..=3).contains(&w.fleas.len()), "ne prende tante, non tutte");
+    assert!(w.fleas.len() <= 2, "chi sta in fila stretta lo prende tutta la fila");
     let mut n = 0;
     while !w.pack.is_empty() && n < 9 {
         let aim = at(inp, w.pack[0].center());

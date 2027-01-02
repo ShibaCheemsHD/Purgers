@@ -9,9 +9,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Made {
-    Organ,
     Mixer,
-    Ballista,
     Seraph,
     Storm,
     Grasp,
@@ -20,8 +18,8 @@ pub enum Made {
     Founder,
 }
 impl Made {
-    pub const ALL: [Made; 9] =
-        [Made::Organ, Made::Mixer, Made::Ballista, Made::Seraph, Made::Storm, Made::Grasp, Made::Eclipse, Made::Jack, Made::Founder];
+    pub const ALL: [Made; 7] =
+        [Made::Mixer, Made::Seraph, Made::Storm, Made::Grasp, Made::Eclipse, Made::Jack, Made::Founder];
 }
 
 const SIDE: (Vec3, Vec3) = (Vec3::X, Vec3::Y);
@@ -51,95 +49,6 @@ fn ogive(s: &mut Smith, a: Vec3, b: Vec3, up: Vec3, w: f32, m: u8) {
     let mut p = bend(a, a + up * 0.72, top, 7);
     p.extend(bend(top, b + up * 0.72, b, 7).into_iter().skip(1));
     s.wire(&p, w, 6, m);
-}
-
-// ---------------------------------------------------------------- Canne d'organo
-
-/// Le otto canne: due colonne, le più lunghe in alto. Dove sta ognuna e quanto è lunga.
-pub fn pipes() -> [(Vec3, f32); 8] {
-    std::array::from_fn(|k| {
-        let (row, x) = (k / 2, if k % 2 == 0 { -1.0 } else { 1.0 });
-        (vec3(x * (0.040 + 0.004 * row as f32), 0.155 - 0.074 * row as f32, -0.10), 0.80 - 0.135 * row as f32)
-    })
-}
-fn organ(s: &mut Smith) {
-    // il somiere: la cassa da cui le canne prendono fiato
-    s.pull(vec3(0.0, 0.045, 0.0), SIDE, &cut(vec2(0.092, 0.160), 0.022), (-0.135, 0.030), Vec2::ZERO, mat::CAST);
-    s.pull(vec3(0.0, 0.045, 0.0), SIDE, &cut(vec2(0.100, 0.168), 0.026), (-0.022, 0.006), Vec2::ZERO, mat::BRASS);
-    s.pull(vec3(0.0, 0.045, 0.0), SIDE, &cut(vec2(0.084, 0.150), 0.022), (0.030, 0.085), Vec2::ZERO, mat::ARMOR);
-    // le canne, ognuna col suo labbro
-    for (c, long) in pipes() {
-        let (t, x) = (ahead(c), c.x.signum());
-        let r = 0.0335;
-        lathe(s, t, &[(0.012, 0.010), (0.020, 0.040), (r, 0.085)], 20, mat::BRASS);
-        lathe(s, t, &[(r, 0.085), (r, long - 0.020)], 24, mat::BRASS);
-        lathe(s, t, &[(r, long - 0.020), (r + 0.007, long - 0.016), (r + 0.009, long - 0.006), (r + 0.005, long), (r - 0.004, long), (r - 0.005, long - 0.10)], 24, mat::BRASS);
-        lathe(s, t, &[(r - 0.0045, long - 0.09), (0.0, long - 0.09)], 20, mat::DARK);
-        hoop(s, t, (r - 0.002, r + 0.0045), (0.080, 0.094), 24, mat::STEEL);
-        // la bocca della canna: una fessura nera sotto un labbro d'avorio a punta
-        let o = c + Vec3::X * x * (r - 0.0015);
-        s.bx(o + Vec3::NEG_Z * 0.128, vec3(0.0030, 0.019, 0.011), 0.001, mat::DARK);
-        let lip = [vec2(0.140, -0.021), vec2(0.140, 0.021), vec2(0.225, 0.0)];
-        s.pull(o, (Vec3::NEG_Z, Vec3::Y), &lip, if x > 0.0 { (-0.0045, 0.0030) } else { (-0.0030, 0.0045) }, Vec2::ZERO, mat::ARMOR);
-    }
-    // la cassa: due fasce a gradini che tengono le canne, e gli archi sul fianco
-    for (z, rows) in [(-0.335, 4), (-0.53, 3), (-0.66, 2)] {
-        let lo = 0.155 - 0.074 * (rows as f32 - 1.0) - 0.040;
-        let (c, h) = ((0.196 + lo) * 0.5, (0.196 - lo) * 0.5);
-        for x in [-1.0f32, 1.0] {
-            s.bx(vec3(x * 0.084, c, z), vec3(0.006, h, 0.011), 0.002, mat::CAST);
-            for k in 0..rows {
-                nut(s, vec3(x * 0.089, 0.155 - 0.074 * k as f32, z), Vec3::X * x, 0.0070, 0.004, mat::BRASS);
-            }
-        }
-        for y in [0.196, lo] {
-            s.bx(vec3(0.0, y, z), vec3(0.088, 0.006, 0.011), 0.002, mat::CAST);
-        }
-    }
-    // il fastigio: cresta di punte d'avorio lungo la cima, più alta al centro
-    s.pull(vec3(0.0, 0.203, 0.0), SIDE, &cut(vec2(0.013, 0.008), 0.003), (-0.69, 0.05), Vec2::ZERO, mat::ARMOR);
-    for k in 0..7 {
-        let z = -0.655 + 0.100 * k as f32;
-        ogive(s, vec3(0.0, 0.209, z - 0.038), vec3(0.0, 0.209, z + 0.038), Vec3::Y * 0.036, 0.0042, mat::BRASS);
-        s.within(at(vec3(0.0, 0.245, z)), |s| dome(s, 0.0075, mat::ARMOR));
-    }
-    // il mantice sotto: due assi e le pieghe di cuoio
-    let (a, b) = (vec3(0.0, -0.118, -0.110), vec3(0.0, -0.118, -0.420));
-    s.bx_from(a, b, vec2(0.066, 0.008), mat::WOOD_Z);
-    for k in 0..5 {
-        let y = -0.134 - 0.016 * k as f32;
-        let w = if k % 2 == 0 { 0.058 } else { 0.070 };
-        s.pull(vec3(0.0, y, 0.0), SIDE, &cut(vec2(w, 0.0085), 0.004), (-0.405 - if k % 2 == 0 { 0.0 } else { 0.010 }, -0.140), Vec2::ZERO, mat::LEATHER);
-    }
-    for x in [-1.0f32, 1.0] {
-        s.pull(vec3(x * 0.064, 0.0, 0.0), SIDE, &cut(vec2(0.006, 0.014), 0.003), (-0.44, -0.10), vec2(0.0, 0.0), mat::CAST);
-        s.rod(vec3(x * 0.062, -0.118, -0.150), vec3(x * 0.062, 0.000, -0.150), 0.007, 8, mat::STEEL);
-        s.rod(vec3(x * 0.062, -0.118, -0.390), vec3(x * 0.062, 0.000, -0.390), 0.007, 8, mat::STEEL);
-    }
-    // impugnatura, calcio
-    grip(s, vec3(0.0, -0.112, 0.030), vec3(0.0, -0.215, 0.060), 0.029);
-    trigger(s, vec3(0.0, -0.130, -0.030));
-    s.bx(vec3(0.0, 0.00, 0.150), vec3(0.026, 0.020, 0.070), 0.006, mat::CAST);
-    s.pull(vec3(0.0, -0.01, 0.0), SIDE, &cut(vec2(0.034, 0.085), 0.016), (0.215, 0.250), vec2(0.0, 0.0), mat::LEATHER);
-}
-/// Gli otto registri d'avorio davanti agli occhi di chi spara: uno per canna, rientrano quando la canna è scarica.
-fn stops(s: &mut Smith) {
-    for k in 0..8 {
-        let (x, y) = ((k % 4) as f32 - 1.5, (k / 4) as f32);
-        let c = vec3(x * 0.036, 0.165 - y * 0.044, 0.085);
-        s.rod(c, c + Vec3::Z * 0.022, 0.0060, 8, mat::BRASS);
-        lathe(s, along(c, Vec3::Z), &[(0.0, 0.020), (0.012, 0.020), (0.0165, 0.026), (0.0165, 0.034), (0.0120, 0.039), (0.0, 0.041)], 16, mat::ARMOR);
-        lathe(s, along(c, Vec3::Z), &[(0.0070, 0.0405), (0.0, 0.0425)], 12, mat::HALO);
-    }
-}
-/// L'asse di sotto del mantice, col manico: la mano sinistra la tira giù e la ricarica.
-fn bellows(s: &mut Smith) {
-    s.bx_from(vec3(0.0, -0.216, -0.130), vec3(0.0, -0.216, -0.415), vec2(0.070, 0.008), mat::WOOD_Z);
-    s.bx(vec3(0.0, -0.216, -0.415), vec3(0.073, 0.011, 0.008), 0.003, mat::BRASS);
-    for z in [-0.215, -0.335] {
-        s.rod(vec3(0.0, -0.222, z), vec3(0.0, -0.262, z), 0.008, 8, mat::BRASS);
-    }
-    s.rod(vec3(0.0, -0.262, -0.195), vec3(0.0, -0.262, -0.355), 0.0165, 12, mat::WOOD_Z);
 }
 
 // ---------------------------------------------------------------- Betoniera
@@ -230,89 +139,6 @@ fn drum(s: &mut Smith) {
     for k in 0..4 {
         let d = Vec2::from_angle(k as f32 / 4.0 * TAU + 0.4);
         s.within(along(vec3(d.x * 0.080, 0.235, d.y * 0.080), vec3(d.x, 0.0, d.y)), |s| s.bx(Vec3::ZERO, vec3(0.005, 0.016, 0.050), 0.002, mat::STEEL));
-    }
-}
-
-// ---------------------------------------------------------------- Lanciatravi
-
-fn ballista(s: &mut Smith) {
-    // il fusto: legno, con le rotaie di ferro ai lati
-    s.pull(vec3(0.0, -0.045, 0.0), SIDE, &cut(vec2(0.044, 0.036), 0.012), (-0.62, 0.20), Vec2::ZERO, mat::WOOD_Z);
-    for x in [-1.0f32, 1.0] {
-        s.pull(vec3(x * 0.056, -0.012, 0.0), SIDE, &cut(vec2(0.0075, 0.021), 0.003), (-0.66, 0.16), Vec2::ZERO, mat::STEEL);
-        for z in [-0.52, -0.36, -0.20, -0.04, 0.12] {
-            nut(s, vec3(x * 0.063, -0.016, z), Vec3::X * x, 0.0080, 0.005, mat::BRASS);
-        }
-    }
-    for z in [-0.58, -0.40, -0.10] {
-        s.pull(vec3(0.0, -0.048, 0.0), SIDE, &cut(vec2(0.050, 0.042), 0.014), (z - 0.016, z + 0.016), Vec2::ZERO, mat::CAST);
-    }
-    // la testa: un blocco di ghisa con l'occhio acceso, da cui partono le ali
-    s.pull(vec3(0.0, -0.058, 0.0), SIDE, &cut(vec2(0.100, 0.034), 0.014), (-0.70, -0.58), Vec2::ZERO, mat::CAST);
-    for x in [-1.0f32, 1.0] {
-        s.bx(vec3(x * 0.088, -0.005, -0.640), vec3(0.017, 0.055, 0.058), 0.007, mat::CAST);
-        lathe(s, along(vec3(x * 0.092, -0.062, -0.64), Vec3::Y), &[(0.0, 0.110), (0.026, 0.110), (0.030, 0.116), (0.030, 0.128), (0.014, 0.136), (0.0, 0.136)], 16, mat::BRASS);
-    }
-    let eye = along(vec3(0.0, -0.062, -0.700), Vec3::NEG_Z);
-    lathe(s, eye, &[(0.030, 0.0), (0.030, 0.008), (0.022, 0.012), (0.019, 0.004)], 20, mat::BRASS);
-    lathe(s, eye, &[(0.019, 0.003), (0.010, 0.011), (0.0, 0.013)], 16, mat::HALO);
-    // l'argano dietro: due rocchetti e la ruota dentata
-    s.bx(vec3(0.0, -0.040, 0.215), vec3(0.060, 0.050, 0.036), 0.008, mat::CAST);
-    s.rod(vec3(-0.105, -0.020, 0.215), vec3(0.105, -0.020, 0.215), 0.012, 10, mat::STEEL);
-    for x in [-1.0f32, 1.0] {
-        hoop(s, along(vec3(x * 0.078, -0.020, 0.215), Vec3::X * x), (0.0, 0.040), (-0.006, 0.006), 20, mat::BRASS);
-        coil(s, along(vec3(x * 0.066, -0.020, 0.215), Vec3::X * x), 0.026, (-0.006, 0.006), 2.0, 0.006, mat::LEATHER);
-        // le staffe che tengono la trave
-        for z in [-0.50, -0.06] {
-            s.wire(&[vec3(x * 0.058, 0.0, z), vec3(x * 0.064, 0.050, z), vec3(x * 0.052, 0.090, z)], 0.0075, 7, mat::STEEL);
-        }
-    }
-    // spalla e impugnature
-    s.pull(vec3(0.0, -0.050, 0.0), SIDE, &cut(vec2(0.040, 0.078), 0.016), (0.285, 0.325), Vec2::ZERO, mat::LEATHER);
-    s.bx(vec3(0.0, -0.050, 0.268), vec3(0.022, 0.030, 0.030), 0.006, mat::CAST);
-    grip(s, vec3(0.0, -0.080, 0.100), vec3(0.0, -0.192, 0.130), 0.029);
-    trigger(s, vec3(0.0, -0.102, 0.040));
-    s.rod(vec3(0.0, -0.085, -0.330), vec3(0.0, -0.200, -0.345), 0.021, 12, mat::LEATHER);
-    hoop(s, along(vec3(0.0, -0.200, -0.345), Vec3::NEG_Y), (0.0, 0.026), (-0.004, 0.010), 14, mat::BRASS);
-}
-/// Un'ala dell'arco: il braccio d'acciaio e sei penne. Origine al perno; `x` è il lato.
-fn limb(s: &mut Smith, x: f32) {
-    let arm = bend(Vec3::ZERO, vec3(x * 0.26, 0.05, -0.16), vec3(x * 0.60, 0.14, 0.02), 9);
-    for w in arm.windows(2) {
-        s.bx_from(w[0], w[1] + (w[1] - w[0]) * 0.12, vec2(0.019, 0.021), mat::STEEL);
-    }
-    hoop(s, along(Vec3::ZERO, Vec3::Y), (0.0, 0.036), (-0.034, 0.034), 18, mat::BRASS);
-    // due ordini di penne: le remiganti, e sopra le corte che ne coprono l'attacco
-    let flat = vec3(x * -0.25, 1.0, 0.15);
-    for k in 0..8 {
-        let u = k as f32 / 7.0;
-        let a = arm[2 + k * 7 / 7].lerp(arm[(3 + k).min(9)], 0.3);
-        let d = vec3(x * (0.10 + 0.95 * u * u), 0.02 + 0.22 * u, 1.0 - 0.45 * u);
-        feather(s, a + flat * 0.004 * k as f32, d, 0.24 + 0.17 * u, 0.044, flat, mat::ARMOR);
-        if k < 7 {
-            feather(s, a + flat * (0.016 + 0.004 * k as f32), d + vec3(x * 0.06, 0.0, 0.0), 0.12 + 0.06 * u, 0.036, flat, if k % 2 == 0 { mat::SUIT } else { mat::ARMOR });
-        }
-    }
-    let tip = *arm.last().unwrap();
-    hoop(s, along(tip, Vec3::Y), (0.0, 0.024), (-0.026, 0.026), 14, mat::BRASS);
-    // il cavo, fin dietro la trave
-    s.rod(tip, vec3(x * -0.030, 0.022, 0.785), 0.0070, 7, mat::DARK);
-}
-/// La trave caricata: una trave di cantiere vera, ferrata in punta.
-fn beam(s: &mut Smith) {
-    let c = vec3(0.0, 0.052, 0.0);
-    s.pull(c, SIDE, &cut(vec2(0.046, 0.046), 0.007), (-0.96, 0.14), Vec2::ZERO, mat::WOOD_Z);
-    for (a, b) in [(-0.96, -0.90), (-0.72, -0.695), (0.10, 0.145)] {
-        s.pull(c, SIDE, &cut(vec2(0.051, 0.051), 0.008), (a, b), Vec2::ZERO, mat::CAST);
-    }
-    let t = ahead(c) * Transform::from_rotation(Quat::from_rotation_y(PI / 4.0));
-    lathe(s, t, &[(0.070, 0.955), (0.064, 0.985), (0.030, 1.090), (0.0, 1.150)], 4, mat::STEEL);
-    for (x, y, z) in [(1.0, 0.012, -0.84), (-1.0, -0.016, -0.80), (1.0, -0.010, -0.44), (-1.0, 0.014, -0.28)] {
-        s.rod(c + vec3(x * 0.044, y, z), c + vec3(x * 0.052, y, z), 0.0075, 6, mat::IRON);
-    }
-    // corda da tiro attorno al legno
-    for k in 0..5 {
-        s.pull(c, SIDE, &cut(vec2(0.0515, 0.0515), 0.012), (-0.255 + 0.013 * k as f32, -0.245 + 0.013 * k as f32), Vec2::ZERO, mat::HAY);
     }
 }
 
@@ -712,7 +538,6 @@ pub const PARTS: usize = 4;
 pub fn rest(arm: Made, part: usize) -> Transform {
     match (arm, part) {
         (Made::Mixer, 1) => tub(),
-        (Made::Ballista, 1 | 2) => at(vec3(if part == 1 { -0.092 } else { 0.092 }, 0.030, -0.64)),
         (Made::Eclipse, 1 | 2) => at(SUN),
         (Made::Founder, 1) => at(vec3(-0.42, 0.0, 0.0)),
         _ => Transform::IDENTITY,
@@ -721,16 +546,9 @@ pub fn rest(arm: Made, part: usize) -> Transform {
 pub fn made(arm: Made, part: usize) -> Option<Mesh> {
     let mut s = Smith::default();
     match (arm, part) {
-        (Made::Organ, 0) => organ(&mut s),
-        (Made::Organ, 1) => stops(&mut s),
-        (Made::Organ, 2) => bellows(&mut s),
         (Made::Mixer, 0) => mixer(&mut s),
         (Made::Mixer, 1) => drum(&mut s),
         (Made::Mixer, 2) => lime(&mut s),
-        (Made::Ballista, 0) => ballista(&mut s),
-        (Made::Ballista, 1) => limb(&mut s, -1.0),
-        (Made::Ballista, 2) => limb(&mut s, 1.0),
-        (Made::Ballista, 3) => beam(&mut s),
         (Made::Seraph, 0) => seraph(&mut s),
         (Made::Seraph, 1) => plumes(&mut s, 0.45),
         (Made::Seraph, 2) => flask(&mut s),

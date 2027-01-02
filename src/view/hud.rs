@@ -1107,7 +1107,7 @@ fn weapon(c: &mut Canvas, p: &Player, look: &Look, b: &mut Brief, opts: &Opts, d
     let (v, cells, color) = match (arm, &left) {
         (Arm::Punch, _) if busy => (1.0 - k.reload / RELOAD, 0, BONE),
         (_, Some(_)) if busy => (1.0 - k.reload / arm.feed().map_or(REFILL, |f| f.reload), 0, BONE),
-        (Arm::Punch | Arm::Organ | Arm::Mixer | Arm::Storm, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
+        (Arm::Punch | Arm::Storm, Some(s)) => (s.mag as f32 / s.size as f32, s.size, LAMP),
         (_, Some(s)) => (s.mag as f32 / s.size as f32, 0, LAMP),
         _ if roll.is_some() => (roll.unwrap_or(0.0), 0, LAMP),
         _ => (0.0, 0, SKY),

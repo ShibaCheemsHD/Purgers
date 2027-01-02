@@ -838,7 +838,7 @@ impl World {
             Who::Soldier(_) => {}
         }
     }
-    fn ignite(&mut self, foe: Foe, out: &mut Out) {
+    pub(super) fn ignite(&mut self, foe: Foe, out: &mut Out) {
         match foe.who {
             Who::Flayed(i) => self.pack[i].light(),
             Who::Flea(i) => self.fleas[i].ignite(out),

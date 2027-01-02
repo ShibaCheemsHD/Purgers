@@ -421,11 +421,6 @@ pub fn spawn(
                     }
                 }
             }
-            // otto colpi insieme: di ognuno solo la strada, la vampa è una sola (`rack::sign`)
-            Ev::Tracer { player, to, .. } if view.sim.players[*player].arm == Arm::Organ => {
-                let from = muzzle(&look, &view.sim, *player);
-                spray.c.trace(Kind::Beam, from, *to, 0.060, 0.10, vec4(3.4, 1.7, 0.6, 0.9));
-            }
             Ev::Tracer { player, to, heavy, .. } => {
                 let from = muzzle(&look, &view.sim, *player);
                 let d = *to - from;

@@ -10,9 +10,9 @@
 //! I boss restano dei miracoli: Presa, malta e buco nero non li prendono.
 use super::flayed::flat;
 use super::miracle::{Foe, Who};
-use super::model::{add, bx, ell};
+use super::model::{add, ell};
 use super::voxel::{self, Grid, mat};
-use super::{Arm, Body, Break, DT, Ev, FLAME, Input, Out, Shot, Snd, Target, Way, World, matter};
+use super::{Arm, Body, DT, Ev, FLAME, Input, Out, Shot, Snd, Target, Way, World, matter};
 use bevy::math::{Quat, Vec3, vec3};
 use rapier3d::prelude::Pose;
 use std::collections::BTreeMap;
@@ -31,12 +31,8 @@ pub struct Feed {
 const fn feed(size: u32, spare: u32, gift: u32, reload: f32, pause: f32) -> Feed {
     Feed { size, spare, gift, reload, pause }
 }
-/// Secondi perché torni pronta una canna sola: si può sparare anche con quelle che ci sono.
-pub const PIPE: f32 = 0.30;
-const FEEDS: [Feed; 9] = [
-    feed(8, 8 * 22, 8 * 7, PIPE, 0.55),
-    feed(6, 30, 10, 2.8, 0.60),
-    feed(1, 16, 5, 2.0, 0.40),
+const FEEDS: [Feed; 7] = [
+    feed(140, 560, 190, 2.6, 0.05),
     feed(120, 480, 160, 2.0, 0.05),
     feed(10, 60, 20, 2.2, 0.45),
     feed(0, 0, 0, 0.0, 0.25),
@@ -45,11 +41,9 @@ const FEEDS: [Feed; 9] = [
     feed(0, 0, 0, 0.0, 0.21),
 ];
 impl Arm {
-    /// Le nove, nell'ordine in cui le tiene `Rack`.
-    pub const NEW: [Arm; 9] = [
-        Arm::Organ,
+    /// Le sette, nell'ordine in cui le tiene `Rack`.
+    pub const NEW: [Arm; 7] = [
         Arm::Mixer,
-        Arm::Ballista,
         Arm::Seraph,
         Arm::Storm,
         Arm::Grasp,
@@ -60,7 +54,7 @@ impl Arm {
     pub fn nth(self) -> Option<usize> {
         Arm::NEW.iter().position(|a| *a == self)
     }
-    /// Solo per le nove nuove.
+    /// Solo per le armi nuove.
     pub fn feed(self) -> Option<Feed> {
         self.nth().map(|k| FEEDS[k])
     }
@@ -72,7 +66,7 @@ impl Arm {
 impl Arm {
     /// Le scelte per ogni posto: primaria, secondaria, corpo a corpo.
     pub const SLOTS: [&[Arm]; 3] = [
-        &[Arm::Boiler, Arm::Organ, Arm::Mixer, Arm::Ballista],
+        &[Arm::Boiler, Arm::Mixer],
         &[Arm::Punch, Arm::Seraph, Arm::Storm, Arm::Grasp, Arm::Eclipse],
         &[Arm::Scraper, Arm::Jack, Arm::Founder],
     ];
@@ -85,9 +79,7 @@ impl Arm {
             Arm::Boiler => "Boiler",
             Arm::Punch => "Punch",
             Arm::Scraper => "Scraper",
-            Arm::Organ => "Pipe Organ",
             Arm::Mixer => "Mixer",
-            Arm::Ballista => "Girder Gun",
             Arm::Seraph => "Seraph",
             Arm::Storm => "Halo Storm",
             Arm::Grasp => "Grasp",
@@ -103,15 +95,13 @@ impl Arm {
             Arm::Boiler => "The more you fire, the faster it gets. In the red, every shot goes from body to body.",
             Arm::Punch => "A single shot that opens a corridor through the crowd, up to 45 metres. Pierces armour.",
             Arm::Scraper => "Light swings for as long as you like. Hold right click: the blade grows and shovels everything up and away. Tap it: an overhead smash.",
-            Arm::Organ => "Eight pipes at once, in a wide fan: the front row is gone. They reload one by one, and you can fire with what you have.",
-            Arm::Mixer => "Lobs mortar that sets hard on whoever it covers. Lock a whole group in place, then shatter it with anything.",
-            Arm::Ballista => "Fires an iron-shod beam right through the big ones and nails them to the wall behind.",
+            Arm::Mixer => "Sprays wet mortar. It clogs whoever it covers, then sets hard: shatter them with anything. Whoever walks into the puddles gets stuck too.",
             Arm::Seraph => "A small flamethrower. Short reach, sets everything alight, burns filth away.",
-            Arm::Storm => "Lightning that leaps from one body to the next and locks their muscles. Leaps further in the rain.",
+            Arm::Storm => "Lightning that runs from body to body for as long as they stand close. The thicker the crowd, the more it takes. Leaps further in the rain.",
             Arm::Grasp => "Hold to grab a small or medium enemy and slam it around until it falls apart. Right click hurls it. Overheats.",
             Arm::Eclipse => "A black hole. Pulls everything in and erases what it passes through. You included.",
-            Arm::Jack => "Hold it against something big: it pins it down and cracks armour open. You cannot move while it works.",
-            Arm::Founder => "Fast punches. Hold right click to grab, then left click crushes, letting go throws.",
+            Arm::Jack => "Plant it in the ground: each shock wave is wider and knocks the crowd off its feet. On something big it cracks armour open. You cannot move while it works.",
+            Arm::Founder => "Fast punches that splash molten metal on whoever stands behind. Hold right click to grab, then left click crushes, letting go throws.",
             _ => "",
         }
     }
@@ -186,32 +176,22 @@ impl super::arms::Kit {
     }
 }
 
-/// Ventaglio delle canne: mezzo angolo, e fin dove una canna ammazza.
-const FAN: f32 = 0.50;
-const PIPES: u32 = 8;
-const BLOW: f32 = 17.0;
-pub const PIPE_SHOT: Shot =
-    Shot { way: Way::Pierce, radius: 0.34, wide: 0.34, power: 7.0, force: 8.0, pierce: 2.2, crack: 0.6, heat: 0.0 };
-/// La malta: velocità e peso del grumo, quanto si allarga, quanto ci mette a far presa e quanto tiene.
-const LOB: (f32, f32) = (24.0, 13.0);
-pub const SPLAT: f32 = 3.0;
-pub const SET: f32 = 0.55;
+/// La malta: velocità e peso di una goccia, quanto è larga dove cade, secondi che resta molle per terra, secondi che tiene
+/// chi ha fatto presa.
+const LOB: (f32, f32) = (25.0, 13.0);
+pub const SPLAT: f32 = 1.0;
+pub const WET: f32 = 6.0;
 const HOLD: f32 = 7.0;
-/// La trave: metri al secondo, portata, secondi che resta piantata.
-const RUN: f32 = 85.0;
-const FAR: f32 = 110.0;
-const STAY: f32 = 11.0;
-pub const LONG: f32 = 2.3;
-pub const GIRDER: Shot =
-    Shot { way: Way::Pierce, radius: 0.42, wide: 0.36, power: 16.0, force: 14.0, pierce: 7.0, crack: 0.5, heat: 0.0 };
-/// Chi è grosso viene trascinato fino al muro dietro, se sta entro questi metri, e ci resta per tanti secondi.
-const DRAG: (f32, f32) = (9.0, 15.0);
-const NAILED: f32 = 4.0;
+/// Pozze al più: oltre, sparisce la più vecchia.
+const POOLS: usize = 80;
+/// Quanta malta prende al secondo chi cammina in una pozza, rispetto a una goccia addosso.
+const WADE: f32 = 8.0;
 /// Il getto del Serafino.
 pub const JET: f32 = 9.0;
-/// Il fulmine: portata, quanti ne prende, quanto salta, quanto fa al primo e quanto perde a ogni salto.
-const BOLT: (f32, usize, f32) = (34.0, 7, 6.5);
-const VOLT: (f32, f32) = (0.62, 0.86);
+/// Il fulmine: portata, quanti ne prende, quanto salta, quanto fa al primo e quanto perde a ogni salto. Salta corto e perde
+/// poco: contro pochi sparsi vale poco, in mezzo a una folla la attraversa tutta.
+const BOLT: (f32, usize, f32) = (34.0, 18, 4.2);
+const VOLT: (f32, f32) = (0.36, 0.95);
 /// La Presa: portata, a che distanza tiene, velocità massima di chi è preso e quella del lancio.
 const ARM: (f32, f32) = (20.0, 6.5);
 const WHIP: f32 = 21.0;
@@ -229,6 +209,8 @@ const DRIFT: f32 = 10.0;
 const PICK: f32 = 2.7;
 pub const CHISEL: Shot =
     Shot { way: Way::Pierce, radius: 0.24, wide: 0.34, power: 5.0, force: 2.6, pierce: 6.0, crack: 0.7, heat: 0.0 };
+/// Le scosse: una ogni tanti colpi, e quanto sono larghe all'inizio e col Martello piantato da `SHAKE.3` secondi.
+const SHAKE: (u32, f32, f32, f32) = (5, 2.8, 6.5, 2.6);
 /// I Guanti: portata, e pugno.
 const PUNCHES: f32 = 2.3;
 pub const FIST: Shot =
@@ -247,12 +229,12 @@ pub struct Hold {
     numb: f32,
     hit: BTreeMap<u32, u32>,
 }
-/// Ciò che serve alle nove armi di chi gioca.
+/// Ciò che serve alle armi nuove di chi gioca.
 #[derive(Clone, Debug)]
 pub struct Rack {
-    pub mag: [u32; 9],
-    pub spare: [u32; 9],
-    half: [f32; 9],
+    pub mag: [u32; 7],
+    pub spare: [u32; 7],
+    half: [f32; 7],
     /// Calore della Presa, 0..1, e se si è bloccata.
     pub heat: f32,
     pub hot: bool,
@@ -270,7 +252,7 @@ impl Default for Rack {
         Rack {
             mag: FEEDS.map(|f| f.size),
             spare: FEEDS.map(|f| f.spare),
-            half: [0.0; 9],
+            half: [0.0; 7],
             heat: 0.0,
             hot: false,
             hold: None,
@@ -293,14 +275,10 @@ impl Rack {
 }
 
 pub enum Sign {
-    /// Le canne soffiano: dalla bocca, verso dove, quante erano cariche.
-    Fan { at: Vec3, dir: Vec3, pipes: u32 },
-    /// La malta si apre; poi fa presa.
-    Splat { at: Vec3 },
+    /// La malta esce, cade (`fresh`: dove non ce n'era), e fa presa addosso a qualcuno.
+    Pour { at: Vec3, dir: Vec3 },
+    Splat { at: Vec3, fresh: bool },
     Set { at: Vec3 },
-    /// La trave parte, e si pianta.
-    Launch { at: Vec3, dir: Vec3 },
-    Nail { at: Vec3, dir: Vec3 },
     /// Un tratto di fulmine; `first` se parte dall'arma.
     Arc { from: Vec3, to: Vec3, first: bool },
     /// La Presa prende, sbatte, lancia, si blocca.
@@ -316,6 +294,9 @@ pub enum Sign {
     Drill { at: Vec3, dir: Vec3, m: u8 },
     Jab { at: Vec3, dir: Vec3, big: bool },
     Crush { at: Vec3 },
+    /// Il metallo fuso che passa oltre chi è stato colpito, e la scossa del Martello.
+    Spatter { at: Vec3, to: Vec3 },
+    Quake { at: Vec3, r: f32 },
 }
 
 /// Un grumo di malta in volo.
@@ -323,31 +304,22 @@ pub struct Lob {
     vel: Vec3,
     pub body: Body,
 }
-/// Malta ancora molle: chi ci sta sotto, e da quanto.
+/// Malta molle per terra, e da quanto.
 pub struct Splat {
     pub at: Vec3,
     pub t: f32,
-    who: Vec<u32>,
 }
-/// Una trave, in volo o piantata.
-pub struct Girder {
-    pub dir: Vec3,
-    left: f32,
-    hit: Vec<u32>,
-    /// Il medio che si è portata dietro, e il pezzo di carne che tiene appeso.
-    carry: Option<u32>,
-    hung: Option<u32>,
-    /// Da quanto è piantata.
-    pub stuck: Option<f32>,
-    pub body: Body,
+/// Quanta ne ha addosso qualcuno (a uno fa presa), e da quanto non ne prende.
+#[derive(Default)]
+pub struct Coat {
+    pub much: f32,
+    dry: f32,
 }
-/// Un grosso inchiodato: dove finisce, e per quanto.
+/// Un grosso inchiodato dal Martello: dove, e per quanto.
 pub struct Nail {
     id: u32,
     to: Vec3,
     left: f32,
-    /// Trascinato dalla trave: quando arriva al muro la botta si sente.
-    slam: bool,
 }
 pub struct Hole {
     pub at: Vec3,
@@ -367,7 +339,7 @@ impl Hole {
 pub struct Yard {
     pub lobs: Vec<Lob>,
     pub splats: Vec<Splat>,
-    pub girders: Vec<Girder>,
+    pub coats: BTreeMap<u32, Coat>,
     pub nails: Vec<Nail>,
     pub holes: Vec<Hole>,
     /// Chi vola dopo essere stato scagliato.
@@ -375,33 +347,16 @@ pub struct Yard {
 }
 impl Yard {
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
-        self.lobs.iter().map(|l| &l.body).chain(self.girders.iter().map(|g| &g.body))
+        self.lobs.iter().map(|l| &l.body)
     }
 }
 
 fn blob() -> &'static Grid {
     static ONE: OnceLock<Grid> = OnceLock::new();
     ONE.get_or_init(|| {
-        Grid::sculpt(Vec3::splat(-0.26), Vec3::splat(0.26), 0.04, |p| {
-            let lumps = 0.03 * ((p.x * 21.0).sin() + (p.y * 17.0 + 1.0).sin() + (p.z * 19.0 + 2.0).sin());
-            add((0, 9.0), mat::CONCRETE, ell(p, Vec3::ZERO, vec3(0.17, 0.15, 0.21)) + lumps)
-        })
-    })
-}
-/// La trave: legno squadrato, fasce di ferro e una punta di ferro. La punta sta a -z, e l'origine nella punta.
-fn girder() -> &'static Grid {
-    static ONE: OnceLock<Grid> = OnceLock::new();
-    ONE.get_or_init(|| {
-        Grid::sculpt(vec3(-0.13, -0.13, -0.05), vec3(0.13, 0.13, LONG + 0.05), 0.032, |p| {
-            let wide = p.x.abs().max(p.y.abs());
-            let mid = vec3(0.0, 0.0, LONG * 0.5 + 0.14);
-            let mut o = add((0, 9.0), mat::WOOD, bx(p, mid, vec3(0.078, 0.078, LONG * 0.5 - 0.14), 0.006));
-            // la punta a piramide, e le tre fasce
-            o = add(o, mat::IRON, (wide - 0.30 * p.z).max(p.z - 0.30).max(wide - 0.088));
-            for z in [0.62, 1.35, LONG - 0.08] {
-                o = add(o, mat::IRON, bx(p, vec3(0.0, 0.0, z), vec3(0.088, 0.088, 0.045), 0.006));
-            }
-            o
+        Grid::sculpt(Vec3::splat(-0.16), Vec3::splat(0.16), 0.03, |p| {
+            let lumps = 0.012 * ((p.x * 21.0).sin() + (p.y * 17.0 + 1.0).sin() + (p.z * 19.0 + 2.0).sin());
+            add((0, 9.0), mat::CONCRETE, ell(p, Vec3::ZERO, vec3(0.065, 0.06, 0.12)) + lumps)
         })
     })
 }
@@ -412,7 +367,7 @@ fn aim_pose(at: Vec3, dir: Vec3) -> Pose {
 impl World {
     // ------------------------------------------------------------------ in mano
 
-    /// Un passo con una delle nove in mano. Vero sempre: `fire` non deve sparare anche lui.
+    /// Un passo con una delle armi nuove in mano. Vero sempre: `fire` non deve sparare anche lui.
     pub(super) fn wield(&mut self, i: usize, inp: &Input, out: &mut Out) -> bool {
         let (k, feed) = (inp.arm.nth().unwrap(), inp.arm.feed().unwrap());
         // la Presa si raffredda anche nel fodero, ma solo quando la si tiene si usa: vedi `cool`
@@ -425,29 +380,19 @@ impl World {
         if feed.size > 0 {
             let endless = p.kit.endless;
             let spare = if endless { u32::MAX } else { p.kit.rack.spare[k] };
-            let organ = inp.arm == Arm::Organ;
             let had = p.kit.rack.mag[k];
             if p.kit.reload > 0.0 {
-                // le canne già pronte si possono sparare: le altre aspettano
-                if organ && had > 0 && press && p.cd <= 0.0 {
-                    p.kit.reload = 0.0;
-                } else {
-                    p.kit.reload -= DT;
-                    if p.kit.reload <= 0.0 {
-                        let n = (feed.size - had).min(spare).min(if organ { 1 } else { u32::MAX });
-                        p.kit.rack.mag[k] += n;
-                        if !endless {
-                            p.kit.rack.spare[k] -= n;
-                        }
-                        out.ev.push(Ev::Sound(Snd::Latch, mid, if organ { 0.45 } else { 1.0 }));
-                        p.kit.rack.half[k] = 0.0;
-                        if organ && had + n < feed.size && spare > n {
-                            p.kit.reload = feed.reload;
-                        }
+                p.kit.reload -= DT;
+                if p.kit.reload <= 0.0 {
+                    let n = (feed.size - had).min(spare);
+                    p.kit.rack.mag[k] += n;
+                    if !endless {
+                        p.kit.rack.spare[k] -= n;
                     }
-                    p.kit.rack.half[k] = p.kit.reload.max(0.0);
-                    return true;
+                    out.ev.push(Ev::Sound(Snd::Latch, mid, 1.0));
                 }
+                p.kit.rack.half[k] = p.kit.reload.max(0.0);
+                return true;
             }
             if had == 0 && spare == 0 {
                 if inp.fire && !p.kit.dry {
@@ -460,7 +405,7 @@ impl World {
             // il colpo appena partito finisce il suo rinculo prima che la mano vada alla ricarica
             if (had == 0 && p.cd <= 0.0) || inp.reload && had < feed.size && spare > 0 {
                 let half = std::mem::take(&mut p.kit.rack.half[k]);
-                p.kit.reload = if half > 0.0 { half.max(PIPE) } else { feed.reload };
+                p.kit.reload = if half > 0.0 { half.max(0.3) } else { feed.reload };
                 out.ev.push(Ev::Sound(Snd::Drum, mid, 1.0));
                 return true;
             }
@@ -469,12 +414,10 @@ impl World {
             }
             (p.cd, p.since_shot) = (feed.pause, 0.0);
             p.kit.rack.half[k] = 0.0;
-            p.kit.rack.mag[k] -= if organ { had } else { 1 };
+            p.kit.rack.mag[k] -= 1;
             let (muzzle, dir, to) = self.sights(i, inp);
             match inp.arm {
-                Arm::Organ => self.play(i, muzzle, dir, had, out),
-                Arm::Mixer => self.lob(muzzle, dir, out),
-                Arm::Ballista => self.shoot_girder(muzzle, dir, out),
+                Arm::Mixer => self.pour(muzzle, dir, out),
                 Arm::Seraph => self.breathe_fire(i, muzzle, dir, out),
                 Arm::Storm => self.strike_chain(muzzle, dir, to, out),
                 _ => self.open_hole(muzzle, dir, out),
@@ -530,65 +473,20 @@ impl World {
         }
     }
 
-    // ------------------------------------------------------------- canne d'organo
-
-    /// Ogni canna ha il suo spicchio: prende il primo che ci trova, e chi gli sta dietro se non basta.
-    fn play(&mut self, i: usize, at: Vec3, dir: Vec3, pipes: u32, out: &mut Out) {
-        out.ev.push(Ev::Rack(Sign::Fan { at, dir, pipes }));
-        out.ev.push(Ev::Sound(Snd::Boom, at, 0.55 + 0.05 * pipes as f32));
-        out.ev.push(Ev::Sound(Snd::Slug, at, 1.2));
-        let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
-        for n in 0..pipes {
-            let a = FAN * (2.0 * (n as f32 + 0.5) / pipes as f32 - 1.0) * (0.55 + 0.45 * pipes as f32 / PIPES as f32);
-            let ray = (dir * a.cos() + side * a.sin()).normalize();
-            let half = FAN / pipes as f32 * 1.25;
-            // il più vicino nello spicchio: si guarda l'angolo in piano, e in alto e in basso con più larghezza
-            let near = (self.foes().into_iter())
-                .filter_map(|f| {
-                    let d = f.at - at;
-                    let l = d.length();
-                    let x = d.normalize_or(ray);
-                    let off = flat(x).normalize_or(ray).dot(flat(ray).normalize_or(ray)).clamp(-1.0, 1.0).acos();
-                    let high = (x.y - ray.y).abs();
-                    (l < BLOW && off < half + f.r * 0.5 / l.max(0.6) && high < 0.22 + f.r / l.max(0.6)).then_some((l, f))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            let ray = near.map_or(ray, |(_, f)| (f.at - at).normalize_or(ray));
-            let (t, target, n, m) = self.raycast(at, ray, BLOW * 1.4);
-            let hit = at + ray * t;
-            out.ev.push(Ev::Tracer { player: i, to: hit, heavy: true, hit: near.is_some() });
-            if target == Target::Nothing {
-                self.graze(at, hit, out);
-                continue;
-            }
-            // da lontano il soffio si è già aperto
-            let k = (1.25 - t / BLOW).clamp(0.25, 1.0);
-            let shot = Shot { power: PIPE_SHOT.power * k, force: PIPE_SHOT.force * k, ..PIPE_SHOT };
-            self.land(target, hit, ray, n, m, &shot, out);
-            let (end, _) = self.through(target, hit, ray, &shot, 2, out);
-            self.graze(at, if end.distance(at) < BLOW { end } else { at + ray * BLOW }, out);
-        }
-        // chi era in faccia e non è caduto vola indietro
-        for f in self.foes() {
-            let d = f.at - at;
-            let l = d.length();
-            if l < 7.0 && d.normalize_or(dir).dot(dir) > FAN.cos() && matches!(f.who, Who::Flayed(_) | Who::Flea(_)) {
-                self.fling(f, flat(d).normalize_or(dir) * (9.0 - l) + Vec3::Y * 2.6, out);
-            }
-        }
-        // e spinge anche chi la tiene
-        let p = &mut self.players[i];
-        p.vel -= flat(dir) * 0.45 * pipes as f32;
-    }
-
     // ------------------------------------------------------------------ betoniera
 
-    fn lob(&mut self, at: Vec3, dir: Vec3, out: &mut Out) {
+    /// Una goccia dello spruzzo.
+    fn pour(&mut self, at: Vec3, dir: Vec3, out: &mut Out) {
         self.ids += 1;
-        let body = Body::new(self.ids, blob().clone(), aim_pose(at, dir));
-        self.yard.lobs.push(Lob { vel: dir * LOB.0 + Vec3::Y * 1.6, body });
-        out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.9));
-        out.ev.push(Ev::Sound(Snd::Thud, at, 0.9));
+        let r = &mut self.rng;
+        let d = (dir + vec3(r.s(), r.s(), r.s()) * 0.035).normalize_or(dir);
+        let vel = d * LOB.0 * (1.0 + 0.06 * r.s()) + Vec3::Y * 1.2;
+        let body = Body::new(self.ids, blob().clone(), aim_pose(at, d));
+        self.yard.lobs.push(Lob { vel, body });
+        out.ev.push(Ev::Rack(Sign::Pour { at, dir: d }));
+        if self.tick % 9 < 3 {
+            out.ev.push(Ev::Sound(Snd::Whoosh, at, 0.4));
+        }
     }
     fn run_lobs(&mut self, out: &mut Out) {
         for mut l in std::mem::take(&mut self.yard.lobs) {
@@ -596,219 +494,105 @@ impl World {
             l.vel.y -= LOB.1 * DT;
             let (o, d) = (l.body.pose.translation, l.vel.normalize_or(Vec3::NEG_Y));
             let far = l.vel.length() * DT;
-            let (t, target, ..) = self.look(o, d, far + 0.15);
+            let (t, target, ..) = self.look(o, d, far + 0.1);
             if target == Target::Nothing && o.y > -60.0 {
-                let turn = Quat::from_axis_angle(d.cross(Vec3::Y).normalize_or(Vec3::X), -9.0 * DT);
-                l.body.pose = Pose::from_parts(o + d * far, turn * l.body.pose.rotation);
+                l.body.pose = aim_pose(o + d * far, d);
                 self.yard.lobs.push(l);
                 continue;
             }
             self.splat(o + d * t, out);
         }
     }
+    /// Malta addosso a qualcuno: `by` è quante gocce. Chi è già duro non ne prende altra.
+    fn smear(&mut self, f: &Foe, by: f32) {
+        let each = match f.who {
+            Who::Flayed(k) if self.pack[k].still <= 0.0 => 0.16,
+            Who::Flea(k) if self.fleas[k].still <= 0.0 => 0.50,
+            Who::Hoarder(k) if self.hoard[k].still <= 0.0 => 0.035,
+            Who::Otre(_) | Who::Kite(_) => 0.14,
+            _ => return,
+        };
+        let c = self.yard.coats.entry(f.id).or_default();
+        c.much += each * by;
+        c.dry = 0.0;
+    }
     fn splat(&mut self, at: Vec3, out: &mut Out) {
-        let eye = at + Vec3::Y * 0.4;
-        let who = self.foes().into_iter().filter(|f| f.at.distance(at) < SPLAT + f.r);
-        let who: Vec<u32> = who.filter(|f| f.at.distance(at) < 1.2 || self.open_sight(eye, f.at)).map(|f| f.id).collect();
-        who.iter().for_each(|id| self.touch(*id));
-        out.ev.push(Ev::Rack(Sign::Splat { at }));
-        out.ev.push(Ev::Sound(Snd::Splat, at, 1.0));
-        // la malta si porta via lo sporco che copre
-        let got = self.scour(at, SPLAT * 0.8, Vec3::Y, 2.0, |c| 0.9 - 0.25 * c.distance(at), out);
-        self.reward(got.shut);
-        self.yard.splats.push(Splat { at, t: 0.0, who });
+        for f in self.foes() {
+            if f.at.distance(at) < 0.7 + f.r {
+                self.touch(f.id);
+                self.smear(&f, 1.0);
+            }
+        }
+        // quel che cade a terra ci resta: dove ce n'è già, torna fresca
+        let foot = self.soil.on(at);
+        let low = at.y - foot.y < 1.3;
+        let old = self.yard.splats.iter_mut().find(|s| s.at.distance(foot) < SPLAT * 0.8);
+        let fresh = low && old.is_none();
+        if let Some(s) = old.filter(|_| low) {
+            s.t = 0.0;
+        }
+        if fresh {
+            if self.yard.splats.len() >= POOLS {
+                self.yard.splats.remove(0);
+            }
+            self.yard.splats.push(Splat { at: foot, t: 0.0 });
+            // la malta si porta via lo sporco che copre
+            let got = self.scour(foot, SPLAT, Vec3::Y, 1.5, |c| 0.9 - 0.4 * c.distance(foot), out);
+            self.reward(got.shut);
+        }
+        out.ev.push(Ev::Rack(Sign::Splat { at: if fresh { foot } else { at }, fresh }));
+        if self.tick % 8 < 3 {
+            out.ev.push(Ev::Sound(Snd::Splat, at, 0.5));
+        }
     }
     fn run_splats(&mut self, out: &mut Out) {
-        for mut s in std::mem::take(&mut self.yard.splats) {
-            s.t += DT;
-            for id in &s.who {
-                let Some(f) = self.foe(*id) else { continue };
-                // finché è molle impasta le zampe
-                match f.who {
-                    Who::Flayed(k) => {
-                        let f = &mut self.pack[k];
-                        (f.numb, f.vel) = (1.0, f.vel * 0.86);
-                    }
-                    Who::Flea(k) => self.fleas[k].vel *= 0.86,
-                    Who::Hoarder(k) => self.hoard[k].vel *= 0.9,
-                    Who::Kite(k) => self.kites[k].vel = self.kites[k].vel * 0.95 - Vec3::Y * 0.15,
-                    Who::Otre(k) => self.otri[k].vel = self.otri[k].vel * 0.95 - Vec3::Y * 0.2,
-                    Who::Wheel(k) => self.wheels[k].speed *= 0.985,
-                    Who::Soldier(_) => {}
-                }
-            }
-            if s.t < SET {
-                self.yard.splats.push(s);
-                continue;
-            }
-            out.ev.push(Ev::Rack(Sign::Set { at: s.at }));
-            out.ev.push(Ev::Sound(Snd::Crack, s.at, 0.9));
-            for id in &s.who {
-                if let Some(f) = self.foe(*id).filter(|f| !matches!(f.who, Who::Wheel(_))) {
-                    self.salt(f, HOLD);
+        self.yard.splats.iter_mut().for_each(|s| s.t += DT);
+        self.yard.splats.retain(|s| s.t < WET);
+        const BEAT: u32 = 6;
+        if self.tick % BEAT == 0 && !self.yard.splats.is_empty() {
+            for f in self.foes() {
+                let wet = |s: &Splat| flat(f.at - s.at).length() < SPLAT + f.r * 0.5 && (f.at.y - s.at.y).abs() < 1.2 + f.r;
+                if self.yard.splats.iter().any(wet) {
+                    self.smear(&f, WADE * BEAT as f32 * DT);
                 }
             }
         }
+        let mut coats = std::mem::take(&mut self.yard.coats);
+        coats.retain(|id, c| {
+            let Some(f) = self.foe(*id) else { return false };
+            c.dry += DT;
+            if c.dry > 1.5 {
+                c.much -= 0.3 * DT;
+            }
+            if c.much >= 1.0 {
+                out.ev.push(Ev::Rack(Sign::Set { at: f.at }));
+                out.ev.push(Ev::Sound(Snd::Crack, f.at, 0.5));
+                self.salt(f, HOLD);
+                return false;
+            }
+            // finché è molle impasta le zampe
+            let k = 1.0 - 0.16 * (0.3 + c.much);
+            match f.who {
+                Who::Flayed(n) => self.pack[n].vel *= k,
+                Who::Flea(n) => self.fleas[n].vel *= k,
+                Who::Hoarder(n) => self.hoard[n].vel *= k,
+                Who::Kite(n) => self.kites[n].vel = self.kites[n].vel * 0.95 - Vec3::Y * 0.15,
+                Who::Otre(n) => self.otri[n].vel = self.otri[n].vel * 0.95 - Vec3::Y * 0.2,
+                _ => {}
+            }
+            c.much > 0.0
+        });
+        self.yard.coats = coats;
     }
 
-    // ---------------------------------------------------------------- lanciatravi
+    // ------------------------------------------------------------------ martello
 
-    fn shoot_girder(&mut self, at: Vec3, dir: Vec3, out: &mut Out) {
-        self.ids += 1;
-        let body = Body::new(self.ids, girder().clone(), aim_pose(at, dir));
-        self.yard.girders.push(Girder { dir, left: FAR, hit: vec![], carry: None, hung: None, stuck: None, body });
-        out.ev.push(Ev::Rack(Sign::Launch { at, dir }));
-        out.ev.push(Ev::Sound(Snd::Slug, at, 1.4));
-        out.ev.push(Ev::Sound(Snd::Metal, at, 1.0));
-    }
-    fn run_girders(&mut self, out: &mut Out) {
-        for mut g in std::mem::take(&mut self.yard.girders) {
-            g.body.prev = g.body.pose;
-            if let Some(t) = &mut g.stuck {
-                *t += DT;
-                let t = *t;
-                self.hang(&mut g, t);
-                if t < STAY {
-                    self.yard.girders.push(g);
-                } else {
-                    let (pose, dir) = (g.body.pose, g.dir);
-                    self.spawn_chunk(g.body.grid, pose, -dir * 0.6, Vec3::ZERO, 1);
-                }
-                continue;
-            }
-            self.fly_girder(&mut g, out);
-            if g.stuck.is_some() || g.left > 0.0 {
-                self.yard.girders.push(g);
-            }
-        }
-    }
-    fn fly_girder(&mut self, g: &mut Girder, out: &mut Out) {
-        let dir = g.dir;
-        let mut o = g.body.pose.translation;
-        let mut step = (RUN * DT).min(g.left);
-        g.left -= step;
-        // in un passo può passarne più d'uno
-        for _ in 0..8 {
-            let (t, target, n, m) = self.raycast(o, dir, step);
-            let at = o + dir * t;
-            let id = match target {
-                Target::Nothing => {
-                    o = at;
-                    break;
-                }
-                Target::Flayed(k, _) => self.pack[k].id,
-                Target::Flea(k, _) => self.fleas[k].id,
-                Target::Otre(k) => self.otri[k].id,
-                Target::Kite(k, _) => self.kites[k].id,
-                Target::Wheel(k, _) => self.wheels[k].id,
-                Target::Hoarder(k, _) => self.hoard[k].id,
-                Target::Chunk(k) => self.chunks[k].body.id,
-                Target::Portal(_) | Target::Throat(..) | Target::Prop(_) | Target::Ground => {
-                    self.land(target, at, dir, n, m, &GIRDER, out);
-                    self.embed(g, at, out);
-                    return;
-                }
-            };
-            if !g.hit.contains(&id) {
-                g.hit.push(id);
-                self.pierce(g, id, target, at, n, m, out);
-            }
-            let on = t + 0.35;
-            o += dir * on.min(step);
-            step -= on;
-            if step <= 0.0 {
-                break;
-            }
-        }
-        g.body.pose = aim_pose(o, dir);
-        // il medio infilzato viaggia con la punta
-        if let Some(f) = g.carry.and_then(|id| self.foe(id)) {
-            if let Who::Flayed(k) = f.who {
-                let to = o + dir * 0.2;
-                let d = to - self.pack[k].center();
-                let f = &mut self.pack[k];
-                f.pos += flat(d);
-                f.y += d.y;
-                f.lift(Vec3::ZERO);
-            }
-        }
-    }
-    /// La trave attraversa qualcuno.
-    #[allow(clippy::too_many_arguments)]
-    fn pierce(&mut self, g: &mut Girder, id: u32, target: Target, at: Vec3, n: Vec3, m: u8, out: &mut Out) {
-        let dir = g.dir;
-        match target {
-            Target::Flayed(k, _) if g.carry.is_none() && self.pack[k].still <= 0.0 => {
-                self.touch(id);
-                out.ev.push(Ev::Impact { at, n, dir, m, force: GIRDER.force, foe: true });
-                out.ev.push(Ev::Cut(at));
-                g.carry = Some(id);
-            }
-            Target::Hoarder(k, _) => {
-                self.land(target, at, dir, n, m, &GIRDER, out);
-                // la trave gli passa dentro: sotto la corazza fa male lo stesso
-                let h = &mut self.hoard[k];
-                h.smite(0.22, dir, 4.0, &mut self.rng, out);
-                let (c, r) = (h.center(), 1.3);
-                let (pos, flat_dir) = (h.pos, flat(dir).normalize_or(Vec3::X));
-                let wall = self.barrier(c, flat_dir, DRAG.0 + r).filter(|b| b.2.y < 0.6);
-                let go = wall.map_or(0.8, |b| (b.0 - r).max(0.0));
-                let left = if wall.is_some() { NAILED } else { 1.4 };
-                self.yard.nails.push(Nail { id, to: pos + flat_dir * go, left, slam: wall.is_some() });
-            }
-            _ => self.land(target, at, dir, n, m, &GIRDER, out),
-        }
-    }
-    /// Si pianta: chi si era portata dietro muore lì, e ci resta appeso.
-    fn embed(&mut self, g: &mut Girder, at: Vec3, out: &mut Out) {
-        let deep = at + g.dir * 0.45;
-        g.body.pose = aim_pose(deep, g.dir);
-        g.stuck = Some(0.0);
-        out.ev.push(Ev::Rack(Sign::Nail { at, dir: g.dir }));
-        out.ev.push(Ev::Sound(Snd::Metal, at, 1.3));
-        out.ev.push(Ev::Thud(at, 6.0));
-        if let Some(f) = g.carry.and_then(|id| self.foe(id)) {
-            self.hurt_foe(f, 3.0, g.dir, 1.0, out);
-        }
-    }
-    /// Il corpo del medio, diventato un pezzo sciolto, resta infilzato finché la trave è lì.
-    fn hang(&mut self, g: &mut Girder, t: f32) {
-        if g.carry.is_none() {
-            return;
-        }
-        let tip = g.body.pose.translation - g.dir * 0.8;
-        if g.hung.is_none() && t < 0.3 {
-            let near = |c: &&super::Chunk| c.age < 0.5 && matter::of(c.main).kind == Break::Pulp;
-            let near = self.chunks.iter().filter(near).filter(|c| c.body.pose.translation.distance(tip) < 1.5);
-            g.hung = near.max_by_key(|c| c.body.grid.count).map(|c| c.body.id);
-        }
-        if let Some(k) = g.hung.and_then(|id| self.chunk(id)) {
-            let pull = (tip - self.phys.bodies[self.chunks[k].rb].center_of_mass()) * 9.0;
-            let b = &mut self.phys.bodies[self.chunks[k].rb];
-            b.set_linvel(pull.clamp_length_max(6.0), true);
-            let spin = b.angvel() * 0.9;
-            b.set_angvel(spin, true);
-        }
-    }
-    /// I grossi inchiodati: prima trascinati al muro, poi fermi.
-    fn run_nails(&mut self, out: &mut Out) {
+    /// I grossi inchiodati dalla punta restano dove sono.
+    fn run_nails(&mut self) {
         for mut n in std::mem::take(&mut self.yard.nails) {
             let Some(f) = self.foe(n.id) else { continue };
             let Who::Hoarder(k) = f.who else { continue };
-            let h = &mut self.hoard[k];
-            let d = flat(n.to - h.pos);
-            h.vel = Vec3::ZERO;
-            h.pos += d.clamp_length_max(DRAG.1 * DT);
-            if d.length() > 0.3 {
-                self.yard.nails.push(n);
-                continue;
-            }
-            if std::mem::take(&mut n.slam) {
-                let at = f.at;
-                out.ev.push(Ev::Thud(at, 9.0));
-                out.ev.push(Ev::Sound(Snd::Metal, at, 1.2));
-                self.hurt_foe(f, 0.5, Vec3::Y, 4.0, out);
-            }
+            (self.hoard[k].vel, self.hoard[k].pos) = (Vec3::ZERO, n.to);
             n.left -= DT;
             if n.left > 0.0 {
                 self.yard.nails.push(n);
@@ -1279,7 +1063,7 @@ impl World {
             Target::Hoarder(k, hit) => {
                 let (id, to) = (self.hoard[k].id, self.hoard[k].pos);
                 if !self.yard.nails.iter().any(|n| n.id == id) {
-                    self.yard.nails.push(Nail { id, to, left: 0.25, slam: false });
+                    self.yard.nails.push(Nail { id, to, left: 0.25 });
                 }
                 // ogni tre colpi salta una lastra: quella sotto la punta, o la più vicina
                 let h = &self.hoard[k];
@@ -1294,15 +1078,34 @@ impl World {
             }
             _ => {}
         }
-        // le vibrazioni scrollano via lo sporco attorno, e fanno saltare le pulci
-        if blows % 3 == 0 {
+        // la scossa: scrolla via lo sporco e leva la terra da sotto le zampe a chi sta attorno, sempre più lontano
+        if blows % SHAKE.0 == 0 {
             let foot = self.soil.on(at);
-            let got = self.scour(foot, 2.6, Vec3::Y, 3.5, |c| 0.75 - 0.16 * c.distance(foot), out);
+            let r = SHAKE.1 + (SHAKE.2 - SHAKE.1) * (deep / SHAKE.3).min(1.0);
+            out.ev.push(Ev::Rack(Sign::Quake { at: foot, r }));
+            out.ev.push(Ev::Thud(foot, 5.0));
+            let got = self.scour(foot, r * 0.8, Vec3::Y, 3.5, |c| 0.9 - 0.6 * c.distance(foot) / r, out);
             self.reward(got.shut);
-            for f in &mut self.fleas {
-                let v = f.pos - foot;
-                if v.length() < 2.4 && f.alive && !f.airborne() && !f.held() && f.still <= 0.0 {
-                    f.toss(flat(v).normalize_or(Vec3::X) * 3.0 + Vec3::Y * 3.2, &mut self.rng);
+            for f in self.foes() {
+                let v = f.at - foot;
+                let l = flat(v).length();
+                if l > r + f.r || v.y.abs() > 2.2 {
+                    continue;
+                }
+                let away = flat(v).normalize_or(Vec3::X);
+                let k = 1.0 - 0.5 * l / r;
+                match f.who {
+                    Who::Flayed(n) if self.pack[n].still > 0.0 => self.hurt_foe(f, 0.6, Vec3::Y, 4.0, out),
+                    Who::Flea(n) if self.fleas[n].still > 0.0 => self.hurt_foe(f, 0.6, Vec3::Y, 4.0, out),
+                    Who::Flayed(_) => {
+                        let id = f.id;
+                        self.hurt_foe(f, 0.10 + 0.10 * k, Vec3::Y, 1.5, out);
+                        if let Some(f) = self.foe(id) {
+                            self.fling(f, away * 3.5 * k + Vec3::Y * (2.8 + 1.8 * k), out);
+                        }
+                    }
+                    Who::Flea(_) => self.hurt_foe(f, 0.5, away + Vec3::Y, 3.0, out),
+                    _ => {}
                 }
             }
         }
@@ -1376,6 +1179,26 @@ impl World {
             let shot = if big { Shot { power: 7.0, force: 9.0, radius: 0.30, ..FIST } } else { FIST };
             self.land(target, at, to, n, m, &shot, out);
         }
+        // il metallo fuso tira dritto: chi sta dietro se lo prende addosso
+        if target != Target::Nothing {
+            let (wide, hot) = if big { (3.6, 0.42) } else { (2.6, 0.20) };
+            let me = near.as_ref().map(|f| f.id);
+            let mut behind: Vec<Foe> = (self.foes().into_iter())
+                .filter(|f| {
+                    let v = f.at - at;
+                    Some(f.id) != me && v.length() < wide + f.r && v.normalize_or(to).dot(to) > 0.25
+                })
+                .collect();
+            behind.sort_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
+            for f in behind.into_iter().take(if big { 7 } else { 4 }) {
+                let id = f.id;
+                out.ev.push(Ev::Rack(Sign::Spatter { at, to: f.at }));
+                self.hurt_foe(f, hot, to, 2.0, out);
+                if let Some(f) = self.foe(id) {
+                    self.ignite(f, out);
+                }
+            }
+        }
         if let Some(f) = near.and_then(|f| self.foe(f.id)) {
             let v = flat(to).normalize_or(d) * if big { 7.0 } else { 3.0 } + Vec3::Y * if big { 5.5 } else { 0.0 };
             if big || !matches!(f.who, Who::Flea(_)) {
@@ -1407,8 +1230,7 @@ impl World {
         self.run_thrown(out);
         self.run_lobs(out);
         self.run_splats(out);
-        self.run_girders(out);
-        self.run_nails(out);
+        self.run_nails();
         self.run_holes(out);
     }
 }

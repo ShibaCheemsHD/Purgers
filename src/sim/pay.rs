@@ -246,7 +246,7 @@ fn la_paga_si_salva_e_si_spende() {
     assert!(!l.take(Mod::Bore) && l == was);
     l.war = Some(War::new(2, 77, None));
     l.stale = Some(Finale::Belfry);
-    l.load = [Arm::Ballista, Arm::Grasp, Arm::Founder];
+    l.load = [Arm::Mixer, Arm::Grasp, Arm::Founder];
     assert_eq!(Ledger::load(&l.save()), l);
     // rimontarla o toglierla non costa
     assert!(l.take(Mod::Teeth) && l.bank == was.bank && !l.mods.has(Mod::Teeth));

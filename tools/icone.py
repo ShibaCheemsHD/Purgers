@@ -49,15 +49,6 @@ def scraper():
 
 
 # ---- le nove armi nuove, come sono modellate in src/view/arsenal.rs
-def organ():
-    """Canne d'organo: le canne una sopra l'altra, sempre più corte, e il mantice sotto."""
-    o = fill("M6 22H26V74H6Z") + line("M14 74L8 92", 9)
-    for k, (y, x) in enumerate(((20, 97), (34, 86), (48, 75), (62, 64))):
-        o += fill(f"M26 {y}H{x}V{y + 11}H26Z", INK, 1.3) + fill(f"M34 {y + 3}L44 {y + 5.5}L34 {y + 8}Z", GAP)
-    o += fill("M26 77H60V95H26Z", INK, 1.5) + line("M28 83H58M28 89H58", 2.2, GAP)
-    return turn(o + line("M16 30V66", 2.6, GAP), -14)
-
-
 def mixer():
     """Betoniera: il tamburo inclinato, con la bocca in avanti."""
     o = line("M12 56H40", 11) + line("M16 62L8 86", 9) + line("M44 70V90", 7) + fill("M14 48L8 30H34L28 48Z", INK, 1.4)
@@ -65,16 +56,6 @@ def mixer():
     drum += line("M60 23V77M72 23V77", 2.6, GAP, cap="butt") + line("M86 33V67", 2.4, GAP, cap="butt")
     drum += cut(44, 64, 56, 36, 3) + line("M63 64L69 36", 2.4, GAP)
     return turn(o + drum, -14)
-
-
-def ballista():
-    """Lanciatravi: la trave, le due ali tese, l'argano."""
-    wing = "".join(fill(f"M{62 - 4 * k} {38 - 7.5 * k}Q{40 - 5 * k} {34 - 8 * k} {22 - 2 * k} {24 - 5 * k}Q{38 - 5 * k} {24 - 8 * k} {64 - 4 * k} {30 - 7.5 * k}Z", INK, 1.2) for k in range(4))
-    wing += line("M70 44Q66 20 46 2", 5.5, INK, 1.2)
-    down = f'<g transform="translate(0 100) scale(1 -1)">{wing}</g>'
-    o = wing + down + fill("M4 44H80V56H4Z", INK, 2.2) + fill("M80 41L100 50L80 59Z", INK, 1.2)
-    o += line("M30 45V55M36 45V55M72 45V55", 2.4, GAP, cap="butt") + dot(14, 50, 10, INK, 1.6) + dot(14, 50, 3.6, GAP)
-    return turn(o, -32)
 
 
 def seraph():
@@ -353,7 +334,7 @@ def flame():
 CARVED = [
     crate, drop, boiler, punch, scraper, womb, ossuary, crypt, lift, site, me, flayed, flea, hoarder, portal, spare,
     wing, check, lambda: mouse(True), lambda: mouse(False), clock, beast, charge, bell, shield, eye, medal, horde, tower,
-    horn, moon, flame, organ, mixer, ballista, seraph, storm, grasp, eclipse, jack, founder,
+    horn, moon, flame, mixer, seraph, storm, grasp, eclipse, jack, founder,
 ]
 
 

@@ -2923,7 +2923,11 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let home = (-d.x).atan2(-d.z);
             let (k, t) = (f.saturating_sub(300) / ARMED, f.saturating_sub(300) % ARMED);
             let list = armed();
-            let gun = list[(k as usize).min(list.len() - 1)];
+            let mut gun = list[(k as usize).min(list.len() - 1)];
+            // chi la malta ha bloccato si spacca con qualunque cosa
+            if gun == Arm::Mixer && t > 225 {
+                gun = Arm::Boiler;
+            }
             (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
             l.arm = gun;
@@ -2940,11 +2944,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let me = v.sim.players[0].pos;
             let close = matches!(gun, Arm::Jack | Arm::Founder | Arm::Seraph);
             // chi pesa arriva solo dove serve: davanti alla trave e sotto il Martello
-            if t == 2 && matches!(gun, Arm::Ballista | Arm::Jack) || t == 200 && gun == Arm::Jack && v.sim.hoard.iter().all(|h| !h.alive) {
-                let q = v.sim.soil.on(me + d * if gun == Arm::Jack { 4.2 } else { 13.0 });
+            if t == 180 && gun == Arm::Jack {
+                (v.sim.pack, v.sim.fleas) = (vec![], vec![]);
+                let q = v.sim.soil.on(me + d * 4.2);
                 v.sim.spawn_hoarder(q, home + std::f32::consts::PI, Mode::Dummy);
             }
-            let waves: &[u32] = if gun == Arm::Jack { &[] } else { &[2, 160] };
+            let waves: &[u32] = if gun == Arm::Jack { &[2] } else { &[2, 160] };
             if waves.contains(&t) {
                 for n in 0..if close { 12 } else { 18 } {
                     let x = ((n as f32 * 0.618).fract() - 0.5) * if close { 7.0 } else { 11.0 };
@@ -2971,9 +2976,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let pulse = |every: u32, on: u32| busy && t % every < on;
             let mut quick = 0.12;
             match gun {
-                Arm::Organ => c.fire = busy && gap < 9.0 && v.sim.players[0].kit.rack.mag[0] == 8,
-                Arm::Mixer => c.fire = pulse(45, 3) && t < 150 || t > 190 && pulse(45, 3),
-                Arm::Ballista => c.fire = pulse(30, 3),
+                Arm::Mixer => {
+                    // spruzza la folla da una parte all'altra, poi spacca chi si è indurito
+                    c.fire = t > 30 && t % 120 < 95;
+                    let a = t as f32 * 0.055;
+                    (yaw, pitch, quick) = (home + 0.38 * a.sin(), -0.10 + 0.05 * (a * 2.3).sin(), 0.25);
+                }
                 Arm::Seraph => {
                     c.fire = busy && gap < 9.5;
                     c.reload = t == 200;
@@ -2991,6 +2999,12 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
                         (yaw, pitch, quick) = (home + 0.75 * a.sin(), -0.10 + 0.22 * (a * 1.6).cos(), 0.20);
                     }
                 }
+                Arm::Jack if t < 180 => {
+                    // piantato a terra, in mezzo a loro
+                    (pitch, quick) = (-0.95, 0.2);
+                    c.fire = t > 40 && t < 168;
+                }
+                Arm::Boiler => c.fire = near.is_some(),
                 Arm::Jack => {
                     c.mv = vec2(0.0, if gap > 2.3 { 1.0 } else { 0.0 });
                     c.fire = busy && gap < 3.0;

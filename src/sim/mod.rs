@@ -448,9 +448,7 @@ pub enum Arm {
     /// Corpo a corpo: il Raschiatoio.
     Scraper,
     // le nove nuove: vedi `rack.rs`. Primarie:
-    Organ,
     Mixer,
-    Ballista,
     // secondarie
     Seraph,
     Storm,

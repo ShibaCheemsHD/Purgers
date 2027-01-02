@@ -48,9 +48,7 @@ pub enum Icon {
     Moon,
     Flame,
     // le armi nuove
-    Organ,
     Mixer,
-    Ballista,
     Seraph,
     Storm,
     Grasp,
