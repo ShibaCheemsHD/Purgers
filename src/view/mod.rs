@@ -869,6 +869,11 @@ fn camera(
         look.dove = (launch::chase(at, d), 1.0);
         // verso terra il mondo si allarga
         look.fov_kick = look.fov_kick.max(0.10 + 0.25 * motion::span(-d.y, 0.4, 0.95));
+    } else if flow.scope && flow.stage == Stage::Depot {
+        // dove schiantarsi si sceglie dall'alto: si vedono sé stessi, il cerchio e la zona attorno
+        let to = eye - Vec3::Y * 1.3;
+        let from = to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 7.6, 5.2);
+        look.dove = (Transform::from_translation(from).looking_at(to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 0.0, -1.2), Vec3::Y), (look.dove.1 + dt / 0.55).min(1.0));
     } else if look.dove.1 > 0.0 {
         look.dove.1 = (look.dove.1 - dt / 1.15).max(0.0);
         look.dove.0.translation.y = look.dove.0.translation.y.max(view.sim.soil.at(look.dove.0.translation) + 0.6);

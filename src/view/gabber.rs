@@ -472,6 +472,52 @@ pub fn wings(c: &Dance) -> (f32, f32) {
     (0.90 - 0.42 * c.hard + 0.10 * hit, 0.20 - (0.25 + 0.45 * c.hard) * hit)
 }
 
+/// Le sei ali mentre si balla, a una a una. `x` = da che parte sta: 1 a destra, -1 a sinistra.
+/// Le grandi: quanto vanno avanti, quanto su, quanto la punta è ripiegata. Le alte e le basse: quanto in avanti, quanto in fuori.
+#[derive(Clone, Copy, Debug)]
+pub struct Plume {
+    pub main: Vec3,
+    pub crest: Vec2,
+    pub hem: Vec2,
+}
+impl Plume {
+    fn mix(self, o: Plume, k: f32) -> Plume {
+        Plume { main: self.main.lerp(o.main, k), crest: self.crest.lerp(o.crest, k), hem: self.hem.lerp(o.hem, k) }
+    }
+}
+/// Nel picchio ogni figura ha il suo modo di battere le ali. Nel silenzio fanno come i serafini di Isaia 6, 2: due coprono
+/// la faccia, due i piedi, e con due si vola. Quando la cassa riparte si spalancano tutte insieme.
+pub fn plume(c: &Dance, x: f32) -> Plume {
+    let b = c.beat.max(0.0);
+    let n = (x < 0.0) as usize;
+    let kick = [0, 1].map(|n| snap((b - n as f32 + 1.0).rem_euclid(2.0) - 1.0));
+    // come le braccia: va avanti l'ala opposta alla gamba che calcia
+    let pump = kick[1 - n];
+    let side = (kick[0] - kick[1]) * x;
+    // un'onda ogni due battiti: due ali di ferro non sbattono intere a ogni colpo
+    let wave = 0.5 + 0.5 * (b * PI).cos();
+    let quick = (b * TAU * 2.0).cos();
+    let on = |m: Move| match m {
+        // pugni d'ala, uno per parte
+        Move::Kick => Plume { main: vec3(-0.50 + 0.85 * pump, -0.25 + 1.05 * pump, 0.75 * (1.0 - pump)), crest: vec2(-0.10 - 0.35 * pump, 0.35 + 0.45 * (1.0 - pump)), hem: vec2(0.10 - 0.45 * pump, 0.25 + 0.50 * pump) },
+        // pale larghe che tagliano l'aria
+        Move::Spin => Plume { main: vec3(-0.12, 0.22 + 0.16 * wave, 0.0), crest: vec2(0.25, 1.05), hem: vec2(-0.35, 0.95) },
+        // falciano tutte dalla stessa parte: una in cielo, l'altra a terra
+        Move::Side => Plume { main: vec3(0.05 - 0.30 * side, 0.32 + 0.80 * side, 0.28 - 0.28 * side), crest: vec2(-0.10, 0.55 + 0.50 * side), hem: vec2(-0.10, 0.50 - 0.40 * side) },
+        // si chiudono davanti come un mantello e si strappano aperte
+        Move::Cross => Plume { main: vec3(1.05 - 1.50 * wave, 0.02 + 0.35 * wave, 0.55 * (1.0 - wave)), crest: vec2(-0.45 + 0.50 * wave, 0.20 + 0.70 * wave), hem: vec2(0.30 - 0.50 * wave, 0.15 + 0.65 * wave) },
+        // su tutte, poi giù col piede
+        Move::Stomp => Plume { main: vec3(-0.05, 1.25 - 1.55 * wave, 0.25 * wave), crest: vec2(-0.25 * wave, 0.15 + 0.90 * wave), hem: vec2(-0.25, 0.25 + 0.75 * (1.0 - wave)) },
+        // un tremito fitto, due volte a battito
+        Move::Double => Plume { main: vec3(-0.15, 0.55 + 0.20 * quick, 0.35 - 0.25 * quick), crest: vec2(-0.15, 0.60 - 0.22 * quick), hem: vec2(-0.10, 0.45 + 0.22 * quick) },
+    };
+    let into = span(b - (b / 8.0).round() * 8.0, -0.5, 0.5);
+    let hard = on(figure(b - 0.5)).mix(on(figure(b + 0.5)), into);
+    let slow = (b * TAU / 8.0).sin();
+    let veil = Plume { main: vec3(0.10, 0.62 + 0.14 * slow, 0.10 - 0.08 * slow), crest: vec2(-0.95, -0.30), hem: vec2(0.42, -0.04) };
+    veil.mix(hard, span(c.hard, 0.15, 0.75))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,6 +567,25 @@ mod tests {
             let hard = (m..m + 1).map(|k| g.force(k as f32)).sum::<f32>();
             println!("{:>4} s  fuori di {:+.3} s  forza {:.2}  picchia {:.2}", c * 10, z.to_angle() / TAU * t as f32, z.length(), hard);
         }
+    }
+    /// Le ali non scattano mai: fra due fotogrammi girano di poco, anche nel cambio di figura.
+    #[test]
+    fn le_ali_non_scattano() {
+        let dt = 190.0 / 60.0 / 120.0;
+        let (mut last, mut worst) = ([None::<Plume>; 2], (0.0f32, 0.0f32));
+        for k in 0..(128.0 / dt) as usize {
+            let beat = k as f32 * dt;
+            for n in 0..2 {
+                let p = plume(&Dance { beat, hard: 1.0, on: 1.0 }, 1.0 - 2.0 * n as f32);
+                if let Some(l) = last[n] {
+                    let d = (p.main - l.main).abs().max_element().max((p.crest - l.crest).abs().max_element()).max((p.hem - l.hem).abs().max_element());
+                    if d > worst.0 { worst = (d, beat) }
+                }
+                last[n] = Some(p);
+            }
+        }
+        println!("scatto più largo {:.3} rad a {:.2}", worst.0, worst.1);
+        assert!(worst.0 < 0.22, "{worst:?}");
     }
     /// Nessun osso stirato, nessun piede sotto terra, nessuno strappo tra un fotogramma e l'altro.
     #[test]

@@ -177,7 +177,7 @@ pub fn scope(
                 *open > 0.5
             }
             Part::Column => {
-                *at = Transform::from_translation(inked(here).with_y(4.0)).with_scale(vec3(0.42, 8.0, 0.42));
+                *at = Transform::from_translation(inked(here).with_y(1.1)).with_scale(vec3(0.50, 2.2, 0.50));
                 if let Some(mut b) = glow.and_then(|g| beams.get_mut(&g.0)) {
                     b.color = if no { vec4(1.0, 0.08, 0.02, 0.0) * 0.40 } else { vec4(1.0, 0.62, 0.20, 0.0) * 0.26 };
                 }
@@ -349,7 +349,7 @@ pub fn show(
     for x in [-0.27f32, 0.27] {
         let tail = at - d * 0.85 + side * x;
         let v = -d * (9.0 + 6.0 * cloud.r()) + cloud.s();
-        cloud.fire(tail, v, 0.75 * hot, 0.26, rgb(0xffb040, 3.4));
+        cloud.fire(tail, v, 0.62 * hot, 0.22, rgb(0xffb040, 3.4));
         let v = -d * 2.0 + cloud.s() * 0.6;
         cloud.smoke(tail - d * 0.8, v, 1.5 * hot, 1.5, vec4(0.80, 0.74, 0.64, 0.45));
     }
@@ -372,7 +372,7 @@ pub fn watch(t: f32, me: Vec3) -> Transform {
 /// Dietro alla Colombina in zona: si vede chi è appeso e, davanti, dove si finisce.
 pub fn chase(at: Vec3, d: Vec3) -> Transform {
     let flat = d.with_y(0.0).normalize_or(Vec3::NEG_Z);
-    let from = at - d * 7.2 + Vec3::Y * 2.4 + flat.cross(Vec3::Y) * 1.1;
+    let from = at - d * 4.9 + Vec3::Y * 1.9 + flat.cross(Vec3::Y) * 0.9;
     Transform::from_translation(from).looking_at(at + d * 16.0, flat.lerp(Vec3::Y, 0.5))
 }
 

@@ -568,6 +568,22 @@ pub fn animate(
                 Quat::from_rotation_z(-side * ((1.0 - spread.min(1.0)) * 1.50 + pose.tip * 0.75))
             }
         };
+        // sulla pista ogni ala balla per conto suo (`gabber::plume`)
+        if decks.on > 0.0 && matches!(l, Limb::WingL | Limb::WingR | Limb::TipL | Limb::TipR | Limb::CrestL | Limb::CrestR | Limb::HemL | Limb::HemR) {
+            let x = if matches!(l, Limb::WingL | Limb::TipL | Limb::CrestL | Limb::HemL) { -1.0 } else { 1.0 };
+            let w = super::gabber::plume(&cue.dance, x);
+            let k = decks.on * decks.on * (3.0 - 2.0 * decks.on);
+            let q = match l {
+                Limb::WingL | Limb::WingR => {
+                    t.scale *= 1.0 + 0.32 * k;
+                    Quat::from_euler(EulerRot::YXZ, x * w.main.x, 0.08, x * w.main.y)
+                }
+                Limb::TipL | Limb::TipR => Quat::from_rotation_z(-x * 1.5 * w.main.z),
+                Limb::CrestL | Limb::CrestR => Quat::from_euler(EulerRot::YXZ, -x * 0.15, w.crest.x, -x * w.crest.y),
+                _ => Quat::from_euler(EulerRot::YXZ, -x * 0.20, w.hem.x, -x * (2.95 - w.hem.y)),
+            };
+            t.rotation = t.rotation.slerp(q, k);
+        }
     }
 
     // ---- prima persona: la stessa arma con gli stessi pezzi, e le braccia (`own.rs`)
