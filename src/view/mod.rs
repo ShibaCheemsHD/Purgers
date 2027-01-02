@@ -243,9 +243,9 @@ pub fn lit() -> RenderLayers {
 /// Un materiale solo per tutto: quale sostanza è lo dicono i vertici. Il secondo è il vetro, il terzo serve a chi è
 /// diventato di sale: la stessa superficie, tutta bianca. Il quinto è la carne dei nidi: viola, così i nemici staccano. Il sesto è
 /// per il paesaggio lontano: tinte piatte. Il settimo è la pelle a due lati di ciò che è rotto (`skin::both_sides`).
-/// L'ottavo è la creatura enorme.
+/// L'ottavo è la creatura enorme. Il nono è il terreno: la pelle dei nidi coi soli conti che gli servono.
 #[derive(Resource)]
-pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>);
+pub struct Mats(pub Handle<Skin>, pub Handle<Plain>, pub Handle<Skin>, Handle<StandardMaterial>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>, pub Handle<Skin>);
 
 /// Sguardo e comandi del giocatore locale.
 #[derive(Resource)]
@@ -575,7 +575,7 @@ fn setup(
     // solo sulle cose vive e sul mondo che si rompe la superficie rientra ai colpi
     let mut live = skin.clone();
     live.extension.dents = dent::LIVE;
-    let m = Mats(skins.add(live), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()));
+    let m = Mats(skins.add(live), plain.add(veil(glass)), skins.add(skin.clone()), dull.add(StandardMaterial::default()), skins.add(skin.clone()), skins.add(skin.clone()), skins.add(skin::both_sides(&skin)), skins.add(skin.clone()), skins.add(skin.clone()));
     let cam = cmd
         .spawn((
             Cam,

@@ -111,20 +111,28 @@ pub fn plugin(app: &mut App) {
 
 /// I rami dello shader spenti per prova dalla scena `pesi`.
 #[derive(Resource, Default)]
-pub struct Trial(pub u8);
+pub struct Trial(pub u16);
+/// Solo per misurare (`crowd.rs`, `--colore-prima`): la pelle con tutti i rami, come prima del 2/1.
+pub static WHOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Compila la pelle solo coi pezzi che servono: allo stile del gioco, e al grado scelto.
 pub fn ways(opts: Res<Opts>, style: Res<Style>, trial: Res<Trial>, mats: Res<Mats>, mut skins: ResMut<Assets<Skin>>) {
     let ours = if style.0 == INKED { Ways::OURS } else { 0 };
-    let want = Ways(ours | if tier(&opts).lean { Ways::LEAN } else { 0 } | trial.0);
+    static ASKED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::args().any(|a| a == "--colore-prima"));
+    let short = !*ASKED && !WHOLE.load(Ordering::Relaxed);
+    let real = if short && crate::sim::model::real() == 2 { Ways::REAL } else { 0 };
     for h in [&mats.0, &mats.2, &mats.4, &mats.7] {
-        if skins.get(h).is_some_and(|m| m.extension.ways != want)
+        let Some(m) = skins.get(h) else { continue };
+        // la carne dei nidi si riconosce dalla sua tabella (`Surface::dim`)
+        let lair = if short && m.extension.lair() { Ways::LAIR } else { 0 };
+        let want = Ways(ours | real | lair | if tier(&opts).lean { Ways::LEAN } else { 0 } | trial.0);
+        if m.extension.ways != want
             && let Some(mut m) = skins.get_mut(h)
         {
             m.extension.ways = want;
         }
     }
-    let want = Ways(ours | Ways::LEAN | Ways::AFAR | if tier(&opts).lean { 0 } else { Ways::LONG });
+    let want = Ways(ours | real | Ways::LEAN | Ways::AFAR | if tier(&opts).lean { 0 } else { Ways::LONG });
     if skins.get(&mats.5).is_some_and(|m| m.extension.ways != want)
         && let Some(mut m) = skins.get_mut(&mats.5)
     {

@@ -27,7 +27,7 @@ enum Act {
     Nothing,
     /// Dettaglio, e risoluzione come nelle opzioni.
     Set(i32, i32),
-    Shader(u8),
+    Shader(u16),
     NoInk,
     NoSun,
     NoSpots,

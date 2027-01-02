@@ -170,7 +170,7 @@ pub fn floor(
         }
     }
     let put = |cmd: &mut Commands, m: Handle<Mesh>| {
-        let look = (MeshMaterial3d(mats.4.clone()), style::Bare, NotShadowCaster);
+        let look = (MeshMaterial3d(mats.8.clone()), style::Bare, NotShadowCaster);
         let dark = (MeshMaterial3d(mats.3.clone()), RenderLayers::layer(super::SHADES), super::within(FOG));
         [
             cmd.spawn((Floor, Mesh3d(m.clone()), look)).id(),

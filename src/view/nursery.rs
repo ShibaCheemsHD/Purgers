@@ -22,7 +22,7 @@ pub fn stand(mut cmd: Commands, cam: Single<Entity, With<Cam>>, mats: Res<Mats>,
     let dot = (Transform::from_xyz(0.0, 0.0, -2.0).with_scale(Vec3::splat(1e-5)), NoFrustumCulling, ChildOf(*cam));
     for m in &both {
         let one = (Mesh3d(m.clone()), dot.clone());
-        for skin in [&mats.0, &mats.2, &mats.4, &mats.5, &mats.6, &mats.7] {
+        for skin in [&mats.0, &mats.2, &mats.4, &mats.5, &mats.6, &mats.7, &mats.8] {
             cmd.spawn((one.clone(), MeshMaterial3d(skin.clone()), style::Bare, NotShadowCaster));
             cmd.spawn((one.clone(), MeshMaterial3d(skin.clone()), style::Bare, NotShadowCaster, within(1e6)));
         }

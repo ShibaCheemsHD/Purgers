@@ -38,23 +38,29 @@ pub struct Row {
 }
 /// Con quali pezzi si compila lo shader della pelle: ognuno è un ramo che la scheda video non deve nemmeno leggere.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Reflect)]
-pub struct Ways(pub u8);
+pub struct Ways(pub u16);
 impl Ways {
     /// Solo lo stile del gioco, senza quelli di confronto.
-    pub const OURS: u8 = 1;
+    pub const OURS: u16 = 1;
     /// Meno trame e luce più semplice, per le schede video deboli.
-    pub const LEAN: u8 = 2;
+    pub const LEAN: u16 = 2;
     /// Per la scena `pesi`: un colore solo, e tutto tranne la luce.
-    pub const BARE: u8 = 4;
-    pub const DARK: u8 = 8;
+    pub const BARE: u16 = 4;
+    pub const DARK: u16 = 8;
     /// Il paesaggio lontano: nessuna trama, solo tinte.
-    pub const AFAR: u8 = 16;
+    pub const AFAR: u16 = 16;
     /// Laggiù si cercano anche le ombre lunghe: non sulle schede deboli.
-    pub const LONG: u8 = 32;
+    pub const LONG: u16 = 32;
     /// Per la scena `pesi`: il terreno e la luce coi conti di prima, per vedere quanto si è guadagnato.
-    pub const OLD_SOIL: u8 = 64;
-    pub const OLD_LIGHT: u8 = 128;
-    const DEFS: [(u8, &str); 8] = [(Self::OLD_SOIL, "TERRA_PRIMA"), (Self::OLD_LIGHT, "LUCE_PRIMA"), (Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
+    pub const OLD_SOIL: u16 = 64;
+    pub const OLD_LIGHT: u16 = 128;
+    /// Il grado di realismo scelto da Marco, `model::real() == 2`: gli altri servono solo ai confronti.
+    pub const REAL: u16 = 256;
+    /// La pelle dei nidi e del terreno: la carne dei nemici lì non c'è.
+    pub const LAIR: u16 = 512;
+    /// Il solo terreno: terra, roccia e la carne dei nidi. Niente di ciò che riguarda muri, alberi, metalli e creature.
+    pub const SOIL: u16 = 1024;
+    const DEFS: [(u16, &str); 11] = [(Self::REAL, "VERA"), (Self::LAIR, "TANA"), (Self::SOIL, "SUOLO"), (Self::OLD_SOIL, "TERRA_PRIMA"), (Self::OLD_LIGHT, "LUCE_PRIMA"), (Self::LONG, "OMBRE"), (Self::AFAR, "LONTANO"), (Self::OURS, "TURNO"), (Self::LEAN, "SEMPLICE"), (Self::BARE, "NUDA"), (Self::DARK, "SPENTA")];
 }
 impl From<&Surface> for Ways {
     fn from(s: &Surface) -> Ways {
@@ -163,6 +169,10 @@ impl Surface {
             r.color = lin(color).extend(r.color.w);
             r.dirt = lin(dirt).extend(r.dirt.w);
         }
+    }
+    /// Se è la pelle dei nidi (`dim`).
+    pub fn lair(&self) -> bool {
+        self.table[mat::FLESH as usize].deep.w > 0.5
     }
     /// La carne dei nidi: rossa, ma sangue secco. Le luci si fermano al cremisi: l'arancio acceso è solo di nemici e gole.
     pub fn dim(&mut self) {
@@ -498,7 +508,15 @@ pub fn follow(mut news: MessageReader<AssetEvent<Skin>>, mats: Res<super::Mats>,
     if !news.read().any(|e| e.is_modified(&mats.4)) {
         return;
     }
-    let Some(s) = skins.get(&mats.4).map(both_sides) else { return };
+    let Some(s) = skins.get(&mats.4) else { return };
+    // e la segue anche il terreno, che è lei stessa senza i conti di muri, alberi, metalli e creature
+    let (s, mut soil) = (both_sides(s), s.clone());
+    if soil.extension.ways.0 & Ways::LAIR != 0 {
+        soil.extension.ways.0 |= Ways::SOIL;
+    }
+    if let Some(mut m) = skins.get_mut(&mats.8) {
+        *m = soil;
+    }
     if let Some(mut m) = skins.get_mut(&mats.6) {
         *m = s;
     }

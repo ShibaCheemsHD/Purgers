@@ -19,6 +19,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
 rapier3d = { version = "=0.36.1", features = ["parallel"] }
 # Per le superfici già scolpite in assets/reliquie.bin. È già dentro Bevy: non aggiunge niente da scaricare.
 miniz_oxide = "0.8.9"
+# Chi dà la memoria ai conti di ogni fotogramma: quello di Windows è lento quando la chiedono in tanti insieme.
+mimalloc = { version = "0.1", default-features = false }
 
 [profile.dev]
 opt-level = 1

@@ -37,23 +37,26 @@ const LEGS: [(f32, Off, &str); 11] = [
     (1.0, Off::World, "mondo fermo"),
     (1.0, Off::Skins, "mondo fermo e superfici ferme"),
 ];
-/// Con `--alterna`: quanti nemici, e con che quota delle righe (`tier::SHARE`). A turno nello stesso combattimento, perché
-/// da un giro all'altro i numeri ballano anche del 30% secondo cosa fanno gli altri programmi.
-const TURNS: [(f32, u32, &str); 14] = [
-    (1.0, 100, "tutti, intero 1"),
-    (1.0, 85, "tutti, 85% 1"),
-    (1.0, 100, "tutti, intero 2"),
-    (1.0, 85, "tutti, 85% 2"),
-    (1.0, 100, "tutti, intero 3"),
-    (1.0, 85, "tutti, 85% 3"),
-    (1.0, 75, "tutti, 75%"),
-    (2.0, 100, "doppio, intero 1"),
-    (2.0, 85, "doppio, 85% 1"),
-    (2.0, 100, "doppio, intero 2"),
-    (2.0, 85, "doppio, 85% 2"),
-    (2.0, 75, "doppio, 75%"),
-    (0.0, 100, "quiete, intero"),
-    (0.0, 85, "quiete, 85%"),
+/// Con `--alterna`: quanti nemici, con che quota delle righe (`tier::SHARE`), e se la pelle ha ancora tutti i rami
+/// (`tier::WHOLE`). A turno nello stesso combattimento, perché da un giro all'altro i numeri ballano anche del 30 per cento secondo
+/// cosa fanno gli altri programmi.
+const TURNS: [(f32, u32, bool, &str); 16] = [
+    (1.0, 85, false, "tutti, 85% 1"),
+    (1.0, 85, true, "tutti, 85% colore prima 1"),
+    (1.0, 85, false, "tutti, 85% 2"),
+    (1.0, 85, true, "tutti, 85% colore prima 2"),
+    (1.0, 85, false, "tutti, 85% 3"),
+    (1.0, 85, true, "tutti, 85% colore prima 3"),
+    (1.0, 100, false, "tutti, intero 1"),
+    (1.0, 100, true, "tutti, intero colore prima 1"),
+    (1.0, 100, false, "tutti, intero 2"),
+    (2.0, 85, false, "doppio, 85% 1"),
+    (2.0, 85, true, "doppio, 85% colore prima 1"),
+    (2.0, 85, false, "doppio, 85% 2"),
+    (2.0, 85, true, "doppio, 85% colore prima 2"),
+    (0.0, 85, false, "quiete, 85%"),
+    (0.0, 85, true, "quiete, 85% colore prima"),
+    (0.0, 100, false, "quiete, intero"),
 ];
 /// Il bioma chiesto, se c'è.
 pub(super) fn biome() -> Option<String> {
@@ -130,7 +133,8 @@ fn drive(
         return;
     }
     let (share, off, name) = if turns {
-        let (share, rows, name) = TURNS[next];
+        let (share, rows, whole, name) = TURNS[next];
+        super::tier::WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
         super::tier::SHARE.store(rows, std::sync::atomic::Ordering::Relaxed);
         (share, Off::Nothing, name)
     } else {
@@ -214,7 +218,7 @@ mod tests {
             }).count();
         }
         println!("passi: strutture {}, vicine {}, {:.3} ms a giro", w.props.len(), n / 200, t.elapsed().as_secs_f32() * 5.0);
-        let mut slow = 0;
+        let (mut slow, mut spent, mut skins) = (0, vec![], vec![]);
         let begun = std::time::Instant::now();
         for k in 0..2400 {
             // al passo del gioco: chi calcola in sottofondo ha lo stesso tempo che avrebbe lì
@@ -240,15 +244,26 @@ mod tests {
             let fire = many > 0 && now % 1.6 < 0.9;
             let ray_o = here + Vec3::Y * 1.6;
             let ray_d = (to + here + Vec3::Y * 0.7 - ray_o).normalize_or(Vec3::NEG_Z);
+            let from = std::time::Instant::now();
             w.step(&[Input { fire, arm: Arm::Boiler, ray_o, ray_d, mv: Vec2::new((now * 0.7).sin(), 0.0) * 0.6, yaw, pitch: -0.12, ..default() }]);
+            spent.push(from.elapsed().as_secs_f32() * 1e3);
             let from = std::time::Instant::now();
             super::super::mesh::refresh(w.movers(), &mut shapes, &mut known, w.time, pool);
+            skins.push(from.elapsed().as_secs_f32() * 1e3);
             if from.elapsed().as_millis() > 12 {
                 crate::diary::note(format!("LENTE superfici: {} ms", from.elapsed().as_millis()));
             }
             for n in crate::diary::notes() {
                 slow += 1;
                 println!("{now:5.2} s, {} nemici, {} pezzi: {n}", w.foes_alive(), w.chunks.len());
+            }
+        }
+        for (name, all) in [("passo", &spent), ("superfici", &skins)] {
+            for (leg, n) in all.chunks(480).zip([0, 10, 30, 60, 30]) {
+                let mut leg = leg.to_vec();
+                leg.sort_by(f32::total_cmp);
+                let mean = leg.iter().sum::<f32>() / leg.len() as f32;
+                println!("{name}, {n} nemici: media {mean:.2} ms, metà sotto {:.2}, uno su cento sopra {:.2}", leg[240], leg[475]);
             }
         }
         println!("{slow} passi lenti");

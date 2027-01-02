@@ -182,6 +182,14 @@ fn gloom(p: vec2<f32>) -> f32 {
 // sbiadiscono ma si riconoscono ancora. La stessa formula in skin.wesl e ink.wesl.
 fn veiled(d: f32) -> f32 { return 33.0 * d / (d + 115.0) * (1.0 + pow(d / 1050.0, 3.0)); }
 
+// Il grado di realismo e di chi è la carne li sa già chi compila: così i rami dell'altro caso spariscono dal programma.
+@if(VERA) fn natural() -> bool { return true; }
+@if(!VERA) fn natural() -> bool { return mood.shade.w > 1.5; }
+@if(VERA) fn raw() -> bool { return false; }
+@if(!VERA) fn raw() -> bool { return mood.shade.w > 2.5; }
+@if(TANA) fn lair() -> bool { return true; }
+@if(!TANA) fn lair() -> bool { return table[3].deep.w >= 0.5; }
+
 fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 // Tratto fatto a mano: spessore e forza cambiano lungo la linea.
 fn stroke(d: f32, w: f32, p: vec2<f32>) -> f32 {
@@ -1086,7 +1094,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     // nella resa naturale il terreno ha le sue trame
-    let real_floor = look == 7 && mood.shade.w > 1.5 && ids.x == GROUND && patch_id <= ASH;
+    let real_floor = look == 7 && natural() && ids.x == GROUND && patch_id <= ASH;
     var ground: Floor;
     var side = vec3<f32>(1.0, 0.0, 0.0);
     var up = vec3<f32>(0.0, 0.0, 1.0);
@@ -1110,7 +1118,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var coats: array<Coat, 3>;
     var dressed = vec3<bool>(false);
     // solo i nemici di carne: i nidi hanno il loro aspetto
-    let beast = look == 7 && mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (mesh_functions::get_tag(in.instance_index) & 31u) == 1u;
+    let beast = look == 7 && natural() && !lair() && (mesh_functions::get_tag(in.instance_index) & 31u) == 1u;
     // una bestia alta come una casa: le chiazze sono grandi come lei, e si vedono da più lontano
     let huge = beast && mesh_functions::get_tag(in.instance_index) == 33u;
     let far_ = select(1.0, 2.2, huge);
@@ -1125,7 +1133,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             continue;
         }
         @if(!LONTANO)
-        if (look == 7 && mood.shade.w > 1.5) {
+        if (look == 7 && natural()) {
             let l = coat_of(ids[k], ids.z, k);
             if (l >= 0) {
                 // vena del legno e fibre seguono il verso del pezzo
@@ -1167,7 +1175,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else {
             tex[k] = sample(p * d.y, dx * d.y, dy * d.y, w, i32(d.x));
         }
-        if (near > 0.01 && (look < 5 || mood.shade.w > 1.5) && ids[k] != GROUND && d.x != 8.0) {
+        if (near > 0.01 && (look < 5 || natural()) && ids[k] != GROUND && d.x != 8.0) {
             let f = d.y * 3.3;
             let fine = sample(p.zxy * f, dx.zxy * f, dy.zxy * f, w.zxy, i32(d.x));
             tex[k].push += fine.push.yzx * 0.55 * near;
@@ -1178,7 +1186,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         share[k] = share[k] + (tex[k].height - 0.5) * 0.55 * smoothstep(0.0, 0.3, share[k]);
     }
     // sulla creatura una carne sfuma nell'altra, senza bordi da mimetica
-    let top = max(share.x, max(share.y, share.z)) - select(0.13, 0.55, giant && mood.shade.w > 1.5);
+    let top = max(share.x, max(share.y, share.z)) - select(0.13, 0.55, giant && natural());
     share = max(share - top, vec3<f32>(0.0));
     share /= share.x + share.y + share.z;
 
@@ -1230,6 +1238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
 
+        @if(!SUOLO)
         if (ids[k] == STONE) {
             let b = brick(p.xy);
             let e = 0.006;
@@ -1245,6 +1254,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let stain = smoothstep(0.50, 0.75, noise(vec2<f32>(p.x * 2.2 + p.z * 3.0, p.y * 0.7)));
             c = mix(c, c * vec3<f32>(0.62, 0.56, 0.44), stain * 0.7);
         }
+        @if(!SUOLO)
         if (look == 7 && ids[k] == IRON) {
             // vernice vecchia: salta a chiazze, sotto è ruggine, e la ruggine cola
             let q = vec2<f32>(p.x + p.z * 0.8, p.y);
@@ -1253,7 +1263,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             var rust = smoothstep(0.50, 0.58, eaten + (0.5 - t.height) * 0.18);
             var edge = smoothstep(0.45, 0.50, eaten) * (1.0 - rust);
             var ferric = mix(vec3<f32>(0.115, 0.040, 0.018), vec3<f32>(0.30, 0.115, 0.036), noise(q * 11.0) * 0.6 + t.tint * 0.4);
-            if (mood.shade.w > 1.5) {
+            if (natural()) {
                 // lamiera zincata: la ruggine è a grana fine e lascia un alone lungo dove cola
                 let grain = noise(q * 24.0 + 9.0);
                 let speck = noise(q * 67.0 + 2.0);
@@ -1268,6 +1278,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             ro = mix(ro, 0.93, rust);
             me = mix(me, 0.0, rust);
         }
+        @if(!SUOLO)
         if (look == 7 && ids[k] == CONCRETE && !dressed[k]) {
             // acqua che cola, basi umide e muffa
             let q = vec2<f32>(p.x + p.z * 0.8, p.y);
@@ -1437,7 +1448,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     c = mix(c, c * (0.45 + 0.95 * round * (0.55 + 0.75 * s.y)), bed);
                 }
                 // crepe sul bordo delle pozze, dove il fango si ritira
-                let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close * select(1.0, 0.0, mood.shade.w > 1.5);
+                let shore = smoothstep(0.47, 0.53, damp) * (1.0 - smoothstep(0.60, 0.63, damp)) * flat * close * select(1.0, 0.0, natural());
                 if (shore > 0.0) {
                     let s = cells((q + vec2<f32>(noise(q * 1.1), noise(q * 1.1 + 17.0)) * 1.1 + noise(q * 5.0) * 0.12) * 0.95);
                     let split = 0.010 + 0.030 * noise(q * 0.8 + 50.0);
@@ -1448,7 +1459,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let mud = smoothstep(0.55, 0.61, damp) * flat;
                 let pool = smoothstep(0.625, 0.640, damp) * flat;
                 c *= mix(1.0, 0.62, mud) * mix(1.0, 0.55, pool);
-                ro = mix(mix(ro, 0.48, mud), select(0.09, 0.42, mood.shade.w > 2.5), pool);
+                ro = mix(mix(ro, 0.48, mud), select(0.09, 0.42, raw()), pool);
                 t.push *= mix(1.0, 0.55, mud) * mix(1.0, 0.06, pool);
             }
         }
@@ -1457,14 +1468,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // velo di polvere sulle facce rivolte in alto, macchie larghe ovunque
             let spot = noise(p.xy * 6.0 + p.z * 5.0) * 0.6 + noise(p.zy * 2.3 + p.x * 2.0 + 31.0) * 0.4;
             // un intonaco vero ha macchie larghe e leggere
-            let plastered = mood.shade.w > 1.5 && ((ids[k] >= 49u && ids[k] <= 52u) || (ids[k] >= 70u && ids[k] <= 72u));
+            let plastered = natural() && ((ids[k] >= 49u && ids[k] <= 52u) || (ids[k] >= 70u && ids[k] <= 72u));
             c *= mix(1.0, select(0.62 + 0.70 * spot, 0.90 + 0.16 * noise(p.xy * 0.9 + p.z * 0.7) + 0.06 * spot, plastered), mood.dial.y);
             // osso e corazza ingialliti e bruciati a chiazze
             if (r.detail.x == 0.0) {
                 c = mix(c, c * vec3<f32>(0.50, 0.36, 0.27), smoothstep(0.52, 0.78, spot + (0.5 - t.height) * 0.35));
             }
         }
-        if (giant && mood.shade.w > 1.5) {
+        @if(!SUOLO)
+        if (giant && natural()) {
             // la creatura è lunga trecento metri: servono anche macchie e fibre grandi quanto lei
             let big = round_noise(p * 0.09 + 5.0, w) * 0.6 + round_noise(p * 0.31 + 40.0, w) * 0.4;
             let away = smoothstep(6.0, 30.0, distance(in.world_position.xyz, view.world_position));
@@ -1489,8 +1501,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 c = mix(c, vec3<f32>(0.44, 0.31, 0.20), fat * 0.5);
             }
         }
-        @if(!LONTANO)
-        if (mood.shade.w > 1.5 && table[3].deep.w < 0.5 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
+        @if(!LONTANO && !TANA)
+        if (natural() && !lair() && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
             // la carne non è mai una tinta sola: chiazze livide e di grasso, pori, umido
             let away = distance(in.world_position.xyz, view.world_position);
             let seen = 1.0 - smoothstep(18.0, 42.0, away / far_);
@@ -1525,7 +1537,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 ro = mix(ro, 0.20, wet * seen);
             }
         }
-        @if(!LONTANO)
+        @if(!LONTANO && !TANA)
         if (beast && ((huge && ids[k] == 75u) || ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || ids[k] == 1u || ids[k] == 4u || (ids[k] >= 32u && ids[k] <= 34u))) {
             let away = distance(in.world_position.xyz, view.world_position);
             let seen = 1.0 - smoothstep(14.0, 34.0, away / far_);
@@ -1592,7 +1604,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         t.push += crack.push * torn * mix(0.5, 1.7, hard);
         c *= 1.0 + torn * hard * (crack.tint - 0.32) * 0.9;
         ro = mix(ro, 0.95, torn * hard * 0.6);
-        if (mood.shade.w > 1.5 && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
+        if (natural() && cut > 0.0 && (ids[k] == 3u || ids[k] == 8u || ids[k] == 76u || (ids[k] >= 32u && ids[k] <= 34u))) {
             // tutto il corpo è carne: una ferita si legge solo se quella intatta è secca e scura e quella aperta è viva.
             // Dal fuori al dentro: sangue che cola, un orlo chiaro di grasso strappato, polpa fresca e bagnata
             let rag = (noise(p.xy * 24.0 + p.z * 17.0) - 0.5) * 0.24 + (t.height - 0.5) * 0.08;
@@ -1612,6 +1624,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hatch = stroke(fract((p.x + p.y * 0.8 + p.z * 0.6) * 7.0) - 0.5, 0.075, p.xy * 4.0 + p.z * 3.0);
             c = mix(c, mix(bare, vec3<f32>(0.40, 0.055, 0.025), hatch * 0.85), smoothstep(0.15, 0.6, torn) * hard * 0.9);
         }
+        @if(!SUOLO)
         if (ids.z == RUBBLE && ids[k] == 10u && !dressed[k]) {
             // sassi di ogni misura, murati a calce: ognuno col suo colore, tondo, e la calce rientra
             let q = select(p.xy, p.zy, w.x > w.z) * vec2<f32>(2.6, 4.2);
@@ -1623,6 +1636,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let far_off = 1.0 - smoothstep(14.0, 40.0, distance(in.world_position.xyz, view.world_position));
             t.push -= select(vec3<f32>(lean, 0.0), vec3<f32>(0.0, lean.y, lean.x), w.x > w.z) / e * 0.35 * (1.0 - round) * far_off;
         }
+        @if(!SUOLO)
         if (ids.z == BARK && k == 0 && !dressed[k]) {
             // corteccia di quercia: placche lunghe e strette, con spacchi scuri in mezzo
             let q = vec2<f32>(select(p.x, p.z, w.x > w.z) + 0.10 * noise(vec2<f32>(p.y * 2.3, 4.0)), p.y * 0.26) * 11.0;
@@ -1635,6 +1649,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let lean = vec2<f32>(cells(bent_q + vec2<f32>(e, 0.0)).x, cells(bent_q + vec2<f32>(0.0, e)).x) - s.x;
             t.push -= select(vec3<f32>(lean.x, lean.y * 0.3, 0.0), vec3<f32>(0.0, lean.y * 0.3, lean.x), w.x > w.z) / e * 0.30 * (1.0 - plate) * away;
         }
+        @if(!SUOLO)
         if (ids[k] >= 53u && ids[k] <= 55u && ids.z != LEAFY) {
             // fogliame: ciocche che si accavallano, ognuna girata a modo suo. Da lontano resta la massa
             let near = 1.0 - smoothstep(12.0, 30.0, distance(in.world_position.xyz, view.world_position));
@@ -1651,8 +1666,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         // (le penne hanno 200 come terzo materiale, e restano pulite)
         // il metallo dell'angelo e delle armi ha lavorato: vernice che salta, unto che cola, ottone annerito
-        @if(!SEMPLICE)
-        if (look == 7 && mood.shade.w > 1.5 && ids.z != 200u && (ids[k] == 13u || ids[k] == 14u || ids[k] == 16u || ids[k] == 43u || ids[k] == 44u || ids[k] == 67u)) {
+        @if(!SEMPLICE && !SUOLO)
+        if (look == 7 && natural() && ids.z != 200u && (ids[k] == 13u || ids[k] == 14u || ids[k] == 16u || ids[k] == 43u || ids[k] == 44u || ids[k] == 67u)) {
             let away = 1.0 - smoothstep(9.0, 24.0, distance(in.world_position.xyz, view.world_position));
             if (away > 0.0) {
                 let q = vec2<f32>(p.x + p.z * 0.83, p.y - p.z * 0.37);
@@ -1688,7 +1703,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 }
             }
         }
-        let pus = ids[k] == 35u;
+        @if(!SUOLO) let pus = ids[k] == 35u;
+        @if(SUOLO) let pus = false;
+        @if(!SUOLO)
         if (pus) {
             swell += share[k];
             // pustola: rosso infiammato alla base, giallo sul gonfio, testa quasi bianca
@@ -1706,13 +1723,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
         color += c * share[k];
         // le vene in ombra restano sangue scuro, non viola
-        let blood = ids[k] == 3u && mood.shade.w > 1.5 && table[3].deep.w < 0.5;
+        let blood = ids[k] == 3u && natural() && !lair();
         shadow += select(r.deep.rgb, vec3<f32>(0.030, 0.002, 0.008), blood) * share[k];
         high += r.high.rgb * share[k];
         plain += r.color.rgb * share[k];
         // la carne luminosa pulsa nelle vene, gli occhi e le lampade bruciano pieni
         glow += r.glow.rgb * select(0.7, 0.08 + 1.8 * pow(t.height, 3.0), r.detail.x == 1.0) * share[k];
         // la luce dentro l'angelo: brace negli incavi, arancio vivo dove la trama sporge
+        @if(!SUOLO)
         if (ids[k] == 42u) {
             let hot = smoothstep(0.32, 0.80, t.height);
             glow += mix(vec3<f32>(0.28, 0.022, 0.0), vec3<f32>(2.9, 0.95, 0.10), hot * hot) * share[k];
@@ -1726,7 +1744,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Ciò che sta fermo sul terreno ne porta addosso un po': schizzi di fango in basso, muschio dove è umido o in ombra, polvere
     // e terra su ciò che guarda in alto. È la terra di quel punto, con la stessa trama: così muri, tronchi e massi nascono da lì
     @if(!LONTANO)
-    if (look == 7 && mood.shade.w > 1.5 && (mesh_functions::get_tag(in.instance_index) & 15u) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
+    if (look == 7 && natural() && (mesh_functions::get_tag(in.instance_index) & 15u) == 0u && !real_floor && ids.y != 57u && earthy(ids)) {
         let at = in.world_position.xyz;
         let h = lift(at);
         if (h > -0.6 && h < 2.6) {
@@ -1782,7 +1800,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (look == 7) {
         // a fasce nette anche un rilievo minuscolo cambia colore: da lontano si spiana
         let calm = mix(1.0, select(0.45, 0.03, ids.x == GROUND) * (1.0 - smoothstep(6.0, 22.0, distance(in.world_position.xyz, view.world_position))), step(0.9, mood.lit.x));
-        let ground_calm = select(1.0, 0.5, mood.shade.w > 1.5 && ids.x == GROUND);
+        let ground_calm = select(1.0, 0.5, natural() && ids.x == GROUND);
         bent = normalize(n + push * 0.55 * (1.0 - swell) * calm * ground_calm);
     }
     pbr.N = normalize(mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz) * bent);
@@ -1811,7 +1829,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.specular_occlusion = open * open;
 
     var out: FragmentOutput;
-    if (look >= 5 && mood.shade.w < 2.5) {
+    if (look >= 5 && !raw()) {
         // qui serve solo quanta luce arriva: il colore lo mette lo stile
         pbr.material.base_color = vec4<f32>(0.5, 0.5, 0.5, 1.0);
         pbr.material.metallic = 0.0;
@@ -1850,7 +1868,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     @if(!SEMPLICE && !SPENTA && LUCE_PRIMA) let real = apply_pbr_lighting(pbr);
     @if(!SEMPLICE && !SPENTA && !LUCE_PRIMA) let real = whole_light(pbr);
-    var c = real.rgb * select(1.0, 0.78, mood.shade.w > 2.5);
+    var c = real.rgb * select(1.0, 0.78, raw());
     if (look == 1 || look == 3) {
         // si tiene quanta luce arriva, si butta come: due tinte scelte e un passaggio deciso
         let base = max(color, vec3<f32>(0.004));
@@ -1869,7 +1887,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let own = base / max(lum(base), 0.0001);
         c *= mix(vec3<f32>(1.0), clamp(grey / own, vec3<f32>(0.35), vec3<f32>(2.2)), 0.35);
     }
-    if (look >= 5 && mood.shade.w < 2.5) {
+    if (look >= 5 && !raw()) {
         let eye = normalize(view.world_position - in.world_position.xyz);
         let side = max(dot(pbr.N, eye), 0.0);
         let gloss = 1.0 - smoothstep(0.12, 0.95, rough);
@@ -1906,7 +1924,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let x = log2(max(got, 0.01)) * 1.25 + hand * 0.35;
             let tone = floor(x) + smoothstep(0.22, 0.78, fract(x));
             // nel campione realista la luce scorre quasi continua, e il chiaro non brucia
-            let soft_light = mood.shade.w > 1.5;
+            let soft_light = natural();
             var steps = exp2(mix(x, tone, select(0.75, 0.18, soft_light)) / 1.25);
             if (soft_light) { steps = steps * 0.86 / (1.0 + 0.20 * steps); }
             var paint = color;
@@ -2091,7 +2109,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             d *= mix(1.0, 0.45, smoothstep(12.0, 60.0, far));
             // da lontano il corpo è una tinta sola e accesa: luci e ombre dentro pochi punti lo mimetizzerebbero
             let day = smoothstep(0.05, 0.45, lum(fog.base_color.rgb));
-            if (mood.shade.w > 1.5) {
+            if (natural()) {
                 // coi colori naturali la carne è scura quanto un tronco: da lontano diventa carne viva, che in un bosco, in
                 // un campo o fra le case non c'è. Un po' d'ombra resta, o sarebbe una macchia piatta
                 let form = clamp(lum(c) / max(lum(color) * 0.6, 0.004), 0.35, 1.15);
