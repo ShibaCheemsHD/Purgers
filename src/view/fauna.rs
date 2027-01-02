@@ -274,6 +274,8 @@ pub fn scalp(sim: &World, alpha: f32) -> Option<(Vec3, Vec3)> {
 pub struct Was {
     breed: Option<Breed>,
     birds: Option<Handle<Mesh>>,
+    /// Per quanti corvi c'è posto nella mesh.
+    room: usize,
 }
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -281,13 +283,13 @@ pub fn show(
     view: Res<View>,
     mats: Res<Mats>,
     (mut meshes, mut fluid): (ResMut<Assets<Mesh>>, ResMut<super::fluid::Fluid>),
-    cam: Single<&Transform, (With<Cam>, Without<Part>)>,
+    cam: Single<(&Transform, &Projection), (With<Cam>, Without<Part>)>,
     mut birds: Query<&mut Visibility, (With<Birds>, Without<Part>)>,
     mut parts: Query<(Entity, &Part, &mut Transform, &mut Visibility)>,
     mut was: Local<Was>,
 ) {
     let (sim, f) = (&view.sim, &view.sim.fauna);
-    let eye = cam.translation;
+    let eye = cam.0.translation;
     if was.breed != f.breed {
         was.breed = f.breed;
         parts.iter().for_each(|p| cmd.entity(p.0).despawn());
@@ -311,6 +313,8 @@ pub fn show(
     let t = sim.time - crate::sim::DT * (1.0 - view.alpha);
     let mut b = Buf::default();
     let land = |p: Vec3| sim.soil.on(p);
+    // chi è fuori dall'inquadratura si simula e basta; non fanno ombra
+    let frame = super::Sight::new(cam.0, cam.1, Vec3::Y);
     for o in &f.flocks {
         let c = o.prev.lerp(o.at, view.alpha);
         let far = c.distance(eye);
@@ -321,6 +325,9 @@ pub fn show(
         let big = 1.35 + (far / 130.0).min(1.6);
         for k in o.left() {
             let p = o.bird(k, c, t, land);
+            if !frame.sees(p, 2.5) {
+                continue;
+            }
             let q = o.bird(k, c + (o.at - o.prev) * 6.0, t + 0.1, land);
             let lift = o.lift(k);
             let h = |n| hash3(IVec3::new(k as i32, n, 8), o.seed);
@@ -353,7 +360,12 @@ pub fn show(
     if some {
         // il posto cresce a scatti: chi avanza sta tutto in un punto e non si vede
         let n = b.pos.len();
-        let room = (n / CROW).next_power_of_two().max(32) * CROW;
+        let need = (n / CROW).next_power_of_two().max(32);
+        // girandosi il numero va su e giù: si stringe solo se ne avanza tanto
+        if need > was.room || need * 4 < was.room {
+            was.room = need;
+        }
+        let room = was.room * CROW;
         for _ in n..room {
             b.vertex(eye, Vec3::Y, [mat::COAL, 0, 0], [0.0; 2], 0.45, 0.0);
         }
