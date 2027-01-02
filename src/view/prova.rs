@@ -62,7 +62,8 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
         *pixels = [Full, Edges, Off][((t - HUSH) / TURN) as usize];
     }
 }
-const GAME: [&str; 35] = [
+const GAME: [&str; 36] = [
+    "dorato",
     "quadretti",
     "guerra",
     "tavolo",
@@ -649,6 +650,8 @@ pub fn from_args() -> Option<Script> {
         // una cassa chiusa e aperta, poi la stazione che cade e si svuota
         // un posto per tipo, e due vedute del terreno aperto
         "avamposti" => (0..MIX.len() as u32 + 2).map(|k| 312 + 12 * k).collect(),
+        // il nido dorato da lontano, alla soglia, chiuso; poi la stazione che offre e la scelta fatta
+        "dorato" => vec![325, 420, 480, 640, 1120, 1180],
         "scorte" => vec![280, 300, 506, 526, 545, 600, 640],
         "estrazione" => vec![270, 330, 700, 900],
         "rapporto" => vec![300],
@@ -2963,6 +2966,46 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let off = Quat::from_rotation_y(turn) * vec3(6.5, 0.0, 11.5) * if high > 4.0 { 1.3 } else { 1.0 };
             let eye = v.sim.soil.on(c + off) + Vec3::Y * 2.6;
             l.fixed = Some((Transform::from_translation(eye).looking_at(c + Vec3::Y * high, Vec3::Y), 1.0));
+        }
+        "dorato" => {
+            let Some(k) = v.sim.nests.iter().position(|n| n.gilded) else { return };
+            let c = v.sim.nests[k].at;
+            let (at, d) = v.sim.doorstep(k);
+            let p = &mut v.sim.players[0];
+            p.hp = 100.0;
+            if f == 300 || f == 335 {
+                // `d` guarda verso il nido o via: si parte sempre dalla parte fuori
+                let away = (at - c).with_y(0.0).normalize_or(d);
+                let to = at + away * if f == 300 { 140.0 } else { 10.0 };
+                let to = v.sim.soil.on(to);
+                let p = &mut v.sim.players[0];
+                (p.pos, p.prev, p.drop, p.vel) = (to, to, false, Vec3::ZERO);
+            }
+            let me = v.sim.players[0].pos;
+            let to = (c + Vec3::Y * if f < 335 { 16.0 } else { 3.0 }) - (me + Vec3::Y * 1.6);
+            (l.yaw, l.pitch) = ((-to.x).atan2(-to.z), (to.y / to.with_y(0.0).length()).atan());
+            if f == 430 {
+                for t in 0..v.sim.nests[k].throats.len() {
+                    let at = v.sim.nests[k].throats[t].center();
+                    v.sim.quell(at);
+                }
+            }
+            if f > 520 {
+                v.sim.pack.clear();
+                v.sim.fleas.clear();
+            }
+            l.cmd = Input { call: f == 560, digit: if f == 1130 { 2 } else { 0 }, ..default() };
+            if f == 559 {
+                v.sim.station.wait = 0.0;
+            }
+            if let Some(c) = v.sim.boxes.iter().rfind(|b| b.station).map(|b| b.at).filter(|_| f > 1000) {
+                if f.is_multiple_of(50) {
+                    let to = v.sim.soil.on(c + (me - c).with_y(0.0).normalize_or(Vec3::X) * 2.4);
+                    (v.sim.players[0].pos, v.sim.players[0].prev) = (to, to);
+                }
+                let to = c + Vec3::Y * 1.2 - (v.sim.players[0].pos + Vec3::Y * 1.6);
+                (l.yaw, l.pitch) = ((-to.x).atan2(-to.z), (to.y / to.with_y(0.0).length()).atan());
+            }
         }
         "scorte" => {
             let b = &v.sim.boxes[0];
