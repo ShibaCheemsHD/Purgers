@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Quanto dura ogni sistema, sul computer vero: vedi `src/trace.rs`.
+misura = ["bevy/trace", "bevy/debug"]
+
 [dependencies]
 # Versione fissata apposta: Bevy cambia API a ogni rilascio.
 # Solo i moduli che servono: compila prima e l'eseguibile resta piccolo.

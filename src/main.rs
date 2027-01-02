@@ -4,6 +4,8 @@
 
 mod diary;
 mod sim;
+#[cfg(feature = "misura")]
+mod trace;
 mod view;
 
 use bevy::prelude::*;
@@ -23,7 +25,11 @@ fn main() {
         ..default()
     };
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin {
+    #[cfg(feature = "misura")]
+    let log = bevy::log::LogPlugin { custom_layer: trace::layer, ..default() };
+    #[cfg(not(feature = "misura"))]
+    let log = bevy::log::LogPlugin::default();
+    app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }).set(RenderPlugin {
         // nelle immagini di controllo niente fotogrammi neri in attesa dei materiali
         synchronous_pipeline_compilation: script.is_some(),
         ..default()

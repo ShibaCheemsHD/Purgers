@@ -105,12 +105,16 @@ fn drive(
     *now += time.delta_secs().min(0.25);
     let next = (*now / asked("--tappa", 9.0)) as usize;
     if next >= LEGS.len() {
+        #[cfg(feature = "misura")]
+        crate::trace::turn(&pace.leg);
         exit.write(AppExit::Success);
         return;
     }
     let (share, off, name) = LEGS[next];
     let many = (share * asked("--nemici", 30.0)).round() as usize;
     if next != *leg || pace.leg.is_empty() {
+        #[cfg(feature = "misura")]
+        crate::trace::turn(if pace.leg.is_empty() { "caricamento" } else { pace.leg });
         *leg = next;
         pace.leg = name;
         pace.stop = (off == Off::World || off == Off::Skins, off == Off::Skins);
