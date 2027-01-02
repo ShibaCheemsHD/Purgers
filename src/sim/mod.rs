@@ -1675,6 +1675,9 @@ impl World {
             // si corre dove guarda la lama, senza altri tasti; di lato si corregge, indietro si frena
             mv = Vec2::new(mv.x * 0.35, if mv.y < -0.1 { 0.25 } else { 1.0 });
         }
+        if rooted {
+            mv = Vec2::ZERO;
+        }
         let dir = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c);
         let speed = if let Some(v) = push {
             v
@@ -1691,7 +1694,7 @@ impl World {
         let speed = speed * mud * (1.0 - 0.55 * p.gloom) * (1.0 - 0.6 * p.jar) * (1.0 - spit::DRAG * p.mire);
         p.jar = (p.jar - DT / 0.30).max(0.0);
         // con la lama sopra la testa si va piano
-        let want = dir * speed * if rooted { 0.0 } else if slam { 0.45 } else { 1.0 };
+        let want = dir * speed * if slam { 0.45 } else { 1.0 };
         // una corazza così non parte e non si ferma di colpo: si lancia in fretta fino al passo, poi prende la rincorsa
         let had = vec3(p.vel.x, 0.0, p.vel.z);
         let grip = match () {

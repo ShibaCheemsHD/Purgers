@@ -65,6 +65,12 @@ fn hush(s: Res<Script>, mut time: ResMut<Time<Virtual>>, mut pixels: ResMut<supe
 }
 /// Quanti fotogrammi dura ogni arma nella scena `rastrelliera`.
 const ARMED: u32 = 420;
+/// Quali armi mostra, e in che ordine: tutte, o quelle numerate in `ARMI=4,5`.
+fn armed() -> Vec<Arm> {
+    let some = std::env::var("ARMI").unwrap_or_default();
+    let some: Vec<Arm> = some.split(',').filter_map(|k| Arm::NEW.get(k.trim().parse::<usize>().ok()?).copied()).collect();
+    if some.is_empty() { Arm::NEW.to_vec() } else { some }
+}
 const GAME: [&str; 36] = [
     "rastrelliera",
     "quadretti",
@@ -745,8 +751,8 @@ pub fn from_args() -> Option<Script> {
         // pulci e scorticati che arrivano nel grano, poi il Raschiatoio che lo falcia
         "grano" => (310..=600).step_by(24).collect(),
         // tutto ciò che si fa in terza persona, visto da chi gioca: per giudicare l'inquadratura
-        // le nove armi nuove in prima persona, una dopo l'altra; `--nido k` ne mostra una sola
-        "rastrelliera" => (0..9).flat_map(|k| [120, 200, 300].map(|t| 300 + k * ARMED + t)).collect(),
+        // le nove armi nuove in prima persona, una dopo l'altra: vedi `armed`
+        "rastrelliera" => (0..armed().len() as u32).flat_map(|k| [120, 200, 300].map(|t| 300 + k * ARMED + t)).collect(),
         "regia" => REGIA.iter().map(|k| 300 + k).collect(),
         // il cielo tutto intorno, scelto con `--cielo`: decine l'ora, unità il tempo
         "cielo" => (0..6).map(|k| 14 + 6 * k).collect(),
@@ -1899,6 +1905,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             if stage != flow.stage {
                 flow.go(stage);
             }
+            if std::env::var("ARMI").is_ok() {
+                armed().into_iter().for_each(|a| flow.ledger.load[a.slot()] = a);
+            }
             flow.card = crate::sim::deck::CARDS[slot].wonder;
             flow.tally = Some(Tally {
                 end: End::Left,
@@ -2911,10 +2920,9 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
             let (eye, dir) = all[std::env::var("POSTO").ok().and_then(|p| p.parse().ok()).unwrap_or(0) % all.len()];
             let d = dir.with_y(0.0).normalize_or(Vec3::Z);
             let home = (-d.x).atan2(-d.z);
-            let one = std::env::args().any(|a| a == "--nido");
-            let k = if one { nest() as u32 } else { f.saturating_sub(300) / ARMED };
-            let gun = Arm::NEW[k.min(8) as usize];
-            let t = if one { f.saturating_sub(300) } else { f.saturating_sub(300) % ARMED };
+            let (k, t) = (f.saturating_sub(300) / ARMED, f.saturating_sub(300) % ARMED);
+            let list = armed();
+            let gun = list[(k as usize).min(list.len() - 1)];
             (v.sim.players[0].hp, v.sim.players[0].since_hurt) = (100.0, 9.0);
             v.sim.calm = 9.0;
             l.arm = gun;

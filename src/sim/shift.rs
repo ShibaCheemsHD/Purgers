@@ -2,7 +2,6 @@
 //!
 //! `Zone` è solo una pianta e costa niente: la mostra anche il tavolo del deposito. `World::shift` la costruisce
 //! davvero, e può volerci qualche secondo.
-use super::arms::Kit;
 use super::otre;
 use super::mind::Mind;
 use super::nest::Kind;

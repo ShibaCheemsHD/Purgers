@@ -30,7 +30,7 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
                 let p = from + side * (x as f32 - 0.5) * 0.09 + up * (0.10 - 0.07 * y as f32);
                 let a = 0.50 * k * (2.0 * (n as f32 + 0.5) / pipes as f32 - 1.0);
                 let d = dir * a.cos() + side * a.sin();
-                spray.c.star(p + d * 0.05, 0.30 * near, 0.07, muzzle_hue());
+                spray.c.star(p + d * 0.05, 0.19 * near, 0.06, muzzle_hue());
                 spray.c.fire(p + d * 0.3, d * 16.0, 0.26 * near, 0.13, fire());
                 for j in 0..3 {
                     let v = d * (9.0 + 8.0 * spray.r()) + spray.s() * 0.8;
@@ -39,14 +39,19 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
                 }
                 spray.c.sparks(p, d, 5, 22.0, 3.0, spark());
             }
-            spray.c.ring(from + dir * 0.9, dir, 1.5 * k, 0.16, vec4(1.3, 1.1, 0.85, 0.8));
+            spray.c.ring(from + dir * 2.4, dir, 1.3 * k, 0.14, vec4(1.3, 1.1, 0.85, 0.6));
             spray.light(from + dir, Color::srgb(1.0, 0.72, 0.38), 1_600_000.0 * k, 0.11);
             look.kick(0.10 * k, 0.95 * k);
         }
         Sign::Splat { at } => {
             let grey = powder(mat::CONCRETE);
+            // scoppiata addosso a qualcuno, cola a terra
+            let foot = at.with_y(view.sim.soil.at(at));
             spray.skirt(at, 12, 5.0, 0.55, grey);
-            spray.c.stamp(Kind::Splat, at, up, SPLAT * 0.9, 9.0, vec4(0.27, 0.265, 0.25, 1.0));
+            if (at.y - foot.y).abs() < 2.5 {
+                let n = view.sim.soil.normal(foot);
+                spray.c.stamp(Kind::Splat, foot, n, SPLAT * 0.62, 6.5, vec4(0.40, 0.39, 0.36, 1.0));
+            }
             for _ in 0..16 {
                 let v = (spray.s() + up * 1.2) * (2.5 + 3.5 * spray.r());
                 let size = 0.05 + 0.10 * spray.r();
@@ -56,15 +61,16 @@ pub fn sign(spray: &mut Spray, look: &mut Look, view: &View, s: &Sign) {
         }
         Sign::Set { at } => {
             // fa presa: uno sbuffo secco e una crepa che corre
+            let at = at.with_y(view.sim.soil.at(at).max(at.y - 2.5));
             spray.c.ring(at + up * 0.1, up, SPLAT, 0.25, vec4(0.9, 0.9, 0.85, 0.8));
-            spray.c.stamp(Kind::Crack, at, up, SPLAT * 0.8, 7.0, vec4(0.05, 0.05, 0.05, 0.9));
+            spray.c.stamp(Kind::Crack, at, up, SPLAT * 0.6, 5.0, vec4(0.05, 0.05, 0.05, 0.9));
             spray.dust(at, 7, 1.2, 0.6, powder(mat::CONCRETE));
         }
         Sign::Launch { at, dir } => {
             let from = muzzle(look, &view.sim, 0);
             let from = if from.distance(at) < 3.0 { from } else { at };
             for k in 0..3 {
-                spray.c.ring(from + dir * (0.3 + 0.9 * k as f32), dir, 0.75 - 0.15 * k as f32, 0.18 + 0.05 * k as f32, vec4(1.1, 1.0, 0.85, 0.9));
+                spray.c.ring(from + dir * (1.6 + 1.1 * k as f32), dir, 0.75 - 0.15 * k as f32, 0.18 + 0.05 * k as f32, vec4(1.1, 1.0, 0.85, 0.9));
             }
             for k in 0..8 {
                 let v = dir * (2.0 + 6.0 * spray.r()) + spray.s() * 1.5;

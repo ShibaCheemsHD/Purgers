@@ -10,7 +10,7 @@
 //! I boss restano dei miracoli: Presa, malta e buco nero non li prendono.
 use super::flayed::flat;
 use super::miracle::{Foe, Who};
-use super::model::{add, bx, cap, ell};
+use super::model::{add, bx, ell};
 use super::voxel::{self, Grid, mat};
 use super::{Arm, Body, Break, DT, Ev, FLAME, Input, Out, Shot, Snd, Target, Way, World, matter};
 use bevy::math::{Quat, Vec3, vec3};
@@ -232,7 +232,7 @@ pub const CHISEL: Shot =
 /// I Guanti: portata, e pugno.
 const PUNCHES: f32 = 2.3;
 pub const FIST: Shot =
-    Shot { way: Way::Pierce, radius: 0.22, wide: 0.30, power: 3.4, force: 5.5, pierce: 2.0, crack: 0.6, heat: 0.0 };
+    Shot { way: Way::Pierce, radius: 0.22, wide: 0.30, power: 1.7, force: 5.5, pierce: 2.0, crack: 0.6, heat: 0.0 };
 
 /// Qualcuno preso e tenuto, dalla Presa o dai Guanti.
 #[derive(Clone, Debug)]
@@ -834,7 +834,11 @@ impl World {
                 continue;
             }
             let hit = at + d * t;
-            self.land(target, hit, d, nn, m, &Shot { heat: 0.6, ..FLAME }, out);
+            self.land(target, hit, d, nn, m, &Shot { heat: 0.6, power: FLAME.power * 2.0, ..FLAME }, out);
+            // e chi sta nel getto arde, non solo dove la fiamma lo tocca
+            if let Some(f) = self.foes().into_iter().filter(|f| f.at.distance(hit) < f.r + 0.35).min_by(|a, b| a.at.distance(hit).total_cmp(&b.at.distance(hit))) {
+                self.hurt_foe(f, 0.006, d, 0.1, out);
+            }
             // il fuoco asciuga lo sporco
             if target == Target::Ground && self.dirt(hit) > 0.0 {
                 let got = self.scour(hit, 0.9, Vec3::Y, 1.2, |c| 0.16 * (1.0 - c.distance(hit) / 0.9), out);
@@ -907,13 +911,15 @@ impl World {
         let d = h.v.normalize_or(Vec3::Y);
         let stop = self.barrier(f.at, d, f.r + speed * DT + 0.12);
         if let Some((t, target, n, m)) = stop {
-            if speed > HARD && h.numb <= 0.0 {
+            // conta quanto ci va contro: trascinarlo per terra non è sbatterlo
+            let into = -h.v.dot(n);
+            if into > HARD && h.numb <= 0.0 {
                 let at = f.at + d * t;
                 bumps += 1;
                 h.numb = 0.16;
-                let hard = speed / WHIP;
+                let hard = into / WHIP;
                 out.ev.push(Ev::Rack(Sign::Bash { at, dir: d, hard }));
-                out.ev.push(Ev::Thud(at, speed * 0.5));
+                out.ev.push(Ev::Thud(at, into * 0.5));
                 out.ev.push(Ev::Sound(Snd::Flesh, at, 1.0));
                 let ram = Shot { way: Way::Pierce, radius: 0.5, wide: 0.55, power: 5.0 * hard, force: 9.0 * hard, pierce: 2.6, crack: 0.9, heat: 0.0 };
                 if target != Target::Ground || self.soil.flesh(at).is_some() {
@@ -921,7 +927,7 @@ impl World {
                 }
                 let got = self.scour(at, 1.2, d.reflect(n), 4.0, |_| 0.7 * hard, out);
                 self.reward(got.shut);
-                self.crumble_foe(f, 0.34 * hard, d, out);
+                self.crumble_foe(f, 0.20 * hard, d, out);
             }
             // rimbalza via dalla superficie
             h.v -= n * h.v.dot(n).min(0.0) * 1.35;
@@ -942,7 +948,7 @@ impl World {
                 self.fling(o, h.v * 0.7 + Vec3::Y * 3.0, out);
                 self.hurt_foe(o, 0.55 * hard, d, 2.5, out);
                 if let Some(f) = self.foe(h.id) {
-                    self.crumble_foe(f, 0.10 * hard, d, out);
+                    self.crumble_foe(f, 0.06 * hard, d, out);
                 }
             }
         }
@@ -960,7 +966,7 @@ impl World {
         let last = match f.who {
             Who::Flayed(k) => self.pack[k].pool - by <= 0.03,
             // una pulce regge due o tre botte: serve da mazza, non da proiettile
-            Who::Flea(_) if by < 0.2 => return,
+            Who::Flea(_) if by < 0.12 => return,
             _ => true,
         };
         self.hurt_foe(f, by, dir, if last { 7.0 } else { 2.0 }, out);
@@ -1270,9 +1276,14 @@ impl World {
                 if !self.yard.nails.iter().any(|n| n.id == id) {
                     self.yard.nails.push(Nail { id, to, left: 0.25, slam: false });
                 }
-                if let (super::hoarder::Hit::Slab(s), 0) = (hit, blows % 4)
-                    && self.hoard[k].slab(s).is_some()
-                {
+                // ogni tre colpi salta una lastra: quella sotto la punta, o la più vicina
+                let h = &self.hoard[k];
+                let off = |s: &usize| h.slab(*s).map_or(f32::MAX, |b| b.body.pose.translation.distance(at));
+                let near = match hit {
+                    super::hoarder::Hit::Slab(s) if h.slab(s).is_some() => Some(s),
+                    _ => (0..super::hoarder::SPOTS).filter(|s| off(s) < 1.9).min_by(|a, b| off(a).total_cmp(&off(b))),
+                };
+                if let (Some(s), 0) = (near, blows % 3) {
                     self.hoard[k].wrench(s, -d * 3.0 + Vec3::Y * 2.0, &mut self.rng, out);
                 }
             }

@@ -805,7 +805,7 @@ fn rigattiere_si_fa_la_corazza() {
 }
 
 /// Rigattiere già corazzato, fermo.
-fn armoured() -> World {
+pub(super) fn armoured() -> World {
     let mut w = junkyard(vec3(-3.0, 0.0, -6.2), vec3(1.0, 0.0, 14.0));
     for _ in 0..3600 {
         if !w.hoard[0].seeking {

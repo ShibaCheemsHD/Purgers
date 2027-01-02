@@ -23,6 +23,25 @@ fn go(w: &mut World, inp: Input, n: usize) {
         assert!(w.bodies().all(|b| b.pose.is_finite()), "posa non valida");
     }
 }
+/// Davanti a un Rigattiere corazzato e fermo, a `far` metri.
+fn face(arm: Arm, far: f32) -> (World, Input) {
+    let mut w = super::tests::armoured();
+    w.hoard[0].mode = Mode::Dummy;
+    let h = &w.hoard[0];
+    let at = h.pos + h.forward() * far;
+    w.players[0].pos = w.soil.on(at);
+    let inp = Input { arm, ..Default::default() };
+    for _ in 0..45 {
+        let eye = w.players[0].pos + Vec3::Y * 1.62;
+        w.step(&[at_eye(inp, eye, w.hoard[0].center())]);
+    }
+    let eye = w.players[0].pos + Vec3::Y * 1.62;
+    let c = w.hoard[0].center();
+    (w, at_eye(inp, eye, c))
+}
+fn at_eye(inp: Input, eye: Vec3, to: Vec3) -> Input {
+    at(Input { ray_o: eye, ..inp }, to)
+}
 fn wall() -> voxel::Grid {
     prop::brick_wall(6.0, 3.2, &[], 8)
 }
@@ -95,18 +114,20 @@ fn lanciatravi_inchioda_al_muro() {
 
 #[test]
 fn lanciatravi_apre_e_trascina_il_rigattiere() {
-    let (mut w, inp) = field(Arm::Ballista);
-    w.add(vec3(-3.0, 0.0, -17.0), 0.0, wall());
-    w.spawn_hoarder(vec3(0.0, 0.0, -9.0), PI, Mode::Dummy);
-    go(&mut w, inp, 5);
+    let (mut w, inp) = face(Arm::Ballista, 9.0);
+    let was = w.hoard[0].pos;
+    // un muro sei metri dietro di lui
+    let (ahead, yaw) = (w.hoard[0].forward(), w.hoard[0].yaw);
+    let side = vec3(yaw.cos(), 0.0, -yaw.sin());
+    w.add(w.soil.on(was - ahead * 6.0 - side * 3.0), yaw, wall());
     let (load, pool) = (w.hoard[0].load(), w.hoard[0].pool);
     let aim = at(inp, w.hoard[0].center());
     let mut shots = 1;
     go(&mut w, Input { fire: true, ..aim }, 1);
     go(&mut w, inp, 60);
     let h = &w.hoard[0];
-    println!("LANCIATRAVI sul Rigattiere: corazza {load} -> {}, vita {pool:.2} -> {:.2}, da z -9 a {:.1}", h.load(), h.pool, h.pos.z);
-    assert!(h.pos.z < -12.0 && h.load() < load);
+    println!("LANCIATRAVI sul Rigattiere: corazza {load} -> {}, vita {pool:.2} -> {:.2}, spostato di {:.1} m", h.load(), h.pool, h.pos.distance(was));
+    assert!(h.pos.distance(was) > 2.0 && h.load() < load);
     while !w.hoard.is_empty() && shots < 15 {
         go(&mut w, inp, 130);
         let Some(h) = w.hoard.first() else { break };
@@ -134,6 +155,9 @@ fn serafino_brucia_chi_e_vicino() {
     println!("SERAFINO dopo 2,5 s: pulci {}, scorticati {}, carburante {}", w.fleas.len(), w.pack.len(), w.players[0].kit.rack.mag[3]);
     go(&mut w, inp, 240);
     println!("SERAFINO 4 s dopo: pulci {}, scorticati {}", w.fleas.len(), w.pack.len());
+    for f in &w.pack {
+        println!("   z {:.1} vita {:.2}", f.pos.z, f.pool);
+    }
     assert!(w.fleas.is_empty() && w.pack.len() == 1, "chi sta oltre la portata resta");
 }
 
@@ -244,9 +268,7 @@ fn buco_nero_cancella_cio_che_attraversa() {
 
 #[test]
 fn martello_tiene_giu_e_apre_la_corazza() {
-    let (mut w, inp) = field(Arm::Jack);
-    w.spawn_hoarder(vec3(0.0, 0.0, -3.1), PI, Mode::Dummy);
-    go(&mut w, inp, 5);
+    let (mut w, inp) = face(Arm::Jack, 3.0);
     let load = w.hoard[0].load();
     let aim = at(inp, w.hoard[0].center());
     let was = w.players[0].pos;

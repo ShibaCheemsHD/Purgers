@@ -1,6 +1,5 @@
 //! Ciò che si ottiene in cinque dei luoghi unici, una volta sola per turno: dal mulino si segna la zona, al mercato
 //! c'è una scorta doppia, l'albero cavo ha la linfa, il cimitero presta un miracolo, le pietre ricaricano gli altri.
-use super::arms::{SPARE_DRUM, SPARE_TANK};
 use super::deck::Wonder;
 use super::mind::Mind;
 use super::miracle::GRACE;

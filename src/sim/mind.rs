@@ -12,7 +12,7 @@
 //! - il rigattiere bada alla sua roba, avverte una volta, e poi viene avanti dritto senza più fermarsi.
 use super::flayed::{Act, flat};
 use super::flea::{self, Goal};
-use super::{Arm, DT, Ev, Mode, Out, Player, Snd, World, wrap};
+use super::{DT, Ev, Mode, Out, Player, Snd, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 

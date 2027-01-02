@@ -12,7 +12,7 @@ use super::icons::Icon;
 use super::opts::{DOS, Do, Opts};
 use super::ui::{self, ALARM, BLOOD, BONE, COAL, COLD, GRACE, Kit, LAMP, Panel, SKY, SOOT, Sign, alter, column, free, middle, row};
 use super::{Cam, Look, View};
-use crate::sim::arms::{DRUM, REFILL, RELOAD, SPARE_DRUM, SPARE_TANK, TANK};
+use crate::sim::arms::{DRUM, REFILL, RELOAD, TANK};
 use crate::sim::deck::{SEATS as DECK, Wonder};
 use crate::sim::depot::Stop;
 use crate::sim::miracle::{PERCH, Sign as Mark};

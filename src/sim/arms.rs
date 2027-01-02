@@ -7,7 +7,7 @@
 use super::flayed::flat;
 use super::pay::{Mod, Mods};
 use super::plow::{Push, Slam};
-use super::{Arm, BURST, DT, Ev, Input, Out, Player, Shot, Snd, Target, Way, World, wrap};
+use super::{Arm, BURST, DT, Ev, Input, Out, Shot, Snd, Target, Way, World, wrap};
 use bevy::math::{Quat, Vec3, vec3};
 
 /// Colpi in un serbatoio di Caldaia e in un tamburo di Punzone.
