@@ -452,7 +452,8 @@ fn studio(c0: vec3<f32>, uv: vec2<f32>, a: f32, d: f32) -> vec3<f32> {
             let l = lum(c);
             // il rosso della carne e l'oro restano: marcisce ciò che era vivo e verde, e il resto si spegne
             let red = smoothstep(0.35, 0.75, (c.r - max(c.g, c.b)) / max(c.r, 0.001));
-            let rot = mix(vec3<f32>(l), c, 0.22) * vec3<f32>(0.80, 0.66, 0.68);
+            // appassito, non grigio: senza tinta l'erba sembrava un difetto dell'immagine
+            let rot = mix(vec3<f32>(l), c, 0.34) * vec3<f32>(1.02, 0.70, 0.45);
             c = mix(c, rot, ill * 0.92 * (1.0 - red) * (1.0 - smoothstep(0.9, 2.0, l)));
             // la terra guasta è già scura di suo: nell'ombra del sole si alza, o attorno ai nidi non si legge più chi arriva
             c *= 1.0 + 1.1 * ill * (1.0 - smoothstep(0.01, 0.40, max(c.r, max(c.g, c.b))));

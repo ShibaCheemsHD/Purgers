@@ -324,6 +324,10 @@ impl Look {
         self.fov_kick += up;
         self.trauma = (self.trauma + shake * 0.5).min(1.0);
     }
+    /// Lo sguardo si allarga di colpo, senza che la mira si alzi.
+    pub fn lunge(&mut self, v: f32) {
+        self.fov_kick += v;
+    }
     pub fn shake(&mut self, v: f32) {
         self.trauma = (self.trauma + v).min(1.0);
     }
@@ -514,7 +518,7 @@ impl Plugin for ViewPlugin {
 }
 
 /// Il nome di questa versione, nel titolo della finestra e nei registri.
-pub const NAMED: &str = "Purgers - prova 39";
+pub const NAMED: &str = "Purgers - prova 47";
 
 #[derive(Component)]
 pub struct Cam;

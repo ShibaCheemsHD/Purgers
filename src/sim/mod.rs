@@ -18,6 +18,7 @@ pub mod lazarus;
 pub mod locusts;
 pub mod deck;
 pub mod depot;
+pub mod dash;
 pub mod dig;
 pub mod flayed;
 pub mod skinned;
@@ -70,6 +71,7 @@ mod stand;
 pub mod supply;
 pub mod swarm;
 pub mod spit;
+pub mod strain;
 pub mod throat;
 pub mod tumor;
 pub mod vault;
@@ -346,6 +348,8 @@ pub enum Ev {
     },
     /// Colpo d'ala, da dove parte.
     Wing(Vec3),
+    /// Lo scatto: da dove, verso dove, e se ha schivato un colpo all'ultimo.
+    Dash { at: Vec3, way: Vec3, clean: bool },
     /// Il volo: le ali si aprono, sfonda qualcosa di materia `m`, ci si pianta contro.
     Unfurl {
         at: Vec3,
@@ -604,6 +608,10 @@ pub struct Player {
     want_jump: f32,
     want_fire: f32,
     pub since_shot: f32,
+    /// Lo scatto in corso.
+    pub rush: Option<dash::Rush>,
+    /// Quanto lo stanno premendo: vedi `strain`.
+    pub strain: strain::Strain,
     /// Arma che aveva in mano al passo prima.
     held: Arm,
     pub kit: arms::Kit,
@@ -846,6 +854,8 @@ impl World {
                     want_jump: 0.0,
                     want_fire: 0.0,
                     since_shot: 99.0,
+                    rush: None,
+                    strain: Default::default(),
                     held: Arm::Burst,
                     kit: Default::default(),
                     halo: Default::default(),
@@ -993,6 +1003,8 @@ impl World {
         self.ids += 1;
         let mut prop = Prop::new(self.ids, at, yaw, grid);
         prop.body.pose.rotation *= bevy::math::Quat::from_rotation_z(lean);
+        // anche la posa di prima: chi sta fermo non la riallinea mai, e disegnato a metà fra le due traballava a ogni fotogramma
+        prop.body.prev = prop.body.pose;
         let g = &prop.body.grid;
         let made = || crash::planted(g).unwrap_or_else(|| SharedShape::ball(0.01));
         let shell = match g.twin() {
@@ -1067,7 +1079,7 @@ impl World {
         let least = if self.shift.is_some() { 0.0 } else { 1.0 };
         for (push, dmg) in std::mem::take(&mut out.hurt) {
             let p = &mut self.players[who];
-            if p.hp <= 0.0 || p.drop || p.leap.is_some() {
+            if p.hp <= 0.0 || p.drop || p.leap.is_some() || p.veiled() {
                 continue;
             }
             p.vel += push;
@@ -1084,6 +1096,7 @@ impl World {
             p.hp = (p.hp - dmg).max(least); // si muore solo durante un turno
             p.hurt.last = dmg + if p.since_hurt < 0.8 { p.hurt.last } else { 0.0 };
             p.since_hurt = 0.0;
+            p.strain.struck(dmg);
             p.bite = (-push).with_y(0.0).normalize_or_zero();
             out.ev.push(Ev::Hurt);
             out.ev.push(Ev::Sound(Snd::Thud, p.pos, 1.0));
@@ -1136,9 +1149,20 @@ impl World {
             // dentro la creatura, se c'è una strada, si segue quella
             let road = target != to && self.soil.aboard(at);
             let rung = if climbing || rival.is_some() || road { None } else { self.rung(at, who) };
+            let calm = self.players[who].strain.hold(self.raging());
             let f = &mut self.pack[i];
             f.rung = rung;
+            f.wait = calm && rival.is_none();
+            f.unseen = {
+                let p = &self.players[who];
+                flat(at - p.pos).normalize_or_zero().dot(mind::view(p)) < 0.35
+            };
+            let ready = !f.striking(0.0);
             f.update(DT, target, &Land { props: &self.props, soil: &self.soil }, &mut self.rng, out);
+            if ready && f.poised() && rival.is_none() {
+                self.players[who].strain.swung();
+            }
+            let f = &mut self.pack[i];
             f.pos = gloom::hold(f.pos, 0.0);
             match rival {
                 Some(r) => self.betray(r, out),
@@ -1256,6 +1280,7 @@ impl World {
             let inp = &self.tend(i, inp, &mut out);
             let inp = &self.halo(i, inp, &mut out);
             self.move_player(i, inp, &mut out);
+            self.barge(i, &mut out);
             self.fire(i, inp, &mut out);
         }
         self.run_miracles(&mut out);
@@ -1272,6 +1297,7 @@ impl World {
             r.look(p.pos, self.tick, &Land { props: &self.props, soil: &self.soil });
         }
         self.run_clime(&mut out);
+        self.run_strain();
         self.sense(&mut out);
         self.lead(&mut out);
         self.run_pack(&mut out);
@@ -1664,17 +1690,37 @@ impl World {
             p.vel.y = JUMP;
             (p.grounded, p.want_jump, p.air) = (false, 0.0, 1.0);
         }
-        Self::flap(p, inp, dir, out);
+        self.flap(i, inp, out);
+        let p = &mut self.players[i];
+        let rush = p.rush.as_ref().map(|r| r.vel());
+        if let Some(v) = rush {
+            // finché le ali spingono non c'è peso né attrito
+            (p.vel, p.grounded, p.air) = (v, false, 1.0);
+        }
         // coi piedi a terra non si preme contro il terreno: il passo si incepperebbe
-        if !p.grounded {
+        if !p.grounded && rush.is_none() {
             p.vel.y -= FALL * DT;
         }
         let (from, want, rising) = (p.pos, p.vel * DT, p.vel.y > 0.0);
-        let (moved, ground) = self.walk(i, from, want, rising);
+        // a questa velocità un passo intero scavalcherebbe un muretto sottile
+        let (moved, ground) = if rush.is_some() {
+            let (a, _) = self.walk(i, from, want * 0.5, rising);
+            let (b, g) = self.walk(i, from + a, want * 0.5, rising);
+            (a + b, g)
+        } else {
+            self.walk(i, from, want, rising)
+        };
         let p = &mut self.players[i];
         p.pos += moved;
         // contro un ostacolo la velocità si perde, non si accumula
         let got = moved / DT;
+        if let Some(v) = rush
+            && flat(got).length() < flat(v).length() * 0.35
+            && got.y < v.y * 0.5 + 0.1
+        {
+            // contro un muro lo scatto finisce lì
+            p.rush = None;
+        }
         for a in [0, 2] {
             if got[a].abs() < p.vel[a].abs() * 0.5 {
                 p.vel[a] = got[a];
@@ -1684,7 +1730,8 @@ impl World {
             p.vel.y = 0.0;
         }
         let near = 0.35 + 0.40 * SIZE;
-        for f in &self.pack {
+        // chi scatta non rimbalza sui corpi: li travolge (`barge`)
+        for f in self.pack.iter().filter(|_| rush.is_none()) {
             let c = f.center();
             let d = vec3(p.pos.x - c.x, 0.0, p.pos.z - c.z);
             if d.length() < near && p.pos.y < c.y + 0.2 && c.y < p.pos.y + 2.2 {
@@ -1807,11 +1854,13 @@ impl World {
         }
         let mut to = at + go.translation;
         let mut grounded = go.grounded;
-        // la testa contro un soffitto
-        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(to + Vec3::Y * 1.80) < 0.12) {
+        // la testa contro un soffitto. In uno scatto il passo entra di parecchio nel muro che si ha davanti, prima di esserne
+        // spinto fuori: lì la testa si guarda sopra dov'era, se no il muro farebbe da soffitto e non si salirebbe
+        let head = if flat_want.length() > 0.12 { vec3(at.x, to.y, at.z) } else { to };
+        if rising && self.soil.hulk.as_ref().is_some_and(|h| h.dist(head + Vec3::Y * 1.80) < 0.12) {
             to.y = to.y.min(at.y);
         }
-        if rising && self.props.near(to, 0.22).any(|w| w.probe(to, 0.22, 1.72, 1.88).is_some()) {
+        if rising && self.props.near(head, 0.22).any(|w| w.probe(head, 0.22, 1.72, 1.88).is_some()) {
             to.y = to.y.min(at.y);
         }
         if let Some((push, _)) = self.props.probe(to, 0.34, STEP + 0.02, 1.7) {

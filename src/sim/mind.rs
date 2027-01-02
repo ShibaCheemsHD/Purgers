@@ -208,7 +208,7 @@ impl Mind {
 }
 
 /// Da che parte guarda chi gioca, sul piano.
-fn view(p: &Player) -> Vec3 {
+pub(super) fn view(p: &Player) -> Vec3 {
     vec3(-p.yaw.sin(), 0.0, -p.yaw.cos())
 }
 fn angle(d: Vec3) -> f32 {
@@ -220,13 +220,19 @@ fn spoke(a: f32) -> Vec3 {
 
 /// Quanti possono attaccare insieme, su `n` che lo sanno: scorticati e pulci si dividono gli stessi posti.
 pub fn budget(n: usize) -> usize {
-    (1 + n / 5).min(8) + (n.saturating_sub(30) / 10).min(12)
+    (1 + n / 5).min(6) + (n.saturating_sub(30) / 12).min(6)
 }
 impl super::Player {
     /// A terra, o appena rialzato e ancora senza fiato.
     fn floored(&self) -> bool {
         self.limp.is_some() || self.steady > 0.0
     }
+}
+/// Toglie uno a chi è di troppo; falso quando non ce n'è più.
+fn k_over(over: &mut usize) -> bool {
+    let some = *over > 0;
+    *over = over.saturating_sub(1);
+    some
 }
 /// Quanti scorticati saltano addosso nello stesso momento.
 const LEAPS: usize = 3;
@@ -497,7 +503,7 @@ impl World {
             .or(Some(at))
     }
     /// L'orda di un nido si sta chiudendo: per qualche secondo attaccano in molti di più.
-    fn raging(&self) -> bool {
+    pub(super) fn raging(&self) -> bool {
         (0.0..FURY).contains(&(self.time - self.close))
     }
 
@@ -628,7 +634,10 @@ impl World {
             let (all, hot) = self.press();
             // con tante pulci in giro un posto resta a loro
             let raging = self.raging();
-            let places = mercy(budget(all) << raging as u32, self.players[who].floored());
+            let easing = self.players[who].strain.easing();
+            let places = if easing { (1 + all / 20) << raging as u32 } else { budget(all) << raging as u32 };
+            let places = mercy(places, self.players[who].floored());
+            let mut over = hot.saturating_sub(places);
             let mut left = places.saturating_sub(hot).min((3 + all / 15) << raging as u32);
             if all > n && places > 1 && !self.fleas.iter().any(|f| f.biting()) {
                 left = left.saturating_sub(1);
@@ -655,7 +664,8 @@ impl World {
 
                 if m.stung && m.mood == Mood::Stalk && !f.mad() {
                     // colpito: l'impulsivo si butta, il prudente scarta di lato
-                    if hot > 0.45 {
+                    if hot > 0.45 && left > 0 {
+                        left -= 1;
                         m.turn(Mood::Hunt);
                         m.blows = 0;
                     } else if m.pass <= 0.0 {
@@ -665,8 +675,15 @@ impl World {
                 }
                 m.stung = false;
                 // chi è ridotto male o brucia non aspetta più niente
-                if f.mad() {
+                // ma anche lui aspetta che si liberi un posto, a meno che bruci: se no ogni ferito in più era un attacco in più
+                if f.mad() && m.mood == Mood::Stalk && (left > 0 || f.burning) {
+                    left = left.saturating_sub(1);
                     m.turn(Mood::Hunt);
+                }
+                if easing && m.mood == Mood::Hunt && k_over(&mut over) && !f.burning && dist > 3.0 && matches!(f.act, Act::Run) {
+                    // il momento di respiro: chi non è già sotto si riallarga
+                    m.turn(Mood::Stalk);
+                    (m.plan, m.mull) = (Plan::Circle, 1.5);
                 }
                 let most = 1 + (hot > 0.6) as u32;
                 if m.mood == Mood::Hunt && m.blows >= most && !f.mad() && matches!(f.act, Act::Run) {
@@ -737,7 +754,7 @@ impl World {
                         m.slot = wrap(m.slot + want.clamp(-0.55 * DT, 0.55 * DT));
                     }
                     if dist < m.ring + 3.0 {
-                        let least = 5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear + FILES[m.layer as usize].1 + stray;
+                        let least = 5.0 + 1.6 * (1.0 - hot) + 1.5 * m.fear + FILES[m.layer as usize].1 + stray + if easing { 3.0 } else { 0.0 };
                         // chi avanza di fila non ci mette mezzo minuto; chi torna indietro si allarga piano
                         m.ring = if m.ring > least {
                             (m.ring - if m.ring > least + 3.0 { 2.5 } else { 0.35 } * DT).max(least)

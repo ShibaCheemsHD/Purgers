@@ -1000,7 +1000,8 @@ impl World {
         }
         // da fuori arriva solo chi viene chiamato: da un otre che avvisa un nido, o da chi gioca col montacarichi
         let siege = matches!(s.phase, Phase::Called(_) | Phase::Here(_));
-        s.next -= DT;
+        // chi è già alle strette ha qualche secondo in più prima del prossimo gruppo
+        s.next -= DT * if self.players.iter().any(|p| p.strain.easing()) { 0.4 } else { 1.0 };
         if siege && s.next < 0.0 && s.down.is_none() {
             s.next = SIEGE.1;
             if self.alive() + self.due.len() < SIEGE.0
