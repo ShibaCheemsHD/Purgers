@@ -248,9 +248,13 @@ impl World {
         let mut out = Out::default();
         match s.quest.goal {
             goal @ (Goal::Purge | Goal::Close) => {
-                let mine = |n: &super::nest::Nest| !n.lone() && n.aboard.is_none() && (goal == Goal::Close || n.kind == Kind::Womb);
-                for n in self.nests.iter_mut().filter(|n| mine(n)).take(2) {
-                    n.throats.iter_mut().for_each(|t| t.alive = false);
+                let womb = |k: &usize| self.nests[*k].kind == Kind::Womb;
+                let mut mine: Vec<usize> = (0..self.nests.len()).filter(|k| !self.nests[*k].lone() && self.nests[*k].aboard.is_none()).collect();
+                mine.retain(|k| goal == Goal::Close || womb(k));
+                // il Grembo per ultimo: serve intero ad altre due missioni
+                mine.sort_by_key(womb);
+                for k in mine.into_iter().take(2) {
+                    self.nests[k].throats.iter_mut().for_each(|t| t.alive = false);
                 }
             }
             Goal::Hunt => {
