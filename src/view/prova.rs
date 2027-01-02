@@ -1947,27 +1947,33 @@ fn play(name: &str, f: u32, v: &mut View, l: &mut Look, flow: &mut Flow) {
         return;
     }
     if name == "calata" {
-        // la partenza per intero: la pianta sul vetro, il punto, la cupola che si apre; poi lo schianto lo fa la simulazione
+        // il Tuffo per intero: ci si alza sulla miniatura, si cerca il posto, giù, e le ali all'ultimo
         let q = if brisk() { 2 } else { 1 };
         let g = f * q;
         if flow.stage == Stage::Shift {
-            let t = v.sim.players[0].leap.as_ref().is_some();
-            l.cmd = Input { mv: vec2(if t { 0.5 } else { 0.0 }, 0.0), yaw: l.yaw, pitch: l.pitch, ..default() };
+            let p = &v.sim.players[0];
+            let fall = matches!(p.leap, Some(crate::sim::miracle::Leap::Fall { .. }));
+            let high = p.pos.y - v.sim.soil.at(p.pos);
+            if fall {
+                l.pitch += (if high > 130.0 { -0.80 } else { -1.15 } - l.pitch) * 0.05;
+                l.yaw += if high > 130.0 { 0.006 } else { 0.0 };
+            }
+            l.cmd = Input { jump: fall && high < 34.0, yaw: l.yaw, pitch: l.pitch, ..default() };
             return;
         }
-        let p = vec2(zone().land.x * 0.4, zone().land.y * 0.4);
-        let to = super::launch::inked(p);
-        if g <= 150 {
+        let to = super::launch::inked(vec2(zone().land.x * 0.4, zone().land.y * 0.4));
+        if g <= 40 {
             let w = &mut v.sim.players[0];
-            let from = to + vec3(4.0, 0.0, 5.0);
-            (w.pos, l.yaw, l.pitch) = (from.lerp(to, super::motion::span(g as f32, 70.0, 145.0)), 0.45, -0.62);
+            (w.pos, l.yaw, l.pitch) = (to + vec3(5.0, 0.0, 4.0), 0.45, -0.62);
             w.prev = w.pos;
         }
-        if g == 2 {
+        if g == 42 {
             (flow.scope, flow.dirty) = (true, true);
         }
-        if g == 156 {
-            (flow.scope, flow.crash, flow.launch) = (false, Some(p), true);
+        let off = Quat::from_rotation_y(-l.yaw) * (to - v.sim.players[0].pos);
+        l.cmd.mv = if (110..230).contains(&g) { vec2(off.x, -off.z).clamp_length_max(0.6) } else { Vec2::ZERO };
+        if g == 236 {
+            (flow.scope, flow.launch) = (false, true);
         }
         return;
     }

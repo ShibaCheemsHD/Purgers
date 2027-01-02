@@ -849,7 +849,7 @@ pub fn update(
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
     let riding = sim.shift.as_ref().is_some_and(|s| s.riding());
-    let dove = matches!(sim.players[0].leap, Some(crate::sim::miracle::Leap::Dove { .. }));
+    let dove = matches!(sim.players[0].leap, Some(crate::sim::miracle::Leap::Fall { .. }));
     let fight = live && !dove && matches!(flow.stage, Stage::Shift | Stage::Range);
     let map = look.map && live && flow.stage == Stage::Shift;
     c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
@@ -861,7 +861,7 @@ pub fn update(
     c.back(Tag::Hood, Color::srgba(0.0, 0.0, 0.0, (p.dark * 1.7).min(1.0)));
     c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
-    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > if flow.crash.is_some() { 2.7 } else { 0.4 });
+    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4 && flow.dive <= 0.0);
 
     events(&view, &mut b, dt);
     b.fps.0 += dt;
@@ -1484,7 +1484,9 @@ fn pins(c: &mut Canvas, all: &[Place], p: &Player, cam: &Camera, at: &Transform,
     let mut taken: Vec<Vec2> = vec![];
     // durante un lancio i segni lasciano libero il mirino e ciò che ci sta sotto
     let clear = if p.halo.open.is_some() { 150.0 } else { 74.0 };
-    let mut all = all.iter().filter(|q| !off && !q.done);
+    // dal cielo contano solo i posti grandi: l'obiettivo, i nidi, il montacarichi
+    let fall = matches!(p.leap, Some(crate::sim::miracle::Leap::Fall { .. }));
+    let mut all = all.iter().filter(|q| !off && !q.done && !(fall && q.seen < f32::MAX));
     for k in 0..PINS {
         let spot = all.find_map(|q| {
             let far = (q.at - p.pos).with_y(0.0).length();
@@ -1600,6 +1602,10 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
     let boon = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.boons[s.near_boon(p.pos)?]));
     let house = sim.shift.as_ref().filter(|_| flow.stage == Stage::Shift && p.hp > 0.0).and_then(|s| Some(&s.town[s.near_house(p.pos)?]));
     let (key, say, warn) = match (flow.stage, &sim.shift) {
+        _ if flow.stage == Stage::Shift && let Some(crate::sim::miracle::Leap::Fall { open, .. }) = p.leap => match open {
+            None => (true, "Open your wings", "The later you open, the harder you hit"),
+            Some(_) => (false, "", ""),
+        },
         _ if let Some(s) = post => {
             let (say, warn) = s.quest.goal.verb();
             (true, say, warn)
@@ -1620,10 +1626,7 @@ fn prompt(c: &mut Canvas, sim: &Sim, flow: &Flow, p: &Player) {
         _ if near == Some(false) && full => (true, "Ammo crate", "Ammo already full: it stays here, come back later"),
         _ if near == Some(false) => (true, "Open the crate", "Rounds for Boiler and Punch"),
         (Stage::Depot, _) => match sim.stop() {
-            _ if flow.scope => match super::launch::barred(&flow.zone, super::launch::ashore(p.pos)) {
-                Some(_) => (false, "", ""),
-                None => (true, "Crash here", "Walk the map to move the crash point"),
-            },
+            _ if flow.scope => (true, "Dive", "Fly over the map first. You steer all the way down"),
             Some(Stop::Map) if flow.here().is_some() => (true, "Drop here", "Or walk onto another mission"),
             Some(Stop::Map) => (true, "Rise to the dome", "See the whole war from above, and choose"),
             Some(Stop::Rack) => (true, "Weapon rack", "What each weapon does, and its mods"),
@@ -1815,7 +1818,7 @@ fn drop_page(c: &mut Canvas, flow: &Flow) {
     if flow.stage != Stage::Drop {
         return;
     }
-    let wait = flow.t > 4.0;
+    let wait = !flow.range && flow.t > 1.5;
     let (title, say) = match flow.range {
         true => ("Test range".into(), "One moment, getting it ready".into()),
         false if wait => (flow.title(), "The zone is still taking shape".into()),

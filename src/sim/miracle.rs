@@ -10,7 +10,7 @@ use super::flayed::{Bit, flat};
 use super::voxel::{Grid, hash3, mat};
 use super::{Body, DT, Ev, Group, Input, Out, Rng, Shot, Snd, Target, Way, World, model};
 use super::{G_BODY, G_DEBRIS, G_STATIC, groups};
-use bevy::math::{IVec3, Vec3, vec3};
+use bevy::math::{EulerRot, IVec3, Quat, Vec3, vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 use std::sync::OnceLock;
@@ -536,21 +536,21 @@ pub enum Leap {
     Plunge { from: Vec3, to: Vec3, t: f32 },
     /// Sul Carro di fuoco: dove sono i piedi lo dice lui, a ogni passo.
     Ride { seat: Vec3 },
-    /// Appesi alla Colombina, dal cielo fino al punto dove ci si schianta: `to` si corregge in volo (`World::swoop`).
-    Dove { from: Vec3, to: Vec3, first: Vec3, t: f32, holes: u8 },
+    /// Il Tuffo dentro la mappa: a testa in giù dal cielo, guidato con lo sguardo (`World::steer`). `open` = quanto si era
+    /// alti quando si sono aperte le ali, e da quanti secondi.
+    Fall { at: Vec3, vel: Vec3, t: f32, open: Option<(f32, f32)> },
 }
-/// Il volo della Colombina: quanto dura, quanto si può correggere attorno al punto scelto, da quando non si corregge più.
-pub const FLIGHT: f32 = 5.6;
-pub const STRAY: f32 = 45.0;
-pub const LOCK: f32 = FLIGHT - 0.7;
-/// Da quanto in alto e da quanto indietro arriva.
-const SKYWARD: (f32, f32) = (250.0, 190.0);
-/// Dov'è la Colombina a `k` del suo volo: esce dalle nuvole quasi in piano, poi piega e viene giù sempre più ripida.
-pub fn swoop(from: Vec3, to: Vec3, k: f32) -> Vec3 {
-    let k = k.clamp(0.0, 1.0);
-    let u = k * (0.45 + 0.55 * k);
-    let knee = from.lerp(to, 0.74).with_y(to.y + (from.y - to.y) * 0.80);
-    from * (1.0 - u) * (1.0 - u) + knee * 2.0 * u * (1.0 - u) + to * u * u
+/// Da quanto in alto comincia il Tuffo.
+pub const SKY: f32 = 300.0;
+/// A che velocità si va ad ali chiuse, e aperte.
+const DIVE: f32 = 64.0;
+const GLIDE: f32 = 19.0;
+/// Aprire le ali a questa altezza è perfetto; da quest'altra in su si atterra piano e in silenzio.
+pub const BRINK: f32 = 24.0;
+const QUIET: f32 = 130.0;
+/// Quanto picchia chi tocca terra: 0 = in punta di piedi, 1 = aperte all'ultimo. Chi non le apre pianta la faccia.
+pub fn impact(open: Option<(f32, f32)>) -> f32 {
+    open.map_or(0.55, |(h, _)| 1.0 - ((h - BRINK) / (QUIET - BRINK)).clamp(0.0, 1.0))
 }
 impl Leap {
     /// Dove si è dopo un passo, e se è finito. Dal cielo si scende solo scegliendo: vedi `World::aloft`.
@@ -577,11 +577,8 @@ impl Leap {
                 (top.lerp(*to, k * k), *t >= PLUNGE)
             }
             Leap::Ride { seat } => (*seat, false),
-            Leap::Dove { from, to, t, .. } => {
-                *t += DT;
-                // a terra lo mette `World::arrive`, che sa che cosa ha sfondato
-                (swoop(*from, *to, *t / FLIGHT), false)
-            }
+            // dove si è lo ha già deciso `World::steer`, che conosce il terreno
+            Leap::Fall { at, .. } => (*at, false),
         }
     }
     /// Secondi che restano in cielo, se si sta scegliendo dove cadere.
@@ -1019,43 +1016,62 @@ impl World {
         true
     }
 
-    /// Si entra in zona sulla Colombina: il punto scelto sulla mappa, e da che parte si arriva (verso `yaw`).
-    pub fn launch_dove(&mut self, i: usize, at: bevy::math::Vec2, yaw: f32) {
-        let to = self.soil.on(vec3(at.x, 0.0, at.y));
-        let back = vec3(yaw.sin(), 0.0, yaw.cos());
-        let from = to + back * SKYWARD.1 + Vec3::Y * SKYWARD.0;
+    /// Si entra in zona di testa, sopra il punto lasciato sulla miniatura e guardando dove si guardava.
+    pub fn launch_fall(&mut self, i: usize, at: bevy::math::Vec2, yaw: f32) {
+        let at = self.soil.on(vec3(at.x, 0.0, at.y)) + Vec3::Y * SKY;
         let p = &mut self.players[i];
-        (p.pos, p.prev, p.vel, p.drop, p.grounded, p.yaw) = (from, from, Vec3::ZERO, false, false, yaw);
-        p.leap = Some(Leap::Dove { from, to, first: to, t: 0.0, holes: 0 });
+        (p.pos, p.prev, p.vel, p.drop, p.grounded, p.yaw) = (at, at, Vec3::ZERO, false, false, yaw);
+        p.leap = Some(Leap::Fall { at, vel: Vec3::NEG_Y * 48.0, t: 0.0, open: None });
     }
-    /// In volo si corregge il punto; prima di toccare terra si sfonda ciò che c'è in mezzo, tetti compresi.
-    pub(super) fn steer(&mut self, i: usize, inp: &Input, out: &mut Out) {
-        let Some(Leap::Dove { from, to, first, t, mut holes }) = self.players[i].leap else { return };
-        let mut aim = to;
-        if t < LOCK {
-            let (s, c) = inp.yaw.sin_cos();
-            let mv = inp.mv.clamp_length_max(1.0);
-            let push = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c) * 26.0 * DT;
-            let off = (flat(to - first) + push).clamp_length_max(STRAY);
-            let lim = super::ARENA - 12.0;
-            aim = self.soil.on((first + off).clamp(Vec3::splat(-lim), Vec3::splat(lim)).with_y(0.0));
+    /// Dove si finisce andando dritti così.
+    pub fn footfall(&self, at: Vec3, vel: Vec3) -> Vec3 {
+        let mut p = at;
+        for _ in 0..4 {
+            p = at + vel * ((at.y - self.soil.at(p)) / (-vel.y).max(6.0)).max(0.0);
         }
-        let me = swoop(from, aim, t / FLIGHT);
-        let on = swoop(from, aim, (t + DT) / FLIGHT);
-        if t > FLIGHT * 0.6 && holes < 3 {
-            let d = on - me;
-            let (far, what, ..) = self.look(me, d.normalize_or(Vec3::NEG_Y), d.length() * 1.5);
-            if matches!(what, super::Target::Prop(_) | super::Target::Chunk(_)) {
-                holes += 1;
-                self.blast(me + d.normalize_or(Vec3::NEG_Y) * far, out);
+        self.soil.on(p)
+    }
+    /// Si cade dove si guarda. I nidi e l'orlo della mappa respingono: sotto i primi è scavato, oltre il secondo non c'è niente.
+    pub(super) fn steer(&mut self, i: usize, inp: &Input, out: &mut Out) {
+        let Some(Leap::Fall { at, mut vel, mut t, mut open }) = self.players[i].leap else { return };
+        t += DT;
+        let high = at.y - self.soil.at(at);
+        match &mut open {
+            Some(o) => o.1 += DT,
+            None if (inp.jump || inp.hand) && t > 0.5 => {
+                open = Some((high, 0.0));
+                out.ev.push(Ev::Wing(at));
+            }
+            None => {}
+        }
+        let (fast, grip, flat_most) = if open.is_some() { (GLIDE, 4.2, -0.45) } else { (DIVE, 1.7, -0.62) };
+        let look = Quat::from_euler(EulerRot::YXZ, inp.yaw, inp.pitch.clamp(-1.50, flat_most), 0.0) * Vec3::NEG_Z;
+        // anche i tasti spostano: di lato e avanti rispetto a dove si guarda
+        let (s, c) = inp.yaw.sin_cos();
+        let mv = inp.mv.clamp_length_max(1.0);
+        let side = vec3(mv.x * c - mv.y * s, 0.0, -mv.x * s - mv.y * c) * fast * 0.35;
+        vel += ((look + Vec3::NEG_Y * 0.25).normalize() * fast + side - vel) * (1.0 - (-grip * DT).exp());
+        let end = self.footfall(at, vel);
+        let left = (high / (-vel.y).max(6.0)).max(0.12);
+        let mut push = flat(end.clamp(Vec3::splat(12.0 - super::ARENA), Vec3::splat(super::ARENA - 12.0)) - end);
+        for n in self.nests.iter().filter(|n| !n.lone()) {
+            let (d, r) = (flat(end - n.at), n.reach + 9.0);
+            if d.length() < r {
+                push += d.normalize_or(Vec3::X) * (r - d.length());
             }
         }
-        self.players[i].leap = Some(Leap::Dove { from, to: aim, first, t, holes });
+        vel += push / left * (1.0 - (-9.0 * DT).exp());
+        let (far, what, ..) = self.look(at, vel.normalize_or(Vec3::NEG_Y), vel.length() * DT * 1.5);
+        if matches!(what, super::Target::Prop(_) | super::Target::Chunk(_)) {
+            // tetti e rami non fermano nessuno
+            self.blast(at + vel.normalize_or(Vec3::NEG_Y) * far, out);
+        }
+        self.players[i].leap = Some(Leap::Fall { at: at + vel * DT, vel, t, open });
     }
-    /// La Colombina è arrivata?
-    pub(super) fn crashed(&mut self, i: usize) -> Option<Vec3> {
+    /// Chi si tuffava ha toccato terra? Dove, e con che forza; niente se non ha mai aperto le ali.
+    pub(super) fn crashed(&mut self, i: usize) -> Option<(Vec3, Option<(f32, f32)>)> {
         match self.players[i].leap {
-            Some(Leap::Dove { to, t, .. }) if t >= FLIGHT => Some(to),
+            Some(Leap::Fall { at, open, .. }) if at.y <= self.soil.at(at) + 0.3 => Some((self.soil.on(at), open)),
             _ => None,
         }
     }

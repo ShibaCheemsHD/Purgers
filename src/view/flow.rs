@@ -158,6 +158,8 @@ pub struct Flow {
     /// Si sta scegliendo dove schiantarsi, sulla pianta stesa sotto la cupola; e il punto scelto.
     pub scope: bool,
     pub crash: Option<Vec2>,
+    /// Da quanto ci si è buttati nella miniatura; zero finché si sta appesi sopra.
+    pub dive: f32,
     /// Si cammina sulla mappa della guerra: le scritte stanno attorno a chi cammina.
     pub walk: bool,
     pub spoils: f32,
@@ -195,6 +197,7 @@ impl Flow {
             launch: false,
             scope: false,
             crash: None,
+            dive: 0.0,
             walk: false,
             kept: None,
             keeps: !scripted,
@@ -250,7 +253,7 @@ impl Flow {
         (z.brief, z.rank) = (brief, rank);
         self.take_zone(z);
     }
-    /// Si sta uscendo dalla cupola appesi alla Colombina.
+    /// Si sta tuffando nella miniatura.
     pub fn leaving(&self) -> bool {
         self.stage == Stage::Drop && !self.range || self.launch
     }
@@ -649,9 +652,7 @@ pub fn run(
             match near {
                 Some(Stop::Map) if flow.scope => {
                     let p = super::launch::ashore(view.sim.players[0].pos);
-                    if super::launch::barred(&flow.zone, p).is_none() {
-                        (flow.crash, flow.launch, flow.scope, flow.dirty) = (Some(p), true, false, true);
-                    }
+                    (flow.crash, flow.launch, flow.scope, flow.dirty) = (Some(p), true, false, true);
                 }
                 Some(Stop::Map) if let Some(k) = flow.here() => flow.depart(k),
                 Some(Stop::Map) => {
@@ -695,9 +696,9 @@ pub fn run(
             flow.go(Stage::Drop);
         }
     }
-    let ready = flow.stage == Stage::Drop && flow.t > PLUNGE;
+    let ready = flow.stage == Stage::Drop && if flow.range { flow.t > PLUNGE } else { flow.dive > super::launch::DIVE };
     if let Some(j) = &flow.job {
-        match j.news(flow.block && ready) {
+        match j.news(flow.block && flow.stage == Stage::Drop && flow.t > 0.9) {
             News::Wait => {}
             News::Ready(mut b) => {
                 // nelle prove si entra subito: le superfici passano tutte insieme
@@ -727,14 +728,12 @@ pub fn run(
                 (p.kit.spare_tank, p.kit.spare_drum) = (p.kit.spare_tank * 2, p.kit.spare_drum * 2);
             }
             if let Some(c) = flow.crash.take().filter(|_| !flow.range) {
-                // si arriva dalla parte opposta all'obiettivo: cadendo lo si ha davanti
-                let to = flow.zone.lift - c;
-                let yaw = (-to.x).atan2(-to.y);
-                view.sim.launch_dove(0, c, yaw);
+                // si continua a guardare dove si guardava sulla miniatura
+                view.sim.launch_fall(0, c, look.yaw);
             }
             look.yaw = view.sim.players[0].yaw;
             look.mode = Mode::Dummy;
-            (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { -0.75 }, 0.0);
+            (look.pitch, look.aim_t) = (if flow.range { 0.0 } else { look.pitch }, 0.0);
             (flow.white, flow.hold) = (1.0, 8);
             flow.go(if flow.range { Stage::Range } else { Stage::Shift });
         }

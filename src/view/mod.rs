@@ -278,8 +278,10 @@ pub struct Look {
     /// Quanto il corpo incassa: chi guarda scende un poco con lui.
     pub sink: f32,
     /// Sul Carro di fuoco si guarda da più lontano, 0..1.
-    /// Dietro alla Colombina: l'ultima inquadratura, e quanto comanda ancora dopo lo schianto.
+    /// Alle spalle di chi si tuffa: l'ultima inquadratura, e quanto comanda ancora dopo lo schianto.
     pub dove: (Transform, f32),
+    /// Quanto è grande l'angelo: tuffandosi nella miniatura rimpicciolisce.
+    pub small: f32,
     /// Inquadratura imposta dalle prove automatiche.
     fixed: Option<(Transform, f32)>,
     /// Dove sta mirando il tiratore della scena `orda`.
@@ -450,6 +452,7 @@ impl Plugin for ViewPlugin {
             muzzle: None,
             sink: 0.0,
             dove: (Transform::IDENTITY, 0.0),
+            small: 1.0,
             fixed: None,
             orda: None,
             orda_way: None,
@@ -513,7 +516,7 @@ impl Plugin for ViewPlugin {
             Update,
             (
                 ((opts::apply, tier::ease, tier::wear, tier::weave, style::switch, day::run, studio::turn, style::wear, tier::ways, scene::dress, scene::pebbles, board::rehearse, board::build, board::run, board::pillars).chain(), pace::mark::<0>).chain(),
-                ((birth::run, launch::leave, launch::petals, relief::build, relief::run, launch::scope).chain(), pace::mark::<1>).chain(),
+                ((birth::run, launch::leave, relief::build, relief::run, launch::scope).chain(), pace::mark::<1>).chain(),
                 ((camera, dome).chain(), pace::mark::<2>).chain(),
                 ((style::show, style::halo, day::shelter, style::lens, studio::feed, scene::hoops, scene::ride, club::pulse, launch::show).chain(), pace::mark::<3>).chain(),
                 ((afar::update, afar::herd, sync).chain(), pace::mark::<4>).chain(),
@@ -759,7 +762,7 @@ fn drill(keys: &ButtonInput<KeyCode>, round: bool, look: &mut Look, view: &mut V
 }
 
 fn step(flow: Res<Flow>, mut view: ResMut<View>, mut look: ResMut<Look>, mut pace: ResMut<pace::Pace>) {
-    if flow.halted() || flow.stage == Stage::Drop || pace.stop.0 {
+    if flow.halted() || flow.stage == Stage::Drop || flow.scope || pace.stop.0 {
         return;
     }
     let inp = Input {
@@ -816,7 +819,7 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !decks.dancing && !matches!(flow.stage, Stage::Menu | Stage::Drop) && !matches!(p.leap, Some(Leap::Dove { .. })) && look.dove.1 < 0.35;
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !decks.dancing && !matches!(flow.stage, Stage::Menu | Stage::Drop) && !matches!(p.leap, Some(Leap::Fall { .. })) && look.dove.1 < 0.35;
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -868,18 +871,16 @@ fn camera(
     } else if flow.stage == Stage::Depot && flow.glide {
         look.cam = mix(menu, look.cam, ease(flow.t / 1.1));
     } else if drop && !flow.range {
-        look.cam = launch::watch(flow.t, view.sim.players[0].pos);
+        look.cam = launch::behind(view.sim.players[0].pos, look.yaw, look.pitch, look.small);
     }
-    // appesi alla Colombina si guarda da dietro; dopo lo schianto si torna piano negli occhi
-    if let Some((at, d)) = view.sim.players[0].leap.as_ref().filter(|_| flow.stage == Stage::Shift).and_then(|l| launch::course(l, (1.0 - view.alpha) * crate::sim::DT)) {
-        look.dove = (launch::chase(at, d), 1.0);
-        // verso terra il mondo si allarga
-        look.fov_kick = look.fov_kick.max(0.10 + 0.25 * motion::span(-d.y, 0.4, 0.95));
+    // nel Tuffo si guarda da dietro; dopo lo schianto si torna piano negli occhi
+    if let Some((at, d)) = Some(&view.sim.players[0]).filter(|_| flow.stage == Stage::Shift).and_then(|p| launch::course(p, view.alpha)) {
+        look.dove = (launch::behind(at, look.yaw, look.pitch, 1.0), 1.0);
+        // verso terra, e finché le ali sono chiuse, il mondo si allarga
+        look.fov_kick = look.fov_kick.max(if matches!(view.sim.players[0].leap, Some(Leap::Fall { open: None, .. })) { 0.16 + 0.22 * motion::span(-d.y, 0.4, 0.95) } else { 0.0 });
     } else if flow.scope && flow.stage == Stage::Depot {
-        // dove schiantarsi si sceglie dall'alto: si vedono sé stessi, il cerchio e la zona attorno
-        let to = eye - Vec3::Y * 1.3;
-        let from = to + Quat::from_rotation_y(look.yaw) * vec3(0.0, 6.0, 6.2);
-        look.dove = (Transform::from_translation(from).looking_at(to + Quat::from_rotation_y(look.yaw) * vec3(0.0, -0.3, -1.9), Vec3::Y), (look.dove.1 + dt / 0.55).min(1.0));
+        // sospesi sopra la miniatura
+        look.dove = (launch::behind(view.sim.players[0].pos, look.yaw, look.pitch, 1.0), (look.dove.1 + dt / 0.55).min(1.0));
     } else if look.dove.1 > 0.0 {
         look.dove.1 = (look.dove.1 - dt / 1.15).max(0.0);
         look.dove.0.translation.y = look.dove.0.translation.y.max(view.sim.soil.at(look.dove.0.translation) + 0.6);

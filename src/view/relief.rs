@@ -6,7 +6,7 @@ use super::realm::{self, Piece};
 use super::scene::Scene;
 use super::smith::Smith;
 use super::skin::{Beam, Plain, veil};
-use super::{Look, Mats, View, afar, chart, launch, mesh, motion::span, style, thin, trees, ui};
+use super::{Mats, afar, chart, launch, mesh, motion::span, style, thin, trees, ui};
 use crate::sim::ARENA;
 use crate::sim::depot::DOME;
 use crate::sim::flora::Kind;
@@ -87,7 +87,6 @@ pub enum Part {
     Flesh(Transform, f32),
     /// Un pezzo della creatura, quanti metri dietro la testa.
     Beast(f32, f32),
-    Dove,
 }
 
 fn rnd(k: usize, s: u32) -> f32 {
@@ -375,16 +374,13 @@ pub fn build(
         rim.rod(d * (w + 0.08 - long * 0.5) + Vec3::Y * 0.11, d * (w + 0.08 + long * 0.5) + Vec3::Y * 0.11, if k % 12 == 0 { 0.035 } else { 0.016 }, 8, mat::VERDE);
     }
     cmd.spawn((Mesh3d(meshes.add(rim.done())), skin.clone(), style::Bare, NotShadowCaster, Transform::default(), ChildOf(root)));
-    cmd.spawn((Part::Dove, Mesh3d(meshes.add(launch::bird())), skin, style::Bare, NotShadowCaster, Transform::from_scale(Vec3::ZERO), ChildOf(root)));
 }
 
-/// La miniatura sorge dal fondo della vasca, respira, e una Colombina piccola fa vedere di continuo dove si cadrà.
+/// La miniatura sorge dal fondo della vasca, e respira.
 #[allow(clippy::type_complexity)]
 pub fn run(
     time: Res<Time>,
     flow: Res<Flow>,
-    view: Res<View>,
-    look: Res<Look>,
     mut relief: ResMut<Relief>,
     mut cloud: ResMut<Cloud>,
     mut beams: ResMut<Assets<Beam>>,
@@ -444,24 +440,6 @@ pub fn run(
                 let d = (b - a).normalize_or(Vec2::X);
                 let hump = 0.05 * (now * 3.0 - back * 0.11).sin();
                 *at = Transform::from_translation(relief.on(a) - base + Vec3::Y * hump).with_rotation(Quat::from_rotation_y((-d.x).atan2(-d.y))).with_scale(Vec3::splat(*size));
-            }
-            Part::Dove => {
-                let here = launch::ashore(view.sim.players[0].pos);
-                let to = relief.on(here);
-                let yaw = Quat::from_rotation_y(look.yaw);
-                let from = to.with_y(-0.16) + yaw * vec3(3.6, 0.0, 2.4);
-                let way = |k: f32| from.lerp(to, k) + Vec3::Y * 0.9 * (k * (1.0 - k)) * (to.y - from.y).abs();
-                let t = (now / 1.9).fract();
-                let k = (t / 0.72).min(1.0).powf(1.5);
-                let (p, d) = (way(k), (way(k + 0.02) - way(k)).normalize_or(Vec3::NEG_Y));
-                let fly = t < 0.72 && relief.up >= 1.0;
-                *at = Transform::from_translation(p - base).looking_to(d, Vec3::Y).with_scale(Vec3::splat(if fly { 0.30 } else { 0.0 }));
-                if fly {
-                    cloud.glow(p - d * 0.25, 0.10, 0.55, vec4(5.0, 2.8, 0.7, 1.0));
-                } else if relief.up >= 1.0 && t - dt / 1.9 < 0.72 && t >= 0.72 {
-                    cloud.ring(to + Vec3::Y * 0.04, Vec3::Y, 0.95, 0.45, vec4(4.0, 2.2, 0.6, 1.0));
-                    cloud.sparks(to + Vec3::Y * 0.05, Vec3::Y, 16, 1.6, 1.2, vec4(6.0, 3.0, 0.8, 1.0));
-                }
             }
         }
     }

@@ -6,7 +6,7 @@ use super::scene::Scene;
 use super::skin::Beam;
 use super::{Look, View, motion::span};
 use crate::sim::depot::{FONT, START};
-use crate::sim::miracle::{FLIGHT, Leap};
+use crate::sim::miracle::Leap;
 use crate::sim::{Ev, Snd};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -64,7 +64,7 @@ pub fn run(
         // non c'è ancora: aspetta sotto il pavimento
         p.pos = START - Vec3::Y * 9.0;
         (p.prev, p.vel, p.air, p.grounded) = (p.pos, Vec3::ZERO, 1.0, false);
-        p.leap = Some(Leap::Dove { from: p.pos - Vec3::Y * 50.0, to: p.pos + Vec3::Y * 50.0, first: p.pos, t: FLIGHT * 0.5, holes: 0 });
+        p.leap = Some(Leap::Fall { at: p.pos, vel: Vec3::Y * 50.0, t: 1.0, open: None });
     } else if made {
         (p.pos, p.prev, p.vel, p.leap) = (START, START, Vec3::ZERO, None);
     }

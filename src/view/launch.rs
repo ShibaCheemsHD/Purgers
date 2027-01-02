@@ -1,43 +1,41 @@
-//! La partenza: sul pavimento della cupola si sceglie dove schiantarsi, la Colombina arriva lungo la navata come quella del
-//! Duomo il giorno di Pasqua, la cupola si apre a petali e si esce dal tetto appesi a lei. Poi in zona si vola fino al punto
-//! (`Leap::Dove` in `sim/miracle.rs`): qui stanno ciò che si vede e da dove lo si guarda.
-use super::burst::{Cloud, rgb};
+//! Il Tuffo: scelta la missione l'angelo si alza in volo sulla miniatura, si butta di testa, rimpicciolisce finché la mappa
+//! diventa il mondo vero, e da lì la simulazione lo fa cadere dove guarda (`Leap::Fall` in `sim/miracle.rs`). Qui stanno la
+//! parte sotto la cupola, da dove si guarda, e il segno a terra che dice dove si finisce e quando aprire le ali.
+use super::burst::Cloud;
 use super::flow::{Flow, Stage};
-use super::scene::{Petal, Scene};
-use super::skin::{Beam, Plain, veil};
+use super::relief::Relief;
+use super::scene::Scene;
+use super::skin::Beam;
 use super::smith::Smith;
 use super::{Look, Mats, View, duomo, motion::span};
 use crate::sim::depot::DOME;
-use crate::sim::miracle::{FLIGHT, Leap, swoop};
-use crate::sim::shift::Zone;
+use crate::sim::miracle::{BRINK, Leap, SKY};
 use crate::sim::voxel::mat;
-use crate::sim::{ARENA, DT, Ev, Snd};
+use crate::sim::{ARENA, Ev, Player, Snd};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Quanto è larga la pianta della zona stesa sul vetro.
 pub const WIDE: f32 = 13.2;
-/// Quando la mano prende la Colombina, e quando la cupola è aperta.
-const CATCH: f32 = 0.95;
-/// Più vicino di così all'orlo di un nido non si atterra: lì sotto è scavato.
-const CLEAR: f32 = 10.0;
+/// Quanto in alto si sta sopra la miniatura, e quanto ci si mette a salirci.
+const HOVER: f32 = 7.4;
+const RISE: f32 = 0.75;
+/// Il Tuffo sotto la cupola: quanto dura, e quanto si è piccoli in fondo.
+pub const DIVE: f32 = 1.35;
+const SMALL: f32 = 0.07;
 
 #[derive(Component)]
 pub enum Part {
-    /// Il cerchio e la colonna sotto i piedi di chi sceglie.
+    /// Il cerchio e la colonna sulla miniatura, sotto chi sceglie.
     Ring,
     Column,
-    /// La luce oltre la cupola.
-    Sky,
-    /// La lanterna in cima.
-    Crown,
 }
-/// Ciò che vive anche in zona: la Colombina, il segno a terra.
+/// Ciò che vive anche in zona: dove si cade, e il cerchio che si stringe finché è ora di aprire le ali.
 #[derive(Component)]
 pub enum Kept {
-    Bird,
     Mark,
+    Close,
 }
 
 /// Dal pavimento della cupola alla zona, e ritorno.
@@ -46,51 +44,6 @@ pub fn ashore(p: Vec3) -> Vec2 {
 }
 pub fn inked(p: Vec2) -> Vec3 {
     DOME.0 + vec3(p.x, 0.0, p.y) * WIDE / ARENA
-}
-/// Qui non si può cadere: quale nido lo impedisce.
-pub fn barred(z: &Zone, p: Vec2) -> Option<&'static str> {
-    z.nests.iter().find(|n| n.at.distance(p) < n.kind.plan().reach() + CLEAR).map(|n| n.kind.name())
-}
-
-/// La Colombina: un razzo d'oro a forma di colomba, il becco verso -z.
-pub fn bird() -> Mesh {
-    let mut s = Smith::default();
-    let nose = Quat::from_rotation_x(-FRAC_PI_2);
-    s.within(Transform::from_rotation(nose), |s| {
-        // ventre, collo, testa, becco
-        let body = [(0.0, -0.72), (0.07, -0.70), (0.15, -0.45), (0.235, -0.10), (0.24, 0.15), (0.17, 0.40), (0.115, 0.52), (0.145, 0.64), (0.13, 0.76), (0.05, 0.86), (0.0, 1.02)];
-        let shape: Vec<Vec2> = body.iter().rev().map(|(r, y)| vec2(*r, *y)).collect();
-        s.turn(Vec3::ZERO, &shape, (0.0, TAU), 28, true, 0.0, mat::GILT);
-        for x in [-1.0f32, 1.0] {
-            s.bx(vec3(x * 0.125, 0.69, 0.055), vec3(0.025, 0.030, 0.030), 0.01, mat::HALO);
-            // i due razzi sotto le ali, con la miccia
-            s.rod(vec3(x * 0.27, -0.66, -0.13), vec3(x * 0.27, 0.22, -0.13), 0.085, 16, mat::STRIPE);
-            s.rod(vec3(x * 0.27, 0.22, -0.13), vec3(x * 0.27, 0.34, -0.13), 0.055, 14, mat::BRASS);
-            s.rod(vec3(x * 0.27, -0.78, -0.13), vec3(x * 0.27, -0.66, -0.13), 0.105, 16, mat::BRASS);
-            for y in [-0.45f32, 0.05] {
-                s.rod(vec3(x * 0.27, y, -0.13), vec3(x * 0.27, y + 0.05, -0.13), 0.097, 16, mat::BRASS);
-            }
-            // le ali, penna per penna, tirate indietro
-            for k in 0..8 {
-                let u = k as f32 / 7.0;
-                let root = vec3(x * (0.17 + 0.50 * u), 0.32 - 0.16 * u, 0.06 + 0.10 * u);
-                let way = vec3(x * (0.25 + 0.75 * u), -1.0 + 0.45 * u, 0.02).normalize();
-                let long = 0.52 + 0.50 * u;
-                let tip = root + way * long;
-                s.blade(&[(root, 0.055), (root + way * long * 0.5, 0.085), (root + way * long * 0.85, 0.060), (tip, 0.006)], Vec3::Z, 0.022, if k % 2 == 0 { mat::GILT } else { mat::BRASS });
-            }
-            s.rod(vec3(x * 0.14, 0.36, 0.05), vec3(x * 0.72, 0.18, 0.17), 0.055, 12, mat::GILT);
-        }
-        // la coda a ventaglio
-        for k in -3..=3 {
-            let way = vec3(k as f32 * 0.16, -1.0, 0.04).normalize();
-            let root = vec3(k as f32 * 0.03, -0.58, 0.02);
-            s.blade(&[(root, 0.04), (root + way * 0.34, 0.075), (root + way * 0.52, 0.05), (root + way * 0.56, 0.006)], Vec3::Z, 0.018, mat::GILT);
-        }
-        // la maniglia sotto il petto: ci si appende a questa
-        s.wire(&[vec3(0.0, 0.34, -0.17), vec3(0.0, 0.30, -0.34), vec3(0.0, 0.02, -0.36), vec3(0.0, -0.06, -0.20)], 0.025, 10, mat::BRASS);
-    });
-    s.done()
 }
 fn ring(r: f32, w: f32) -> Mesh {
     let mut s = Smith::default();
@@ -103,42 +56,24 @@ fn ring(r: f32, w: f32) -> Mesh {
     s.done()
 }
 
-/// Il cielo oltre la cupola: bianco al centro, poi oro, poi azzurro, a raggi come quelli dell'affresco.
-fn glory() -> Vec<u8> {
-    let n = 256;
-    (0..n * n).flat_map(|i| {
-        let p = (vec2((i % n) as f32, (i / n) as f32) + 0.5) / n as f32 * 2.0 - 1.0;
-        let (r, a) = (p.length() * 3.2, p.y.atan2(p.x));
-        let ray = ((a * 12.0).sin() > 0.0) as u8 as f32;
-        let edge = r + 0.10 * ray;
-        let c = if edge < 0.16 { vec3(255.0, 246.0, 214.0) } else if edge < 0.42 { vec3(248.0, 214.0, 132.0) } else if edge < 0.80 { vec3(224.0, 166.0, 74.0) } else { vec3(70.0, 112.0, 158.0).lerp(vec3(96.0, 140.0, 180.0), ray) };
-        [c.x as u8, c.y as u8, c.z as u8, 255]
-    }).collect()
-}
 
-pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, images: &mut Assets<Image>, mats: &Mats) {
+pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, mats: &Mats) {
     let skin = MeshMaterial3d(mats.0.clone());
-    let lie = Quat::from_rotation_x(-FRAC_PI_2);
     cmd.spawn((Scene, Part::Ring, Mesh3d(meshes.add(ring(0.55, 0.035))), skin.clone(), NotShadowCaster, Visibility::Hidden, Transform::default()));
     let tube = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(24).without_caps());
-    let glow = beams.add(Beam { color: vec4(1.0, 0.62, 0.20, 0.0) * 0.30 });
+    let glow = beams.add(Beam { color: vec4(1.0, 0.62, 0.20, 0.0) * 0.45 });
     cmd.spawn((Scene, Part::Column, Mesh3d(tube), MeshMaterial3d(glow), NotShadowCaster, Visibility::Hidden, Transform::default()));
-    // oltre la cupola c'è solo luce
-    let sky = plain.add(veil(StandardMaterial { unlit: true, base_color: Color::linear_rgb(2.0, 2.0, 2.0), base_color_texture: Some(images.add(super::ui::sheet(glory(), 256))), cull_mode: None, double_sided: true, ..default() }));
-    cmd.spawn((Scene, Part::Sky, Mesh3d(meshes.add(Circle::new(260.0).mesh().resolution(48))), MeshMaterial3d(sky), NotShadowCaster, Visibility::Hidden, Transform::from_xyz(DOME.0.x, 120.0, DOME.0.z).with_rotation(lie)));
-    cmd.spawn((Scene, Part::Crown, Mesh3d(meshes.add(duomo::crown())), skin, Transform::default()));
+    cmd.spawn((Scene, Mesh3d(meshes.add(duomo::crown())), skin, Transform::default()));
 }
 
-/// Il segno sotto i piedi di chi sceglie, sul vetro e giù sulla miniatura (`relief.rs`).
-#[allow(clippy::type_complexity)]
+/// Il segno sulla miniatura, sotto chi sta scegliendo.
 pub fn scope(
     time: Res<Time>,
     flow: Res<Flow>,
-    relief: Res<super::relief::Relief>,
+    relief: Res<Relief>,
     mut board: ResMut<super::board::Board>,
     view: Res<View>,
-    mut beams: ResMut<Assets<Beam>>,
-    mut parts: Query<(&Part, &mut Transform, &mut Visibility, Option<&MeshMaterial3d<Beam>>)>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility)>,
     mut open: Local<f32>,
 ) {
     let dt = time.delta_secs();
@@ -147,214 +82,167 @@ pub fn scope(
     if board.covered != (*open > 0.35) {
         board.covered = *open > 0.35;
     }
-    let t = (flow.stage == Stage::Drop && !flow.range).then_some(flow.t);
-    let p = &view.sim.players[0];
-    let here = ashore(p.pos);
-    let no = barred(&flow.zone, here).is_some();
-    for (part, mut at, mut seen, glow) in &mut parts {
-        let shown = match part {
-            Part::Ring => {
-                *at = Transform::from_translation(relief.on(here) + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_y(time.elapsed_secs() * 0.9)).with_scale(Vec3::splat(1.0 + 0.06 * (time.elapsed_secs() * 5.0).sin()));
-                *open > 0.5 && !flow.leaving()
-            }
-            Part::Column => {
-                *at = Transform::from_translation(relief.on(here).with_y(1.1)).with_scale(vec3(0.36, 2.2, 0.36));
-                if let Some(mut b) = glow.and_then(|g| beams.get_mut(&g.0)) {
-                    b.color = if no { vec4(1.0, 0.08, 0.02, 0.0) * 0.90 } else { vec4(1.0, 0.62, 0.20, 0.0) * 0.60 };
-                }
-                *open > 0.5 && !flow.leaving()
-            }
-            Part::Sky => {
-                at.translation.y = (p.pos.y + 90.0).max(120.0);
-                t.is_some()
-            }
-            Part::Crown => {
-                let u = (t.unwrap_or(0.0) - 0.55).max(0.0);
-                let mid = DOME.0 + Vec3::Y * (duomo::SPRING + duomo::rise());
-                let q = Quat::from_euler(EulerRot::XYZ, u * 1.7, u * 2.3, u * 0.9);
-                // la prima a saltare via, di lato
-                *at = Transform::from_translation(mid - q * mid + vec3(26.0 * u, 46.0 * u - 5.0 * u * u, -18.0 * u)).with_rotation(q);
-                true
-            }
+    let here = ashore(view.sim.players[0].pos);
+    let now = time.elapsed_secs();
+    for (part, mut at, mut seen) in &mut parts {
+        *at = match part {
+            Part::Ring => Transform::from_translation(relief.on(here) + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_y(now * 0.9)).with_scale(Vec3::splat(1.0 + 0.06 * (now * 5.0).sin())),
+            Part::Column => Transform::from_translation(relief.on(here).with_y(1.1)).with_scale(vec3(0.10, 2.2, 0.10)),
         };
-        seen.set_if_neq(if shown { Visibility::Visible } else { Visibility::Hidden });
+        seen.set_if_neq(if *open > 0.5 && flow.dive <= 0.0 { Visibility::Visible } else { Visibility::Hidden });
     }
 }
 
-/// Gli spicchi della cupola si aprono in fuori, uno dietro l'altro, attorno al tamburo.
-pub fn petals(flow: Res<Flow>, mut all: Query<(&Petal, &mut Transform)>) {
-    let t = if flow.stage == Stage::Drop && !flow.range { flow.t } else { 0.0 };
-    for (p, mut at) in &mut all {
-        // ogni spicchio scatta, passa il segno e torna
-        let u = ((t - 0.60 - 0.045 * (p.0 * 3 % 8) as f32) / 0.95).clamp(0.0, 1.0);
-        let v = u - 1.0;
-        let k = if u <= 0.0 { 0.0 } else { 1.0 + 1.9 * v * v * v + 0.9 * v * v };
-        let side = duomo::side(DOME, p.0);
-        let (pin, axis) = (side * vec3(0.0, duomo::SPRING, 0.0), side.rotation * Vec3::X);
-        let q = Quat::from_axis_angle(axis, -1.28 * k);
-        at.set_if_neq(Transform::from_translation(pin - q * pin).with_rotation(q));
-    }
-}
-
-/// La partenza sotto la cupola: chi gioca lo muove lei, finché la zona non è pronta.
-pub fn leave(time: Res<Time>, flow: Res<Flow>, mut view: ResMut<View>, mut cloud: ResMut<Cloud>, mut look: ResMut<Look>, mut from: Local<Vec3>, mut was: Local<f32>) {
-    if flow.stage != Stage::Drop || flow.range {
-        *was = 0.0;
+/// Sospeso sulla miniatura, poi giù: sotto la cupola chi gioca lo muove lei, finché non si è nella zona.
+pub fn leave(time: Res<Time>, mut flow: ResMut<Flow>, relief: Res<Relief>, mut view: ResMut<View>, mut cloud: ResMut<Cloud>, mut look: ResMut<Look>, mut from: Local<Vec3>, mut t: Local<f32>) {
+    let dt = time.delta_secs().min(0.05);
+    let down = flow.stage == Stage::Drop && !flow.range;
+    if !down && !(flow.scope && flow.stage == Stage::Depot) {
+        if *t > 0.0 && flow.stage == Stage::Depot {
+            // ci ha ripensato: di nuovo a terra
+            let p = &mut view.sim.players[0];
+            (p.pos, p.leap) = (p.pos.with_y(from.y), None);
+            p.prev = p.pos;
+        }
+        *t = 0.0;
+        if flow.dive != 0.0 {
+            flow.dive = 0.0;
+        }
+        look.small = 1.0;
         return;
     }
-    let (dt, t) = (time.delta_secs().min(0.05), flow.t);
     let view = &mut *view;
     let p = &mut view.sim.players[0];
-    let first = *was == 0.0;
-    if first {
+    let was = flow.dive;
+    if *t == 0.0 {
         *from = p.pos;
-        // la faccia alla navata: da lì arriva la Colombina
+        // ci si alza già con gli occhi sulla mappa
+        look.pitch = look.pitch.min(-0.95);
+        view.pending.push(Ev::Wing(p.pos));
     }
-    let past = |k: f32| *was < k && t >= k;
-    let u = (t - CATCH).max(0.0);
-    // su come un tappo: cento metri in un paio di secondi, e al centro per passare dall'occhio
-    let high = if u < 1.15 { 27.0 * u * u } else { 27.0 * 1.15 * 1.15 + 62.0 * (u - 1.15) };
-    let mid = from.lerp(DOME.0, span(u, 0.05, 0.75));
-    p.pos = mid.with_y(from.y + high);
+    *t += dt;
+    // giù appena la zona è pronta; prima si resta appesi alle ali
+    if down && (was > 0.0 || *t > RISE && flow.baked.as_ref().is_some_and(|b| b.fed)) {
+        flow.dive += dt;
+    }
+    let yaw = Quat::from_rotation_y(look.yaw);
+    if flow.dive <= 0.0 {
+        let mv = look.cmd.mv.clamp_length_max(1.0);
+        let go = p.pos + yaw * vec3(mv.x, 0.0, -mv.y) * 7.5 * dt;
+        let lim = WIDE * (1.0 - 14.0 / ARENA);
+        let flat = (go - DOME.0).clamp(Vec3::splat(-lim), Vec3::splat(lim)) + DOME.0;
+        let u = (*t / RISE).min(1.0);
+        let sway = 0.14 * (*t * 2.4).sin();
+        p.pos = flat.with_y(from.y + (HOVER + sway) * (1.0 - (1.0 - u).powi(3)));
+        p.leap = Some(Leap::Fall { at: p.pos, vel: Vec3::ZERO, t: *t, open: Some((0.0, *t)) });
+        flow.crash = Some(ashore(p.pos));
+        look.pitch = look.pitch.clamp(-1.45, -0.55);
+    } else {
+        let past = |k: f32| was < k && flow.dive >= k;
+        let u = (flow.dive / DIVE).min(1.0);
+        // un soffio in su mentre si raccoglie, poi giù sempre più svelto fino all'altezza da cui comincia la zona
+        let to = relief.on(ashore(p.pos)).y + SKY * WIDE / ARENA;
+        let (k, top) = (((u - 0.14) / 0.86).max(0.0), from.y + HOVER);
+        p.pos.y = (top + 0.5 * (u / 0.14).min(1.0)).lerp(to, k * k);
+        p.leap = Some(Leap::Fall { at: p.pos, vel: yaw * vec3(0.0, -50.0, -14.0), t: flow.dive, open: None });
+        look.small = SMALL.powf(k.powf(1.3));
+        look.pitch += (-1.25 - look.pitch) * (1.0 - (-3.0 * dt).exp());
+        look.fov_kick = look.fov_kick.max(0.34 * k);
+        if was <= 0.0 {
+            view.pending.push(Ev::Sound(Snd::Whoosh, p.pos, 1.5));
+            view.pending.push(Ev::Sound(Snd::Bell, p.pos, 1.0));
+        }
+        if past(0.32 * DIVE) {
+            view.pending.push(Ev::Wing(p.pos));
+        }
+        // le nuvole della miniatura gli vengono incontro: dietro l'ultima c'è il mondo vero
+        if k > 0.45 {
+            let ahead = yaw * Quat::from_rotation_x(look.pitch) * Vec3::NEG_Z;
+            // più vicino di un metro e mezzo il fumo svanisce da sé: si buca senza sbatterci
+            for _ in 0..3 {
+                let off = cloud.s() * vec3(1.7, 0.3, 1.4) * (1.15 - 0.6 * k);
+                cloud.smoke(p.pos + ahead * 2.7 + off, -ahead * 2.2, 0.55 + 0.6 * k, 0.7, vec4(1.0, 0.97, 0.90, 0.5 + 0.4 * k));
+            }
+        }
+    }
     (p.prev, p.vel, p.air, p.grounded) = (p.pos, Vec3::ZERO, 1.0, false);
-    p.leap = (u > 0.0).then(|| Leap::Dove { from: p.pos - Vec3::Y * 50.0, to: p.pos + Vec3::Y * 50.0, first: p.pos, t: FLIGHT * 0.5, holes: 0 });
-    let at = p.pos;
-    let mut say = |s: Snd, at: Vec3, v: f32| view.pending.push(Ev::Sound(s, at, v));
-    if first {
-        say(Snd::Bell, *from + Vec3::Y * 9.0, 1.3);
-        say(Snd::Whoosh, *from + Vec3::Z * 20.0, 1.2);
-    }
-    if past(0.55) {
-        say(Snd::Boom, DOME.0 + Vec3::Y * 30.0, 0.8);
-        look.shake(0.5);
-    }
-    if past(0.62) {
-        say(Snd::Winch, DOME.0 + Vec3::Y * 20.0, 1.4);
-        // la polvere dei secoli viene giù dal tamburo
-        for k in 0..28 {
-            let a = k as f32 * TAU / 28.0;
-            let d = vec3(a.cos(), 0.0, a.sin());
-            let v = d * -1.5 - Vec3::Y * (2.0 + 3.0 * cloud.r());
-            cloud.smoke(DOME.0 + d * (DOME.1 - 1.0) + Vec3::Y * duomo::SPRING, v, 3.2, 1.8, vec4(0.62, 0.54, 0.42, 0.55));
-        }
-    }
-    if past(CATCH) {
-        say(Snd::Metal, at, 1.2);
-        say(Snd::Boom, at, 0.7);
-        say(Snd::Flame, at, 1.4);
-        look.shake(0.7);
-        cloud.ring(*from + Vec3::Y * 0.1, Vec3::Y, 7.0, 0.5, vec4(3.0, 2.0, 0.8, 1.0));
-        cloud.sparks(at + Vec3::Y * 2.0, Vec3::NEG_Y, 40, 9.0, 7.0, vec4(6.0, 3.4, 1.0, 1.0));
-        for k in 0..14 {
-            let a = k as f32 * TAU / 14.0;
-            cloud.smoke(*from + Vec3::Y * 0.3, vec3(a.cos(), 0.12, a.sin()) * 7.0, 2.2, 1.1, vec4(0.66, 0.58, 0.46, 0.6));
-        }
-    }
-    if u > 0.0 && (t / 0.28) as u32 != (*was / 0.28) as u32 {
-        say(Snd::Whoosh, at, 1.0);
-    }
-    *was = t.max(dt * 0.01);
 }
 
-/// Dov'è la Colombina prima che la si prenda, e da che parte va.
-fn coming(from: Vec3, t: f32) -> (Vec3, Vec3) {
-    let hand = from + Vec3::Y * 2.55;
-    let at = |k: f32| {
-        let (a, b) = (DOME.0 + vec3(0.0, 9.5, 46.0), hand + vec3(-2.2, 3.4, 10.0));
-        a * (1.0 - k) * (1.0 - k) + b * 2.0 * k * (1.0 - k) + hand * k * k
-    };
-    let k = (t / CATCH).clamp(0.0, 1.0);
-    (at(k), (at(k + 0.01) - at(k - 0.01)).normalize_or(Vec3::NEG_Z))
-}
-/// Dov'è chi vola adesso, e verso dove va.
-pub fn course(l: &Leap, late: f32) -> Option<(Vec3, Vec3)> {
-    let Leap::Dove { from, to, t, .. } = l else { return None };
-    let k = ((t - late) / FLIGHT).clamp(0.0, 0.995);
-    Some((swoop(*from, *to, k), (swoop(*from, *to, k + 0.005) - swoop(*from, *to, k)).normalize_or(Vec3::NEG_Y)))
+/// Dov'è chi si tuffa adesso, e verso dove va.
+pub fn course(p: &Player, alpha: f32) -> Option<(Vec3, Vec3)> {
+    let Some(Leap::Fall { vel, .. }) = p.leap else { return None };
+    Some((p.prev.lerp(p.pos, alpha), vel.normalize_or(Vec3::NEG_Y)))
 }
 
-/// La Colombina coi suoi fuochi, e il segno a terra di dove si cade.
+/// Il segno a terra, e le nuvole che si bucano scendendo.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     mut cmd: Commands,
     time: Res<Time>,
     flow: Res<Flow>,
     view: Res<View>,
+    look: Res<Look>,
     mats: Res<Mats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cloud: ResMut<Cloud>,
     mut kept: Query<(&Kept, &mut Transform, &mut Visibility)>,
     mut begun: Local<bool>,
-    mut floor: Local<Vec3>,
 ) {
     if !*begun {
         *begun = true;
         let skin = MeshMaterial3d(mats.0.clone());
-        cmd.spawn((Kept::Bird, Mesh3d(meshes.add(bird())), skin.clone(), Visibility::Hidden, Transform::default()));
-        cmd.spawn((Kept::Mark, Mesh3d(meshes.add(ring(4.5, 0.22))), skin, NotShadowCaster, Visibility::Hidden, Transform::default()));
+        let mark = meshes.add(ring(1.0, 0.07));
+        for k in [Kept::Mark, Kept::Close] {
+            cmd.spawn((k, Mesh3d(mark.clone()), skin.clone(), super::style::Bare, NotShadowCaster, Visibility::Hidden, Transform::default()));
+        }
         return;
     }
     let p = &view.sim.players[0];
-    let hub = flow.stage == Stage::Drop && !flow.range;
-    if !hub && flow.stage == Stage::Depot {
-        *floor = p.pos;
-    }
-    let late = (1.0 - view.alpha) * DT;
-    let held = p.leap.as_ref().and_then(|l| course(l, if hub { 0.0 } else { late })).map(|(at, d)| {
-        let at = if hub { p.pos } else { at };
-        // sta sopra il pugno: la posa la tiene a due metri e mezzo dai piedi, lungo la corsa
-        (at + Vec3::Y * 1.15 + d * 1.62, d)
-    });
-    let bird = held.or_else(|| hub.then(|| coming(*floor, flow.t)));
-    for (k, mut at, mut seen) in &mut kept {
-        let on = match k {
-            Kept::Bird => bird.map(|(p, d)| {
-                let up = if d.y.abs() > 0.97 { Vec3::Z } else { Vec3::Y };
-                let roll = Quat::from_rotation_z(0.10 * (time.elapsed_secs() * 9.0).sin());
-                Transform::from_translation(p).looking_to(d, up) * Transform::from_rotation(roll)
-            }),
-            Kept::Mark => match p.leap {
-                Some(Leap::Dove { to, .. }) if !hub => Some(Transform::from_translation(to + Vec3::Y * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, view.sim.soil.normal(to)) * Quat::from_rotation_y(time.elapsed_secs()))),
-                _ => None,
-            },
+    let fall = match p.leap {
+        Some(Leap::Fall { at, vel, t, open }) if flow.stage == Stage::Shift => Some((at, vel, t, open)),
+        _ => None,
+    };
+    let Some((at, vel, t, open)) = fall else {
+        kept.iter_mut().for_each(|(_, _, mut v)| _ = v.set_if_neq(Visibility::Hidden));
+        return;
+    };
+    let to = view.sim.footfall(at, vel);
+    let high = at.y - to.y;
+    // grande abbastanza da leggersi da ogni altezza
+    let wide = 3.2 + look.cam.translation.distance(to) * 0.045;
+    let lie = Quat::from_rotation_arc(Vec3::Y, view.sim.soil.normal(to));
+    for (k, mut pose, mut seen) in &mut kept {
+        let (size, on) = match k {
+            Kept::Mark => (1.0, true),
+            // tocca l'altro quando è il momento
+            Kept::Close => (1.0 + ((high - BRINK) / 55.0).max(0.0), open.is_none() && high > BRINK * 0.4),
         };
-        seen.set_if_neq(if on.is_some() { Visibility::Visible } else { Visibility::Hidden });
-        if let Some(t) = on {
-            *at = t;
+        let spin = if matches!(k, Kept::Mark) { 0.8 } else { -0.5 };
+        *pose = Transform::from_translation(to + Vec3::Y * (0.6 + wide * 0.05)).with_rotation(lie * Quat::from_rotation_y(time.elapsed_secs() * spin)).with_scale(vec3(wide * size, wide, wide * size));
+        seen.set_if_neq(if on { Visibility::Visible } else { Visibility::Hidden });
+    }
+    let d = vel.normalize_or(Vec3::NEG_Y);
+    if t < 1.1 {
+        for _ in 0..2 {
+            let off = cloud.s() * 9.0;
+            cloud.smoke(at + d * 42.0 + off, Vec3::ZERO, 7.0, 1.0, vec4(1.0, 0.98, 0.94, 0.5));
         }
     }
-    let Some((at, d)) = bird else { return };
-    // due getti di fuoco, scintille d'oro, e il fumo che resta a segnare la strada
-    let hot = if hub { 0.55 } else if held.is_some() { 1.0 } else { 0.5 };
-    let side = d.cross(if d.y.abs() > 0.97 { Vec3::Z } else { Vec3::Y }).normalize();
-    for x in [-0.27f32, 0.27] {
-        let tail = at - d * 0.85 + side * x;
-        let v = -d * (9.0 + 6.0 * cloud.r()) + cloud.s();
-        cloud.fire(tail, v, 0.62 * hot, 0.22, rgb(0xffb040, 3.4));
-        let v = -d * 2.0 + cloud.s() * 0.6;
-        cloud.smoke(tail - d * 0.8, v, 1.5 * hot, 1.5, vec4(0.80, 0.74, 0.64, 0.45));
+    if open.is_none() {
+        // l'aria si accende sulla punta del pugno
+        let hot = span(t, 1.0, 3.0);
+        for k in 0..3 {
+            let a = k as f32 * TAU / 3.0 + t * 9.0;
+            let round = Quat::from_rotation_arc(Vec3::Y, d) * vec3(a.cos(), 0.0, a.sin());
+            cloud.sparks(at + Vec3::Y * 1.15 + d * 1.5 + round * 0.3, -d + round * 0.35, 1, 16.0, 1.5, vec4(6.0, 3.6, 1.2, 1.0) * (0.3 + 0.7 * hot));
+        }
     }
-    cloud.sparks(at - d * 0.9, -d, 3, 10.0, 3.0, vec4(6.0, 3.6, 1.2, 1.0));
 }
 
-/// Da dove si guarda la partenza.
-pub fn watch(t: f32, me: Vec3) -> Transform {
-    let u = (t - CATCH).max(0.0);
-    // ai piedi di chi aspetta, verso la navata; poi si resta un attimo a terra a guardarlo salire, e gli si va dietro
-    let chase = span(u, 0.10, 0.95);
-    let low = vec3(me.x + 2.7, 0.75, me.z - 4.4);
-    let tail = me + vec3(3.4, -3.4, -3.6);
-    let at = low.lerp(tail, chase);
-    let to = me + Vec3::Y * (1.9 + 2.0 * span(t, 0.2, CATCH) + 2.2 * span(u, 0.0, 0.5));
-    let d = (to - at).normalize();
-    // girata con imbardata e beccheggio: guardando in su a piombo non si capovolge
-    Transform::from_translation(at).with_rotation(Quat::from_euler(EulerRot::YXZ, (-d.x).atan2(-d.z), d.y.clamp(-1.0, 1.0).asin(), 0.0))
-}
-/// Dietro alla Colombina in zona: si vede chi è appeso e, davanti, dove si finisce.
-pub fn chase(at: Vec3, d: Vec3) -> Transform {
-    let flat = d.with_y(0.0).normalize_or(Vec3::NEG_Z);
-    let from = at - d * 4.9 + Vec3::Y * 1.9 + flat.cross(Vec3::Y) * 0.9;
-    Transform::from_translation(from).looking_at(at + d * 16.0, flat.lerp(Vec3::Y, 0.5))
+/// Alle spalle di chi si tuffa, guardando dove guarda lui: la stessa vista sulla miniatura e nel mondo vero.
+pub fn behind(at: Vec3, yaw: f32, pitch: f32, small: f32) -> Transform {
+    let rot = Quat::from_euler(EulerRot::YXZ, yaw, pitch.clamp(-1.50, -0.20), 0.0);
+    Transform::from_translation(at + (Vec3::Y * 1.15 + rot * vec3(0.0, 1.95, 5.2)) * small).with_rotation(rot)
 }
 
 #[test]

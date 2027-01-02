@@ -372,12 +372,13 @@ pub fn animate(
         t.rotation = Quat::from_rotation_y(yaw);
         // in volo il corpo si stende tutto insieme
         *t = *t * lie;
+        t.scale = Vec3::splat(look.small);
         // da morto resta il corpo, finché non arriva il ricambio
         if first {
             // gli occhi stanno davanti al petto: guardando in giù si vedono le cosce e i piedi, non dentro la corazza
             t.translation += Quat::from_rotation_y(look.yaw) * Vec3::Z * BACK;
         }
-        *v = if !first && (look.rig.inside || off < 1.35) && look.fixed.is_none() && look.soar.shift < 0.5 || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
+        *v = if !first && (look.rig.inside || off < 1.35 * look.small) && look.fixed.is_none() && look.soar.shift < 0.5 || p.hp <= 0.0 && p.limp.is_none() { Visibility::Hidden } else { Visibility::Inherited };
     }
     // Finché c'è un solo giocatore gli arti seguono quello.
     let Some(p) = sim.players.first() else { return };

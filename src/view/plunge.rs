@@ -18,7 +18,7 @@ pub enum Step {
     Hang,
     Wind,
     Dive,
-    /// Appeso alla Colombina.
+    /// Di testa dal cielo.
     Haul,
     Land,
 }
@@ -182,16 +182,18 @@ impl Plunge {
                     t => (Some(Step::Dive), t - WIND),
                 }
             }
-            Some(l @ Leap::Dove { t, .. }) => {
+            // ad ali aperte sta appeso come quando sceglie dove cadere
+            Some(Leap::Fall { open: Some((_, t)), .. }) => (Some(Step::Hang), t),
+            Some(Leap::Fall { t, .. }) => {
                 // tutto il corpo tirato lungo la corsa: in salita è dritto, in piano disteso, in picchiata a testa in giù
-                let d = super::launch::course(&l, late).map_or(Vec3::Y, |c| c.1);
+                let d = super::launch::course(p, alpha).map_or(Vec3::Y, |c| c.1);
                 let d = Quat::from_rotation_y(-yaw) * d;
                 let flat = d.with_y(0.0).length();
                 self.aim = (-(FRAC_PI_2 + (-d.y).atan2(flat).min(1.35)), if flat > 0.15 { (-d.x).atan2(-d.z) } else { 0.0 });
                 (Some(Step::Haul), t)
             }
             _ => match self.step {
-                Some(Step::Wind | Step::Dive | Step::Haul) if p.hp > 0.0 && p.limp.is_none() => (Some(Step::Land), 0.0),
+                Some(Step::Wind | Step::Dive | Step::Haul | Step::Hang) if p.hp > 0.0 && p.limp.is_none() => (Some(Step::Land), 0.0),
                 Some(Step::Land) if self.t < STAND && p.hp > 0.0 && p.limp.is_none() && p.fly.is_none() => {
                     // chi ha fretta si rialza prima: camminare, sparare o chiamare un altro miracolo non aspettano
                     let hurry = p.vel.with_y(0.0).length() > 0.6 || p.since_shot < 0.3 || p.kit.swing.is_some() || p.halo.open.is_some();
@@ -312,7 +314,7 @@ impl Plunge {
             }
             Step::Wind => (1.0, -1.0),
             Step::Dive => (0.12, 0.15),
-            // ali raccolte che tremano: non vola lui, vola lei
+            // ali raccolte che tremano nel vento
             Step::Haul => (0.30 + 0.05 * (t * 23.0).sin(), 0.10),
             // si spalancano per frenare, restano su, poi si richiudono una piega alla volta
             Step::Land => (1.05 - 0.85 * span(t, 0.60, 1.40), -0.95 * (1.0 - span(t, 0.45, 1.20))),

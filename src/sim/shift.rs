@@ -1082,19 +1082,33 @@ impl World {
     /// Chi scende dal cielo tocca terra: cratere, polvere, e chi c'era sotto non c'è più.
     fn arrive(&mut self, out: &mut Out) {
         for i in 0..self.players.len() {
-            if let Some(at) = self.crashed(i) {
-                // la Colombina non atterra, esplode: una buca larga, e chi stava attorno vola
-                for k in 0..5 {
-                    let a = k as f32 * std::f32::consts::TAU / 5.0;
-                    self.blast(at + vec3(a.cos(), 0.15, a.sin()) * 2.3, out);
+            if let Some((at, open)) = self.crashed(i) {
+                let hard = super::miracle::impact(open);
+                // più si è aspettato ad aprire le ali, più larga è la buca e più lontano vola chi stava attorno
+                let n = (hard * 7.0).round() as usize;
+                for k in 0..n {
+                    let a = k as f32 * std::f32::consts::TAU / n as f32;
+                    self.blast(at + vec3(a.cos(), 0.15, a.sin()) * (0.6 + 2.4 * hard), out);
                 }
-                for f in self.foes().into_iter().filter(|f| f.at.distance(at) < 12.0) {
+                for f in self.foes().into_iter().filter(|f| f.at.distance(at) < 20.0 * hard) {
                     let d = (f.at - at).with_y(0.0).normalize_or(Vec3::X);
-                    self.fling(f, d * 12.0 + Vec3::Y * 7.0, out);
+                    self.fling(f, (d * 14.0 + Vec3::Y * 8.0) * hard, out);
                 }
                 let at = self.clear_spot(at);
                 let p = &mut self.players[i];
-                (p.pos, p.prev, p.leap, p.drop, p.grounded) = (at, at, None, true, true);
+                (p.pos, p.prev, p.leap, p.drop, p.grounded) = (at, at, None, n > 0, true);
+                if n == 0 {
+                    // in punta di piedi: nessuno ha sentito niente
+                    out.ev.push(Ev::Wing(at));
+                }
+                if open.is_none() {
+                    // faccia a terra, e una capriola fuori dalla buca
+                    p.drop = false;
+                    out.ev.push(Ev::Landed(at));
+                    let ahead = vec3(-p.yaw.sin(), 0.0, -p.yaw.cos());
+                    p.vel = ahead * 6.0 + Vec3::Y * 5.0;
+                    self.floor_him(i, ahead * 8.0);
+                }
             }
             let p = &self.players[i];
             if !p.drop || !p.grounded || p.hp <= 0.0 {

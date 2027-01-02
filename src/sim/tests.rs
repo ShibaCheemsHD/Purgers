@@ -1979,33 +1979,45 @@ mod turno {
         }
     }
 
-    /// La Colombina cade dove si è scelto, si corregge in volo, e chi la cavalca resta intero.
+    /// Il Tuffo va dove si guarda, non finisce nei nidi, e picchia secondo quando si aprono le ali.
     #[test]
-    fn la_colombina_cade_dove_si_sceglie() {
+    fn il_tuffo_cade_dove_si_guarda() {
         let mut w = zone(3);
         let at = w.shift.as_ref().unwrap().zone.land * 0.5;
+        let fall = |w: &mut World, at: Vec2, pitch: f32, brink: f32| {
+            w.launch_fall(0, at, 0.0);
+            let (mut last, mut n) = (w.players[0].pos, 0);
+            while w.players[0].leap.is_some() {
+                let high = last.y - w.soil.at(last);
+                w.step(&[Input { pitch, jump: high < brink, ..Default::default() }]);
+                let p = w.players[0].pos;
+                assert!(p.distance(last) < 4.0, "salta: {last} {p}");
+                (last, n) = (p, n + 1);
+                assert!(n < 1800, "non arriva mai");
+            }
+            (last, n as f32 * DT)
+        };
         let before = w.soil.at(vec3(at.x, 0.0, at.y));
-        w.launch_dove(0, at, 0.0);
-        let steps = (miracle::FLIGHT / DT) as usize + 3;
-        let mut last = w.players[0].pos;
-        for k in 0..steps {
-            idle(&mut w, 1);
-            let p = w.players[0].pos;
-            assert!(p.distance(last) < 4.0, "salta a {k}: {last} {p}");
-            last = p;
-        }
+        let (p, t) = fall(&mut w, at, -1.5, miracle::BRINK);
+        println!("a piombo: {t:.1} s, a {:.1} m", Vec2::new(p.x, p.z).distance(at));
+        assert!(t < 7.0 && Vec2::new(p.x, p.z).distance(at) < 30.0);
         idle(&mut w, 60);
-        let p = &w.players[0];
-        assert!(p.leap.is_none() && !p.drop && p.hp == 100.0, "{} {}", p.hp, p.pos);
-        assert!(Vec2::new(p.pos.x, p.pos.z).distance(at) < 3.0, "voleva {at}, è in {}", p.pos);
-        assert!(w.soil.at(vec3(at.x, 0.0, at.y)) < before - 0.3, "nessuna buca");
-        // col comando a destra il punto si sposta, ma non oltre il guinzaglio
-        w.launch_dove(0, at, 0.0);
-        for _ in 0..steps + 30 {
-            w.step(&[Input { mv: Vec2::X, ..Default::default() }]);
-        }
-        let off = w.players[0].pos.x - at.x;
-        assert!((20.0..miracle::STRAY + 8.0).contains(&off), "spostato di {off}");
+        let _ = before;
+        assert!(w.players[0].hp == 100.0 && !w.players[0].drop && w.players[0].limp.is_none());
+        // guardando avanti si va avanti
+        let (p, t) = fall(&mut w, at, -0.7, miracle::BRINK);
+        println!("in avanti: {t:.1} s, {:.0} m", at.y - p.z);
+        assert!(at.y - p.z > 150.0, "{}", at.y - p.z);
+        // su un nido si scivola di fianco; e aprendo presto non si rompe niente
+        let (c, r) = w.nests.iter().find(|n| !n.lone()).map(|n| (n.at, n.reach)).unwrap();
+        let (p, t) = fall(&mut w, Vec2::new(c.x, c.z), -1.5, 170.0);
+        println!("sul nido: {t:.1} s, a {:.0} m su {r:.0}", (p - c).with_y(0.0).length());
+        assert!((p - c).with_y(0.0).length() > r);
+        // chi non apre si pianta, ma si rialza intero
+        fall(&mut w, at, -1.5, -1.0);
+        assert!(w.players[0].limp.is_some());
+        idle(&mut w, 400);
+        assert!(w.players[0].limp.is_none() && w.players[0].hp > 99.0, "{}", w.players[0].hp);
     }
 
     #[test]

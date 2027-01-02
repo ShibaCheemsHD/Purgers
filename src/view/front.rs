@@ -512,7 +512,7 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
     use super::{chart, ui::Sign};
     let z = l.flow.zone.clone();
     p.spawn(stage()).with_children(|p| {
-        title(l, p, "CHOOSE YOUR CRASH POINT");
+        title(l, p, "CHOOSE WHERE TO DIVE");
         // ciò che c'è laggiù, scritto sopra la pianta; l'obiettivo più grande degli altri
         let nests = z.nests.iter().map(|n| (n.at, n.kind.icon(), n.kind.name(), ALARM));
         let posts = z.stations().into_iter().map(|k| (z.yards[k].0, chart::goal_icon(z.goal()), "OBJECTIVE", LAMP));
@@ -533,7 +533,7 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
         let node = Node { right: px(34), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(38)), ..column(6.0) };
         hide(l, p, node, |l, p| {
             let goal = z.goal();
-            heading(l, p, chart::goal_icon(goal), goal.name(), "From where you stand");
+            heading(l, p, chart::goal_icon(goal), goal.name(), "From right below you");
             for (k, (icon, what, tone)) in [(Icon::Check, "to the objective", LAMP), (Icon::Horde, "to the nearest nest", ALARM), (Icon::Lift, "to the way out", GRACE)].into_iter().enumerate() {
                 p.spawn(row(12.0)).with_children(|p| {
                     p.spawn(l.kit.icon(icon, 32.0, tone));
@@ -541,7 +541,6 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     l.say(p, what, 20.0, BONE);
                 });
             }
-            p.spawn((Gauge(3), l.kit.say("", 20.0, ALARM), Node { min_height: px(26), ..default() }));
         });
     });
 }
@@ -564,11 +563,7 @@ pub fn gauge(flow: Res<Flow>, view: Res<super::View>, mut all: Query<(&Gauge, &m
             2 => Some(z.lift.distance(at)),
             _ => None,
         };
-        let say = match (g.0, super::launch::barred(z, at)) {
-            (3, Some(_)) => "Too close to the nest: the ground is hollow here".into(),
-            (3, None) => String::new(),
-            _ => far.map_or("-".into(), |f| format!("{:.0} m", (f / 5.0).round() * 5.0)),
-        };
+        let say = far.map_or("-".into(), |f| format!("{:.0} m", (f / 5.0).round() * 5.0));
         if t.0 != say {
             t.0 = say;
         }

@@ -1,6 +1,6 @@
 //! La scenografia di ogni mondo: deposito sospeso, zona del turno, campo prova. Si rifà da capo a ogni cambio di mondo.
 use super::day::Skies;
-use super::flow::{Flow, Stage};
+use super::flow::Flow;
 use super::skin::{Beam, Plain};
 use super::style::{self, Beacon, COLD, Kit, WARM};
 use super::{Look, Mats, View, duomo, furnish, mesh, skin, suit, tools};
@@ -302,7 +302,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.13);
     super::club::build(cmd, meshes, beams, plain, images, mats);
     super::birth::build(cmd, meshes, beams);
-    super::launch::build(cmd, meshes, beams, plain, images, mats);
+    super::launch::build(cmd, meshes, beams, mats);
     cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
     if let Some(m) = mesh::build(&furnish::overall(), false) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
@@ -381,14 +381,6 @@ pub const DEEP: f32 = 16.0;
 
 /// Gli anelli scorrono all'infinito finché dura la caduta.
 pub fn hoops(view: Res<View>, flow: Res<Flow>, mut hoops: Query<(&Hoop, &mut Transform)>) {
-    if flow.stage == Stage::Drop && !flow.range {
-        // si parte dal tetto: gli anelli si infilano salendo, il primo appena fuori dalla cupola
-        let gone = ((view.sim.players[0].pos.y - UP - 12.0) / STEP).floor().max(0.0) as i32;
-        for (h, mut t) in &mut hoops {
-            t.translation.y = UP + STEP * (gone + (h.0 - gone).rem_euclid(HOOPS)) as f32;
-        }
-        return;
-    }
     let y = 0.0f32;
     // quanti se n'è già lasciati sopra la testa
     let past = ((-y - DEEP - 16.0) / STEP).floor().max(0.0) as i32;
