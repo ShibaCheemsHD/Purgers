@@ -40,5 +40,5 @@
 - 85%: 30 nemici 148 fps (peggiore secondo 139), 60 nemici 137 (123), quiete 154 (143). Intere: 124 (120), quiete 133 (125). Nessun secondo sotto 120.
 - Gioco 5,3 ms con 60 nemici (era 7), filo del disegno circa 5 (era 6). Merito quasi tutto di `lto=fat`, `codegen-units=1`: lo fa `tools/build-windows.sh`, circa 20 minuti la prima volta.
 - Pelle corta (`Ways::REAL`, `LAIR`, `SOIL`; terreno in `Mats.8`): 2-6 fps, immagine uguale. `--colore-prima` rimette i rami; `--alterna` li confronta nello stesso giro.
-- Da fare: ripetere coi programmi che pesano davvero sulla scheda; blocco di 1-6 s al cambio di dettaglio; fotogrammi singoli fino a 40 ms.
+- Da fare: ripetere coi programmi che pesano davvero sulla scheda; fotogrammi singoli fino a 40 ms. Il blocco di 1-6 s al cambio di dettaglio è solo delle prove (`synchronous_pipeline_compilation` in `main.rs`): nel gioco vero i pezzi si compilano in sottofondo e per quel tempo non si vedono (mai guardato).
 - Scartati dopo la ricerca in rete: DLSS, visibility buffer, geometria virtuale, VRS (wgpu non ce l'ha), altro motore fisico.
