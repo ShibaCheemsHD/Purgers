@@ -2724,7 +2724,7 @@ fn case_utili_del_borgo() {
         w.step(&[Input::default()]);
     });
     println!("campana: da {was:.0} m a {:?}", far(&w));
-    assert!(far(&w).is_none_or(|d| d < was - 15.0));
+    assert!(far(&w).is_none_or(|d| d < was * 0.5), "i demoni devono correrci, non passeggiare");
 }
 
 #[test]
