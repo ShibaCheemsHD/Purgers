@@ -105,7 +105,20 @@ fn ring(r: f32, w: f32) -> Mesh {
     s.done()
 }
 
-pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, mats: &Mats) {
+/// Il cielo oltre la cupola: bianco al centro, poi oro, poi azzurro, a raggi come quelli dell'affresco.
+fn glory() -> Vec<u8> {
+    let n = 256;
+    (0..n * n).flat_map(|i| {
+        let p = (vec2((i % n) as f32, (i / n) as f32) + 0.5) / n as f32 * 2.0 - 1.0;
+        let (r, a) = (p.length() * 3.2, p.y.atan2(p.x));
+        let ray = ((a * 12.0).sin() > 0.0) as u8 as f32;
+        let edge = r + 0.10 * ray;
+        let c = if edge < 0.16 { vec3(255.0, 246.0, 214.0) } else if edge < 0.42 { vec3(248.0, 214.0, 132.0) } else if edge < 0.80 { vec3(224.0, 166.0, 74.0) } else { vec3(70.0, 112.0, 158.0).lerp(vec3(96.0, 140.0, 180.0), ray) };
+        [c.x as u8, c.y as u8, c.z as u8, 255]
+    }).collect()
+}
+
+pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<Beam>, plain: &mut Assets<Plain>, images: &mut Assets<Image>, mats: &Mats) {
     let skin = MeshMaterial3d(mats.0.clone());
     let lie = Quat::from_rotation_x(-FRAC_PI_2);
     let map = plain.add(veil(StandardMaterial { unlit: true, ..default() }));
@@ -115,7 +128,7 @@ pub fn build(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     let glow = beams.add(Beam { color: vec4(1.0, 0.62, 0.20, 0.0) * 0.30 });
     cmd.spawn((Scene, Part::Column, Mesh3d(tube), MeshMaterial3d(glow), NotShadowCaster, Visibility::Hidden, Transform::default()));
     // oltre la cupola c'è solo luce
-    let sky = plain.add(veil(StandardMaterial { unlit: true, base_color: Color::linear_rgb(1.9, 1.35, 0.72), cull_mode: None, double_sided: true, ..default() }));
+    let sky = plain.add(veil(StandardMaterial { unlit: true, base_color: Color::linear_rgb(2.0, 2.0, 2.0), base_color_texture: Some(images.add(super::ui::sheet(glory(), 256))), cull_mode: None, double_sided: true, ..default() }));
     cmd.spawn((Scene, Part::Sky, Mesh3d(meshes.add(Circle::new(260.0).mesh().resolution(48))), MeshMaterial3d(sky), NotShadowCaster, Visibility::Hidden, Transform::from_xyz(DOME.0.x, 120.0, DOME.0.z).with_rotation(lie)));
     cmd.spawn((Scene, Part::Crown, Mesh3d(meshes.add(duomo::crown())), skin, Transform::default()));
 }
@@ -126,6 +139,7 @@ pub fn scope(
     time: Res<Time>,
     flow: Res<Flow>,
     chart: Res<hud::Chart>,
+    mut board: ResMut<super::board::Board>,
     view: Res<View>,
     mut plain: ResMut<Assets<Plain>>,
     mut beams: ResMut<Assets<Beam>>,
@@ -135,6 +149,9 @@ pub fn scope(
     let dt = time.delta_secs();
     let on = flow.scope && flow.stage == Stage::Depot && chart.ready(&flow.zone);
     *open = (*open + if on { dt / 0.55 } else { -dt / 0.25 }).clamp(0.0, 1.0);
+    if board.covered != (*open > 0.35) {
+        board.covered = *open > 0.35;
+    }
     let t = (flow.stage == Stage::Drop && !flow.range).then_some(flow.t);
     let p = &view.sim.players[0];
     let here = ashore(p.pos);
@@ -262,7 +279,7 @@ pub fn leave(time: Res<Time>, flow: Res<Flow>, mut view: ResMut<View>, mut cloud
 fn coming(from: Vec3, t: f32) -> (Vec3, Vec3) {
     let hand = from + Vec3::Y * 2.55;
     let at = |k: f32| {
-        let (a, b) = (DOME.0 + vec3(0.0, 9.5, 46.0), hand + vec3(0.0, -0.2, 9.0));
+        let (a, b) = (DOME.0 + vec3(0.0, 9.5, 46.0), hand + vec3(-2.2, 3.4, 10.0));
         a * (1.0 - k) * (1.0 - k) + b * 2.0 * k * (1.0 - k) + hand * k * k
     };
     let k = (t / CATCH).clamp(0.0, 1.0);
@@ -327,7 +344,7 @@ pub fn show(
     }
     let Some((at, d)) = bird else { return };
     // due getti di fuoco, scintille d'oro, e il fumo che resta a segnare la strada
-    let hot = if held.is_some() { 1.0 } else { 0.5 };
+    let hot = if hub { 0.55 } else if held.is_some() { 1.0 } else { 0.5 };
     let side = d.cross(if d.y.abs() > 0.97 { Vec3::Z } else { Vec3::Y }).normalize();
     for x in [-0.27f32, 0.27] {
         let tail = at - d * 0.85 + side * x;
@@ -344,10 +361,10 @@ pub fn watch(t: f32, me: Vec3) -> Transform {
     let u = (t - CATCH).max(0.0);
     // ai piedi di chi aspetta, verso la navata; poi si resta un attimo a terra a guardarlo salire, e gli si va dietro
     let chase = span(u, 0.10, 0.95);
-    let low = vec3(me.x + 1.3, 1.25, me.z - 4.6);
-    let tail = me + vec3(0.9, -5.5, -2.6);
+    let low = vec3(me.x + 2.7, 0.75, me.z - 4.4);
+    let tail = me + vec3(3.4, -3.4, -3.6);
     let at = low.lerp(tail, chase);
-    let to = me + Vec3::Y * (1.9 + 2.0 * span(t, 0.2, CATCH) + 7.0 * span(u, 0.0, 0.5));
+    let to = me + Vec3::Y * (1.9 + 2.0 * span(t, 0.2, CATCH) + 2.2 * span(u, 0.0, 0.5));
     let d = (to - at).normalize();
     // girata con imbardata e beccheggio: guardando in su a piombo non si capovolge
     Transform::from_translation(at).with_rotation(Quat::from_euler(EulerRot::YXZ, (-d.x).atan2(-d.z), d.y.clamp(-1.0, 1.0).asin(), 0.0))

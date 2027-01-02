@@ -301,7 +301,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     }
     sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.30);
     super::club::build(cmd, meshes, beams, plain, images, mats);
-    super::launch::build(cmd, meshes, beams, plain, mats);
+    super::launch::build(cmd, meshes, beams, plain, images, mats);
     cmd.spawn((Scene, Mesh3d(meshes.add(furnish::all())), skin.clone(), Transform::default()));
     if let Some(m) = mesh::build(&furnish::overall(), false) {
         cmd.spawn((Scene, Mesh3d(meshes.add(m)), skin.clone(), furnish::hanger()));
@@ -374,7 +374,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     }
 }
 /// Da dove cominciano gli anelli sopra la cupola.
-const UP: f32 = 64.0;
+const UP: f32 = 90.0;
 /// Quanto sotto la mappa comincia la caduta.
 pub const DEEP: f32 = 16.0;
 

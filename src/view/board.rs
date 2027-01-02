@@ -293,6 +293,8 @@ pub struct Board {
     cues: Vec<(f32, Cue)>,
     /// Aperto, e quanto ci si è già tuffati dentro.
     pub open: bool,
+    /// Sopra c'è stesa la pianta di una zona: le miniature la bucherebbero.
+    pub covered: bool,
     dive: f32,
     /// Quale zona si guarda più da vicino.
     focus: Option<usize>,
@@ -1342,6 +1344,7 @@ pub fn run(
                     .with_scale(Vec3::splat(1.6))
             }
         };
+        hide |= board.covered;
         if *to != new {
             *to = new;
         }

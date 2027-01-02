@@ -729,7 +729,7 @@ fn falls(b: &mut Build, p: &mut ChildSpawnerCommands) {
         let node = Node {
             padding: UiRect::new(px(40), px(42), px(16), px(22)),
             align_items: AlignItems::Center,
-            margin: UiRect::top(px(420)),
+            margin: UiRect::top(px(700)),
             ..column(4.0)
         };
         b.group(p, None, (skin, node), |b, p| {
@@ -849,7 +849,8 @@ pub fn update(
     let live = flow.live();
     let down = sim.shift.as_ref().and_then(|s| s.down);
     let riding = sim.shift.as_ref().is_some_and(|s| s.riding());
-    let fight = live && matches!(flow.stage, Stage::Shift | Stage::Range);
+    let dove = matches!(sim.players[0].leap, Some(crate::sim::miracle::Leap::Dove { .. }));
+    let fight = live && !dove && matches!(flow.stage, Stage::Shift | Stage::Range);
     let map = look.map && live && flow.stage == Stage::Shift;
     c.show(Tag::Fight, fight && down.is_none() && !riding && !map);
     c.show(Tag::Goal, live && !map && down.is_none());
@@ -859,7 +860,7 @@ pub fn update(
     c.back(Tag::Hood, Color::srgba(0.0, 0.0, 0.0, (p.dark * 1.7).min(1.0)));
     c.show(Tag::Map, map && down.is_none());
     c.show(Tag::Down, live && down.is_some());
-    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > 0.4);
+    c.show(Tag::Drop, flow.stage == Stage::Drop && flow.t > if flow.crash.is_some() { 2.7 } else { 0.4 });
 
     events(&view, &mut b, dt);
     b.fps.0 += dt;

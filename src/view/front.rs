@@ -530,7 +530,7 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
             });
         }
         // in basso a destra, quanto si cammina da lì a ciò che conta
-        let node = Node { right: px(34), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(24)), ..column(8.0) };
+        let node = Node { right: px(34), bottom: px(40), width: px(420), position_type: PositionType::Absolute, padding: UiRect::new(px(28), px(30), px(18), px(38)), ..column(6.0) };
         hide(l, p, node, |l, p| {
             let goal = z.goal();
             heading(l, p, chart::goal_icon(goal), goal.name(), "From where you stand");
@@ -541,7 +541,7 @@ fn scope(l: &mut Leaf, p: &mut ChildSpawnerCommands) {
                     l.say(p, what, 20.0, BONE);
                 });
             }
-            p.spawn((Gauge(3), l.kit.say("", 20.0, ALARM)));
+            p.spawn((Gauge(3), l.kit.say("", 20.0, ALARM), Node { min_height: px(26), ..default() }));
         });
     });
 }
