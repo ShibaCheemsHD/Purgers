@@ -666,8 +666,8 @@ impl World {
             let way = if climbing || !high || rival.is_some() || road { way } else { self.rung(at, who).unwrap_or(way) };
             let f = &mut self.fleas[i];
             f.road = road.then_some(way.y);
-            // da vicino non le serve la strada: non deve arrivargli addosso
-            let far = rival.is_some() || flat(target - at).length() > super::mind::AWAY + 7.0;
+            // da vicino non le serve la strada: non deve arrivargli addosso. Dentro la creatura sì: la sala può essere oltre una parete
+            let far = rival.is_some() || road || flat(target - at).length() > super::mind::AWAY + 7.0;
             if way != target && far && !f.mind.aside && !matches!(f.goal, Goal::Stake(_) | Goal::Graze(_) | Goal::Lurk(_)) {
                 f.goal = Goal::Ring(way);
             }
