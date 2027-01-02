@@ -181,6 +181,8 @@ struct Shown {
     foe: bool,
     /// È una Macina o un Aquilone: vedi `style::TITAN`.
     titan: bool,
+    /// È un Mantice: vedi `style::HUGE`.
+    huge: bool,
 }
 
 struct Part {
@@ -1025,7 +1027,11 @@ fn sync(
     }
     let foes = view.sim.beasts().count();
     let titans = view.sim.kites.iter().flat_map(|k| k.bodies()).chain(view.sim.wheels.iter().flat_map(|w| w.bodies())).count()
-        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>();
+        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
+    // il Mantice, che sta in fondo, ha la carne degli altri
+    let bellows = view.sim.macine.iter().filter(|m| !m.kinds.is_empty()).map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
     // i Muri appena chiamati salgono da sotto terra
     let rising: Vec<(u32, f32)> = view
         .sim
@@ -1104,9 +1110,11 @@ fn sync(
             open: false,
             foe: false,
             titan: false,
+            huge: false,
         });
         s.foe = n < foes;
-        s.titan = s.foe && n >= foes - titans;
+        s.huge = s.foe && n >= foes - bellows;
+        s.titan = s.foe && n >= foes - titans && !s.huge;
         s.rest = (!s.foe && b.lens.is_none()).then_some(b.pose);
         if s.salt != b.salt {
             s.salt = b.salt;
@@ -1205,7 +1213,7 @@ fn sync(
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
                 let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
-                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else { 0 } };
+                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else if s.huge { style::HUGE } else { 0 } };
                 let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));

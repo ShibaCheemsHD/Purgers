@@ -5924,19 +5924,56 @@ mod kiting {
         let mut w = field();
         w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
         until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
-        let (mut low, mut top, mut near) = (f32::MAX, 0.0f32, f32::MAX);
-        for i in 0..1500 {
+        let (mut low, mut top, mut near, mut far) = (f32::MAX, 0.0f32, f32::MAX, 0.0f32);
+        // non gira come su un binario: ogni pochi secondi cambia quota, passo e inclinazione
+        let (mut still, mut dull, mut fast, mut lean, mut jerk) = ((0.0, 0.0), 0.0f32, (f32::MAX, 0.0f32), 0.0f32, 0.0f32);
+        for i in 0..3600 {
             w.kites[0].rest = 5.0;
+            let was = w.kites[0].vel;
             w.step(&[Input::default()]);
             if i > 200 {
                 let k = &w.kites[0];
                 (low, top) = (low.min(k.pos.y), top.max(k.pos.y));
-                near = near.min((k.pos - w.players[0].pos).with_y(0.0).length());
+                let d = (k.pos - w.players[0].pos).with_y(0.0).length();
+                (near, far) = (near.min(d), far.max(d));
+                fast = (fast.0.min(k.vel.length()), fast.1.max(k.vel.length()));
+                lean = lean.max(k.bank().abs());
+                jerk = jerk.max(k.vel.distance(was) / DT);
+                still = if (k.pos.y - still.1 as f32).abs() < 1.2 { (still.0 + DT, still.1) } else { (0.0, k.pos.y) };
+                dull = dull.max(still.0);
             }
         }
-        println!("AQUILONE quota {low:.1}-{top:.1}, mai più vicino di {near:.1}");
-        assert!(low > 9.0 && top < 17.0 && near > 12.0, "{low} {top} {near}");
+        println!("AQUILONE quota {low:.1}-{top:.1}, distanza {near:.1}-{far:.1}, passo {:.1}-{:.1}, piega {lean:.2}, alla stessa quota al massimo {dull:.1} s, strappo {jerk:.0}", fast.0, fast.1);
+        assert!(low > 4.5 && top < 19.0 && near > 7.0 && far < 40.0, "{low} {top} {near} {far}");
+        assert!(top - low > 5.0 && fast.1 > 1.8 * fast.0 && lean > 0.7 && dull < 4.0 && jerk < 90.0);
         assert!(w.kites[0].lift() > 0.99 && w.kites[0].broken == [false; 4]);
+    }
+    /// La coda è viva: la punta spazia per metri attorno al corpo, e lo fa senza scatti.
+    #[test]
+    fn aquilone_muove_la_coda() {
+        let mut w = field();
+        w.spawn_kite(vec3(0.0, 0.0, -14.0), Mode::Fight);
+        until(&mut w, 5.0, Input::default(), |w| w.kites[0].awake());
+        let (mut lo, mut hi, mut jerk, mut fast, mut path) = (Vec3::MAX, Vec3::MIN, 0.0f32, 0.0f32, 0.0f32);
+        let (mut was, mut vel) = (None::<Vec3>, Vec3::ZERO);
+        for i in 0..2400 {
+            w.kites[0].rest = 5.0;
+            w.step(&[Input::default()]);
+            let tip = w.kites[0].lash_tip().unwrap();
+            if let (Some(old), true) = (was, i > 60) {
+                let now = (tip - old) / DT;
+                (lo, hi) = (lo.min(tip), hi.max(tip));
+                path += (tip - old).length();
+                fast = fast.max(now.length());
+                if i > 62 {
+                    jerk = jerk.max((now - vel).length());
+                }
+                vel = now;
+            }
+            was = Some(tip);
+        }
+        println!("AQUILONE coda: la punta spazia {:.1?} m, fa {:.1} m al secondo, al massimo {fast:.1}, strappo {jerk:.1} m/s in un istante", (hi - lo).to_array(), path / 39.0);
+        assert!((hi - lo).x > 2.0 && (hi - lo).y > 1.2 && jerk < 10.0);
     }
     #[test]
     fn aquilone_avvisa_poi_aggancia_chi_sta_fermo() {
@@ -6262,6 +6299,349 @@ mod wheel {
         }
         println!("MACINA muri aperti {}, passo più lungo {most:.1} ms", w.wheels[0].rubble);
         assert!(w.wheels[0].rubble > 0);
+    }
+}
+
+/// Il Mantice: cammina, risucchia, risputa, e i modi di aprirlo e di ucciderlo.
+mod bellows {
+    use super::super::bellows::{Act, Hit};
+    use super::super::*;
+
+    fn field(far: f32) -> World {
+        let mut w = World::new(1);
+        w.clear();
+        w.pack.clear();
+        w.fleas.clear();
+        w.players[0].pos = w.soil.on(Vec3::ZERO);
+        w.spawn_bellows(vec3(0.0, 0.0, far), Mode::Fight);
+        w
+    }
+    fn step(w: &mut World, inp: Input) {
+        w.step(&[inp]);
+        for b in w.bellows.iter().flat_map(|m| m.bodies()) {
+            assert!(b.pose.translation.is_finite() && b.pose.rotation.is_normalized(), "posa rotta");
+        }
+    }
+    fn until(w: &mut World, secs: f32, ok: impl Fn(&World) -> bool) -> f32 {
+        let mut t = 0.0;
+        while t < secs && !ok(w) {
+            w.players[0].hp = 100.0;
+            step(w, Input::default());
+            t += DT;
+        }
+        assert!(ok(w), "in {secs} s non succede: {:?}", w.bellows.first().map(|m| (m.act, m.t, m.pos)));
+        t
+    }
+    fn act(a: Act) -> impl Fn(&World) -> bool {
+        move |w| w.bellows.first().is_some_and(|m| m.act == a)
+    }
+    fn hit(w: &mut World, bit: Hit, n: usize) {
+        let (mut out, mut rng) = (Out::default(), Rng::new(3));
+        for _ in 0..n {
+            let at = w.bellows[0].gola();
+            w.bellows[0].damage(bit, at, Vec3::X, &BURST, &mut rng, &mut out);
+        }
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+    fn smite(w: &mut World, by: f32) {
+        let foe = w.foes().into_iter().find(|f| f.id == w.bellows[0].id).unwrap();
+        let mut out = Out::default();
+        w.harm(foe, by, Vec3::Y, 1.0, &mut out);
+        w.queue.extend(out.groups);
+        w.ev.extend(out.ev);
+    }
+
+    #[test]
+    fn mantice_cammina_senza_scatti_e_coi_piedi_a_terra() {
+        let mut w = field(-48.0);
+        let mut when = (Act::Stalk, 0.0);
+        let mut loose = 0.0f32;
+        let (mut feet, mut slip, mut slid) = (Vec::<(usize, Vec3)>::new(), 0.0f32, 0.0f32);
+        let mut bad = std::collections::BTreeMap::<String, f32>::new();
+        let (mut worst, mut deep) = (0.0f32, 0.0f32);
+        let t = until(&mut w, 40.0, |w| w.bellows[0].pos.length() < 21.0);
+        println!("MANTICE da 48 a 21 m in {t:.1} s");
+        assert!((8.0..25.0).contains(&t));
+        for _ in 0..1500 {
+            w.players[0].hp = 100.0;
+            step(&mut w, Input::default());
+            loose = w.bellows[0].gap().max(loose);
+            let now = w.bellows[0].planted();
+            for (k, at) in &now {
+                if let Some((_, old)) = feet.iter().find(|f| f.0 == *k) {
+                    // sulle punte si sposta di poco
+                    let d = (*at - *old).with_y(0.0).length();
+                    slid += d;
+                    slip = slip.max(d);
+                    if d > 0.02 {
+                        *bad.entry(format!("{:?} {k}", w.bellows[0].act)).or_insert(0.0) += d;
+                    }
+                }
+            }
+            feet = now;
+            for (k, b) in w.bellows[0].bodies().enumerate() {
+                let far = b.pose.translation.distance(b.prev.translation);
+                // la spallata è una frustata: là il limite è più largo
+                let far = if matches!(w.bellows[0].act, Act::Slam | Act::Blast) { far * 0.6 } else { far };
+                if far > worst {
+                    (worst, deep) = (far, k as f32);
+                    when = (w.bellows[0].act, w.bellows[0].t);
+                }
+            }
+        }
+        println!("MANTICE salto massimo {worst:.2} m, pezzo {deep}, {when:?}");
+        println!("MANTICE piede staccato al massimo di {loose:.2} m");
+        println!("MANTICE un piede a terra scivola al massimo di {slip:.3} m in un istante, {slid:.2} m in tutto; {bad:?}");
+        assert!(worst < 0.6 && loose < 0.05 && slid < 3.0);
+    }
+    #[test]
+    fn mantice_trascina_e_risputa() {
+        let mut w = field(-24.0);
+        until(&mut w, 12.0, act(Act::Suck));
+        for k in 0..4 {
+            w.spawn_flea(vec3(k as f32 - 1.5, 0.0, -6.0), 0.0, Mode::Dummy);
+        }
+        let from = w.players[0].pos;
+        until(&mut w, 8.0, act(Act::Hold));
+        let near = w.players[0].pos.distance(from);
+        println!("MANTICE trascina chi sta fermo di {near:.1} m, ha ingoiato {}", w.bellows[0].eaten);
+        assert!(near > 5.0);
+        assert!(w.bellows[0].eaten > 0);
+        until(&mut w, 3.0, act(Act::Blast));
+        assert!(!w.fleas.is_empty(), "non risputa chi ha ingoiato");
+        assert!(w.bellows[0].eaten == 0);
+        until(&mut w, 14.0, act(Act::Suck)); // e poi ricomincia
+    }
+    #[test]
+    fn mantice_da_lontano_si_scappa() {
+        let mut w = field(-24.0);
+        until(&mut w, 12.0, act(Act::Suck));
+        let from = w.players[0].pos.distance(w.bellows[0].pos);
+        for _ in 0..(3.5 / DT) as usize {
+            // spalle a lui, di corsa
+            step(&mut w, Input { mv: Vec2::new(0.0, 1.0), sprint: true, yaw: std::f32::consts::PI, ..Default::default() });
+        }
+        let to = w.players[0].pos.distance(w.bellows[0].pos);
+        println!("MANTICE scappando da {from:.1} a {to:.1} m");
+        assert!(to > from + 2.0);
+    }
+    #[test]
+    fn mantice_strappa_il_muro_di_chi_si_ripara() {
+        let mut w = field(-22.0);
+        w.bellows[0].wind = 6.0;
+        let g = flora::Kind::House(0).grid(0);
+        let half = (g.dims.as_vec3() * g.size * 0.5 + g.origin).with_y(0.0);
+        w.add(vec3(0.0, 0.0, -5.0) - half, 0.0, g);
+        w.players[0].pos = w.soil.on(vec3(0.0, 0.0, 3.0));
+        until(&mut w, 25.0, act(Act::Suck));
+        let (from, mut most) = (w.players[0].pos, 0.0f32);
+        for _ in 0..(1.0 / DT) as usize {
+            step(&mut w, Input::default());
+        }
+        assert!(w.players[0].pos.distance(from) < 0.5, "il muro non ripara");
+        while w.bellows[0].act == Act::Suck {
+            w.players[0].hp = 100.0;
+            let t = std::time::Instant::now();
+            step(&mut w, Input::default());
+            most = most.max(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("MANTICE strappa {} pezzi di muro, chi si ripara scivola di {:.1} m, passo più lungo {most:.1} ms", w.bellows[0].rubble, w.players[0].pos.distance(from));
+        assert!(w.bellows[0].rubble > 2);
+    }
+    #[test]
+    fn mantice_solo_un_miracolo_in_gola_lo_uccide() {
+        let mut w = field(-24.0);
+        // le armi no, neanche in gola
+        until(&mut w, 12.0, act(Act::Suck));
+        hit(&mut w, Hit::Gut, 400);
+        hit(&mut w, Hit::Shell(0), 400);
+        assert!(w.bellows[0].alive && w.bellows[0].pool == 1.0);
+        let at = w.bellows[0].gola();
+        let foe = w.foes().into_iter().find(|f| f.id == w.bellows[0].id).unwrap();
+        assert!(foe.at.distance(at) < 0.1);
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Dying);
+        until(&mut w, 4.0, |w| w.bellows.is_empty());
+        let high = |w: &World| w.chunks.iter().map(|c| c.body.pose.translation.y).fold(0.0, f32::max);
+        let (first, mut top) = (high(&w), 0.0f32);
+        for k in 0..240 {
+            top = top.max(high(&w));
+            if [0, 1, 5, 30, 120].contains(&k) {
+                let far = w.links.iter().map(|l| {
+                    let [a, b] = l.ends.map(|e| w.chunk(e.0).map(|i| w.chunks[i].body.pose.transform_point(e.1)));
+                    a.zip(b).map_or(-1.0, |(a, b)| a.distance(b))
+                });
+                println!("MANTICE dopo {k}: {} pezzi, {} giunture, la più aperta {:.2}", w.chunks.len(), w.links.len(), far.fold(0.0, f32::max));
+            }
+            w.step(&[Input::default()]);
+        }
+        println!("MANTICE carcassa: il pezzo più alto da {first:.1} m sale a {top:.1} m, poi sta a {:.1} m", high(&w));
+        assert!(top < first + 0.4, "la carcassa salta");
+        assert!(w.links.len() > 15, "la carcassa va a pezzi");
+        let low = w.chunks.iter().map(|c| c.body.pose.translation.y).fold(f32::MAX, f32::min);
+        println!("MANTICE morto: {} pezzi, il più basso a {low:.1} m", w.chunks.len());
+        assert!(w.chunks.len() > 10 && low > -4.0);
+    }
+    /// Gli strappi: quanto cambia di colpo la velocità di ogni pezzo, atto per atto.
+    #[test]
+    fn mantice_si_muove_senza_strappi() {
+        let mut w = field(-48.0);
+        let mut past: Vec<[Vec3; 2]> = vec![];
+        let mut by = std::collections::BTreeMap::<String, (f32, f32, usize, f32, u32, f32)>::new();
+        for _ in 0..3000 {
+            w.players[0].hp = 100.0;
+            step(&mut w, Input::default());
+            let m = &w.bellows[0];
+            // punte lontane dallo snodo: lì si vede anche lo strappo di rotazione
+            let now: Vec<Vec3> = m.bodies().flat_map(|b| [b.pose.translation, b.pose.transform_point(vec3(0.0, -1.5, -1.5))]).collect();
+            if past.len() == now.len() {
+                for (k, p) in now.iter().enumerate() {
+                    let vel = (*p - past[k][0]) / DT;
+                    let acc = (vel - past[k][1]).length();
+                    let e = by.entry(format!("{:?}", m.act)).or_default();
+                    e.3 += acc;
+                    e.4 += 1;
+                    e.5 = e.5.max(vel.length());
+                    if acc > e.0 {
+                        (e.0, e.1, e.2) = (acc, m.t, k);
+                    }
+                }
+            }
+            past = now.iter().enumerate().map(|(k, p)| [*p, past.get(k).map_or(Vec3::ZERO, |q| (*p - q[0]) / DT)]).collect();
+        }
+        for (act, (most, t, k, sum, n, fast)) in &by {
+            println!("STRAPPI {act}: il peggiore {most:.1} m/s in un istante ({t:.2} s, pezzo {} {}), in media {:.3}; corre al massimo a {fast:.1} m/s", k / 2, k % 2, sum / *n as f32);
+        }
+        // erano 63: un piede si piegava di mezzo radiante in un istante, a ogni passo
+        assert!(by.values().all(|e| e.0 < 12.0));
+    }
+    /// Con qualunque ginocchio perso va giù e ci resta: niente mezze carcasse in piedi.
+    #[test]
+    fn mantice_la_carcassa_resta_giu() {
+        let mut bad = 0;
+        for gone in 0..6 {
+            let mut w = field(-24.0);
+            until(&mut w, 12.0, act(Act::Stalk));
+            match gone {
+                0 => {}
+                5 => [(0, 0), (1, 0)].into_iter().for_each(|(i, l)| hit(&mut w, Hit::Knee(i, l, 0), 100)),
+                n => hit(&mut w, Hit::Knee((n - 1) / 2, (n - 1) % 2, 0), 100),
+            }
+            until(&mut w, 25.0, act(Act::Suck));
+            let more = (gone * 23) as u32;
+            (0..more).for_each(|_| step(&mut w, Input::default()));
+            smite(&mut w, 1.2);
+            until(&mut w, 4.0, |w| w.bellows.is_empty());
+            // il tronco è il pezzo più pesante
+            let body = |w: &World| w.chunks.iter().max_by_key(|c| c.body.grid.count).map(|c| c.body.pose).unwrap();
+            let (from, n) = (body(&w), w.links.len());
+            let mut top = 0.0f32;
+            (0..900).for_each(|_| {
+                w.step(&[Input::default()]);
+                top = top.max(body(&w).translation.y - from.translation.y);
+            });
+            let to = body(&w);
+            let lean = (to.rotation * from.rotation.inverse() * Vec3::Y).y.clamp(-1.0, 1.0).acos().to_degrees();
+            println!("MANTICE caso {gone}: tronco storto di {lean:.0} gradi, sale di {top:.2} m, scende di {:.2} m, giunture {n} poi {}, svegli {}", from.translation.y - to.translation.y, w.links.len(), w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping()).count());
+            // chi era sotto quando è caduto ne esce camminando, da almeno due parti
+            let nose = from.translation + (from.rotation * Vec3::NEG_Z).with_y(0.0).normalize() * 5.0;
+            let ways = (0..4).filter(|q| {
+                w.players[0].pos = w.soil.on(nose);
+                w.players[0].vel = Vec3::ZERO;
+                let inp = Input { mv: bevy::math::Vec2::Y, yaw: *q as f32 * 1.571, ..Default::default() };
+                (0..240).for_each(|_| w.step(&[inp]));
+                w.players[0].pos.distance(nose) > 6.0
+            });
+            let ways = ways.count();
+            println!("MANTICE caso {gone}: si esce da sotto per {ways} parti su 4, giunture {}", w.links.len());
+            bad += (ways < 2) as usize;
+            // una botta la risveglia: si riassesta e torna a dormire, senza saltare
+            let id = w.chunks[0].body.id;
+            let rb = w.chunks[w.chunk(id).unwrap()].rb;
+            w.phys.bodies[rb].set_linvel(vec3(3.0, 1.0, 0.0), true);
+            let mut hop = 0.0f32;
+            (0..400).for_each(|_| {
+                w.step(&[Input::default()]);
+                hop = hop.max(body(&w).translation.y - from.translation.y);
+            });
+            let moved = body(&w).translation.distance(from.translation);
+            let up = w.chunks.iter().filter(|c| !w.phys.bodies[c.rb].is_sleeping()).count();
+            println!("MANTICE caso {gone}: urtata sale di {hop:.2} m, si sposta di {moved:.2} m, svegli {up}");
+            bad += (hop > 0.8 || up > 0) as usize;
+            bad += (lean > 40.0 || top > 0.5 || w.links.len() < n || w.chunks.iter().any(|c| !w.phys.bodies[c.rb].is_sleeping())) as usize;
+        }
+        assert_eq!(bad, 0);
+    }
+    #[test]
+    fn mantice_chiuso_un_miracolo_lo_apre() {
+        let mut w = field(-40.0);
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Gasp);
+        assert!(w.bellows[0].pool == 1.0);
+        until(&mut w, 1.0, |w| w.bellows[0].bare());
+        smite(&mut w, 1.2);
+        assert_eq!(w.bellows[0].act, Act::Dying);
+    }
+    #[test]
+    fn mantice_ogni_pezzo_perso_cambia_qualcosa() {
+        let mut w = field(-40.0);
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        // da quante parti si vede una pustola, fra quelle che la guardano dal suo lato
+        let m = &w.bellows[0];
+        let (ahead, right) = (m.ahead(), m.ahead().cross(Vec3::Y));
+        let views = |w: &World, s: usize, k: usize| {
+            let at = w.bellows[0].on_boil(s, k);
+            let out = if s == 0 { right } else { -right };
+            let from = (0..60).map(|i| {
+                let a = (i % 12) as f32 / 11.0 * 2.6 - 1.3;
+                (out * a.cos() + ahead * a.sin()).normalize() * 14.0 + Vec3::Y * ((i / 12) as f32 * 2.0 - 5.0)
+            });
+            let seen = from.filter(|v| matches!(w.bellows[0].raycast(at + *v, -v.normalize(), 20.0), Some((_, Hit::Boil(a, b), ..)) if (a, b) == (s, k)));
+            seen.count()
+        };
+        let all = [(1, 0), (1, 1), (0, 0), (0, 1)].map(|(s, k)| views(&w, s, k));
+        println!("PUSTOLE viste da {all:?} punti su 60");
+        assert!(all.iter().all(|n| *n > 15));
+        for (s, k) in [(1, 0), (1, 1), (0, 0), (0, 1)] {
+            hit(&mut w, Hit::Boil(s, k), 100);
+        }
+        assert_eq!(views(&w, 1, 0), 0);
+        assert_eq!((w.bellows[0].breath(), w.bellows[0].act), (0.0, Act::Gasp));
+        until(&mut w, 12.0, act(Act::Stalk));
+        (0..60).for_each(|_| step(&mut w, Input::default()));
+        assert!(w.bellows[0].bare(), "coi polmoni sgonfi resta aperto");
+
+        let mut w = field(-40.0);
+        (0..120).for_each(|_| step(&mut w, Input::default()));
+        let quick = w.bellows[0].speed;
+        assert!(!w.bellows[0].bare());
+        hit(&mut w, Hit::Door(0), 300);
+        assert!(w.bellows[0].bare());
+        hit(&mut w, Hit::Knee(0, 0, 6), 300);
+        hit(&mut w, Hit::Knee(1, 1, 19), 300);
+        hit(&mut w, Hit::Knee(1, 0, 16), 300);
+        (0..180).for_each(|_| step(&mut w, Input::default()));
+        let lost = w.bellows[0].knee.iter().flatten().filter(|k| **k <= 0.0).count();
+        println!("MANTICE va a {quick:.1} m/s, zoppo a {:.1}, ginocchia perse {lost}", w.bellows[0].speed);
+        assert!(lost == 2 && w.bellows[0].speed < quick * 0.5);
+        assert!(w.bellows[0].pool == 1.0);
+    }
+    #[test]
+    fn mantice_pesa_poco() {
+        let mut w = field(-46.0);
+        (0..30).for_each(|_| w.step(&[Input::default()]));
+        let time = |w: &mut World| {
+            let t = std::time::Instant::now();
+            (0..300).for_each(|_| w.step(&[Input::default()]));
+            t.elapsed().as_secs_f32() / 300.0 * 1000.0
+        };
+        let with = time(&mut w);
+        w.bellows.clear();
+        let without = time(&mut w);
+        println!("MANTICE passo con {with:.3} ms, senza {without:.3} ms");
+        assert!(with - without < 1.0);
     }
 }
 
