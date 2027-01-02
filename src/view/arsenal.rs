@@ -206,9 +206,9 @@ fn storm(s: &mut Smith) {
         lathe(s, along(b, d * 0.1 + Vec3::NEG_Z), &[(0.0042, 0.0), (0.0, 0.034)], 7, mat::STEEL);
     }
     // gli isolatori di porcellana: piatti d'avorio uno sull'altro
-    for k in 0..5 {
-        let (y, r) = (0.290 + 0.026 * k as f32, 0.044 - 0.0040 * k as f32);
-        lathe(s, rod, &[(0.012, y), (r * 0.8, y + 0.002), (r, y + 0.009), (r * 0.9, y + 0.013), (0.016, y + 0.019)], 24, mat::ARMOR);
+    for k in 0..4 {
+        let (y, r) = (0.288 + 0.035 * k as f32, 0.047 - 0.0050 * k as f32);
+        lathe(s, rod, &[(0.018, y - 0.006), (0.018, y), (r * 0.94, y + 0.001), (r, y + 0.005), (r * 0.90, y + 0.009), (0.020, y + 0.013), (0.018, y + 0.020)], 24, mat::ARMOR);
     }
     // la staffa a muro, coi due bulloni, e un pezzo di campanile che nessuno ha tolto
     for z in [-0.185f32, -0.225] {
@@ -237,7 +237,7 @@ fn storm(s: &mut Smith) {
     coil(s, rod, 0.0175, (0.120, 0.172), 5.0, 0.0042, mat::STEEL);
     s.wire(&bend(vec3(-0.030, 0.014, 0.062), vec3(-0.085, 0.020, -0.120), vec3(-0.020, 0.052, -0.280), 14), 0.0060, 8, mat::DARK);
     // il perno della banderuola
-    lathe(s, at(VANE), &[(0.010, -0.030), (0.010, -0.014), (0.0052, -0.010), (0.0052, 0.118), (0.0, 0.124)], 10, mat::STEEL);
+    lathe(s, at(VANE), &[(0.010, -0.030), (0.010, -0.014), (0.0052, -0.010), (0.0052, 0.104), (0.0, 0.110)], 10, mat::STEEL);
     grip(s, vec3(0.0, -0.022, 0.030), vec3(0.0, -0.142, 0.056), 0.030);
     trigger(s, vec3(0.0, -0.034, -0.036));
 }
@@ -527,7 +527,7 @@ pub fn rest(arm: Made, part: usize) -> Transform {
     match (arm, part) {
         (Made::Mixer, 1) => tub(),
         (Made::Eclipse, 1..=3) => at(SUN),
-        (Made::Storm, 1) => at(VANE),
+        (Made::Storm, 1) => at(VANE).with_scale(Vec3::splat(0.86)),
         (Made::Founder, 1) => at(vec3(-0.42, 0.0, 0.0)),
         _ => Transform::IDENTITY,
     }

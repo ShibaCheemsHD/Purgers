@@ -388,7 +388,7 @@ fn blob() -> &'static Grid {
     ONE.get_or_init(|| {
         Grid::sculpt(Vec3::splat(-0.16), Vec3::splat(0.16), 0.03, |p| {
             let lumps = 0.012 * ((p.x * 21.0).sin() + (p.y * 17.0 + 1.0).sin() + (p.z * 19.0 + 2.0).sin());
-            add((0, 9.0), mat::CONCRETE, ell(p, Vec3::ZERO, vec3(0.065, 0.06, 0.12)) + lumps)
+            add((0, 9.0), mat::PLASTER_C, ell(p, Vec3::ZERO, vec3(0.05, 0.045, 0.08)) + lumps)
         })
     })
 }

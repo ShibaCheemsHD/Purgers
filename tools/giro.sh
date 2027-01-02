@@ -15,7 +15,7 @@ scena)
     n=$2; d=$3; shift 3
     pkill -x giro-$G; mkdir -p "$d"; rm -f "$d"/*.png
     rm -f /tmp/giro-$G; cp target/release/purgers /tmp/giro-$G
-    setsid timeout 3000 /tmp/giro-$G --prova "$n" "$d" "$@" > "$d/log.txt" 2>&1 & ;;
+    setsid timeout 6000 /tmp/giro-$G --prova "$n" "$d" "$@" > "$d/log.txt" 2>&1 & ;;
 foglio)
     d=$2; o=$3; c=${4:-2}; w=${5:-800}; shift 5
     python3 - "$d" "$o" "$c" "$w" "$@" <<'PY'
