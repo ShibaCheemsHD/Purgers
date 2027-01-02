@@ -43,6 +43,8 @@ pub struct Star {
     seen: BTreeMap<u32, u32>,
     /// Le strutture che l'urto deve ancora toccare, dalla più lontana alla più vicina.
     left: Vec<u32>,
+    /// Trasformata: l'urto stacca otto schegge, ognuna per un nemico.
+    plus: bool,
     pub body: Body,
 }
 impl Star {
@@ -87,7 +89,7 @@ impl World {
         self.ids += 1;
         let body = Body::new(self.ids, grid().clone(), Pose::from_translation(at + Vec3::Y * SKY.0));
         let scar = Scar { deep: DEEP, rim: RIM, ..Default::default() };
-        let mut s = Star { t: 0.0, at, dir, base: at.y, scar, seen: BTreeMap::new(), left: vec![], body };
+        let mut s = Star { t: 0.0, at, dir, base: at.y, scar, seen: BTreeMap::new(), left: vec![], plus: self.players[who].halo.blest(super::deck::Wonder::Star), body };
         let from = Pose::from_translation(s.place(0.0));
         (s.body.pose, s.body.prev) = (from, from);
         self.stars.push(s);
@@ -123,6 +125,11 @@ impl World {
     /// L'urto: il cratere, e tutto ciò che ci stava dentro.
     fn impact(&mut self, s: &mut Star, out: &mut Out) {
         let at = s.at;
+        if s.plus {
+            for (k, (to, prey)) in self.targets(at, (WAVE - 3.0, 75.0), 8).into_iter().enumerate() {
+                self.hurl(at + Vec3::Y * 2.0, to, prey, true, 0.25 + 0.09 * k as f32, 4.2, 2.2);
+            }
+        }
         out.ev.push(Ev::Star(Sign::Slam { at, dir: s.dir }));
         self.gash(&mut s.scar, at, R + 3.0, |p| {
             let q = p - bevy::math::vec2(at.x, at.z);

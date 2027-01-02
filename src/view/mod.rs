@@ -151,7 +151,7 @@ fn warm() -> Vec<Body> {
     let soldier = crate::sim::lazarus::grids().iter().cloned().zip(320..);
     // anche Stella, Organo e Carro: fatti al primo lancio fermerebbero il gioco
     use crate::sim::{chariot, organ, star};
-    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).cloned().zip(340..);
+    let great = [star::grid(), organ::rocket()].into_iter().chain(organ::racks()).chain(chariot::grids()).chain(crate::sim::plus::grids()).chain(crate::sim::avalanche::grids()).cloned().zip(340..);
     samples().into_iter().chain(throats.chain(hand).chain(soldier).chain(great).map(|(g, k)| Body::new(u32::MAX - k, g, far))).collect()
 }
 impl View {
@@ -181,6 +181,8 @@ struct Shown {
     foe: bool,
     /// È una Macina o un Aquilone: vedi `style::TITAN`.
     titan: bool,
+    /// È un Mantice: vedi `style::HUGE`.
+    huge: bool,
 }
 
 struct Part {
@@ -241,6 +243,8 @@ pub struct Look {
     pub aim_t: f32,
     /// Quanto si guarda dai propri occhi senza mirare: la vista di sempre. In volo, sul Carro e a terra si esce.
     pub own: f32,
+    /// Per quanto si resta ancora fuori dal corpo, dopo un miracolo che si guarda da lì.
+    out: f32,
     /// In questo fotogramma si guarda da lì, e del corpo si vedono solo le gambe.
     pub first: bool,
     /// Come lo sguardo segue i passi e i colpi (`own.rs`), e il campo visivo di adesso, in verticale.
@@ -421,6 +425,7 @@ impl Plugin for ViewPlugin {
             pitch: 0.0,
             aim_t: 0.0,
             own: 0.0,
+            out: 0.0,
             first: false,
             sway: Vec3::ZERO,
             tilt: Vec3::ZERO,
@@ -626,7 +631,9 @@ fn controls(
     }
     look.hush &=
         mouse.pressed(MouseButton::Left) || keys.any_pressed([KeyCode::Space, KeyCode::Enter, opts.key(Do::Jump)]);
-    let sens = 0.0021 * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
+    // mentre il Raggio trasformato esce dalle mani lo sguardo pesa
+    let heavy = if view.sim.players[0].halo.beam > 0.0 { 0.16 } else { 1.0 };
+    let sens = 0.0021 * heavy * opts.mouse(look.aim_t) * (1.0 - 0.45 * look.aim_t);
     look.yaw -= motion.delta.x * sens.x;
     look.pitch = (look.pitch - motion.delta.y * sens.y).clamp(-1.45, 1.45);
     // le braccia rotte spostano la mira davvero: il mirino dice sempre dove va il colpo
@@ -644,10 +651,12 @@ fn controls(
     // nel lancio rotella e numeri scelgono il miracolo, non l'arma
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
     let round = view.sim.players[0].halo.open.is_some();
+    // davanti alla stazione con una scelta in attesa i numeri scelgono quella
+    let round = round || flow.stage == Stage::Shift && view.sim.choosing(0).is_some();
     if round && let Some(k) = digits.iter().position(|k| keys.just_pressed(*k)) {
         look.digit = k as u8 + 1;
     }
-    if round && wheel.delta.y.abs() > 0.1 {
+    if view.sim.players[0].halo.open.is_some() && wheel.delta.y.abs() > 0.1 {
         look.turn += if wheel.delta.y < 0.0 { 1 } else { -1 };
     } else if wheel.delta.y.abs() > 0.1 {
         let step = if wheel.delta.y < -0.1 { 2 } else { 1 };
@@ -821,7 +830,10 @@ fn camera(
     // dai propri occhi, tranne quando il corpo fa qualcosa che da dentro non si capirebbe
     let p = &view.sim.players[0];
     let ride = view.sim.chariots.iter().any(|c| c.who == 0 && c.phase != crate::sim::chariot::Phase::Away);
-    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && !matches!(flow.stage, Stage::Menu);
+    // la Caduta è il corpo che sale e si schianta, e il Raggio trasformato dagli occhi si vede d'infilata: si guardano da fuori
+    let outer = rig::outer(p);
+    look.out = if outer { 0.75 } else { (look.out - dt).max(0.0) };
+    let mine = opts.first() && p.limp.is_none() && p.fly.is_none() && !ride && look.out <= 0.0 && !matches!(flow.stage, Stage::Menu);
     let speed = dt / 0.30;
     look.own = (look.own + (mine as i32 as f32 - look.own).clamp(-speed, speed)).clamp(0.0, 1.0);
     look.recoil *= (-9.0 * dt).exp();
@@ -997,6 +1009,7 @@ fn sync(
     mut pace: ResMut<pace::Pace>,
     lens: Single<(&Transform, &Projection), With<Cam>>,
     skies: Res<day::Skies>,
+    lines: Query<&style::Line>,
 ) {
     if pace.stop.1 {
         return;
@@ -1025,7 +1038,11 @@ fn sync(
     }
     let foes = view.sim.beasts().count();
     let titans = view.sim.kites.iter().flat_map(|k| k.bodies()).chain(view.sim.wheels.iter().flat_map(|w| w.bodies())).count()
-        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>();
+        + view.sim.macine.iter().map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
+    // il Mantice, che sta in fondo, ha la carne degli altri
+    let bellows = view.sim.macine.iter().filter(|m| !m.kinds.is_empty()).map(|m| m.parts.len()).sum::<usize>()
+        + view.sim.bellows.iter().map(|b| b.bodies().count()).sum::<usize>();
     // i Muri appena chiamati salgono da sotto terra
     let rising: Vec<(u32, f32)> = view
         .sim
@@ -1104,9 +1121,11 @@ fn sync(
             open: false,
             foe: false,
             titan: false,
+            huge: false,
         });
         s.foe = n < foes;
-        s.titan = s.foe && n >= foes - titans;
+        s.huge = s.foe && n >= foes - bellows;
+        s.titan = s.foe && n >= foes - titans && !s.huge;
         s.rest = (!s.foe && b.lens.is_none()).then_some(b.pose);
         if s.salt != b.salt {
             s.salt = b.salt;
@@ -1136,6 +1155,22 @@ fn sync(
                         p.wear(&mut cmd, small, key.1, s.root, &mats.3);
                     }
                 }
+            }
+        }
+    }
+    // chi respira: lo sanno i vertici, dai bit del `MeshTag`. Il tratto è un oggetto a parte, figlio della pelle
+    for (id, code) in view.sim.bellows.iter().flat_map(|b| b.puffs(view.alpha)) {
+        // l'ombra la fa una forma ferma: il polmone sgonfio stava al buio dentro quella di sé pieno, e a mezzo respiro ne usciva
+        // acceso di colpo. L'ombra la fanno le coste
+        if code >> 30 < 3 {
+            let parts = view.shown.get_mut(&id).into_iter().flat_map(|s| s.parts.values_mut());
+            parts.filter_map(|p| p.shade.take()).for_each(|e| cmd.entity(e).despawn());
+        }
+        for e in view.surfaces(id) {
+            let tag = style::HUGE + 1 + code;
+            cmd.entity(e).insert(MeshTag::new(tag));
+            if let Ok(l) = lines.get(e) {
+                cmd.entity(l.0).insert(MeshTag::new(tag));
             }
         }
     }
@@ -1205,7 +1240,7 @@ fn sync(
                 // nella nebbia i nemici restano sagome scure: `skin.wesl` li riconosce da qui
                 // ciò che scende per un miracolo ha il tratto pieno, come chi l'ha chiamato
                 let ours = by.get(&f.id).is_some_and(|b| relic::of(&b.grid).is_some());
-                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else { 0 } };
+                let tag = if ours { style::ANGEL } else { s.foe as u32 + if s.titan { style::TITAN } else if s.huge { style::HUGE } else { 0 } };
                 let e = cmd.spawn((at, MeshTag::new(tag), NotShadowCaster, ChildOf(s.root))).id();
                 if f.glass {
                     cmd.entity(e).insert(MeshMaterial3d(mats.1.clone()));

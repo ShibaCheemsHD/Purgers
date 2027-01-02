@@ -6,6 +6,7 @@
 use super::motion::{Spring, span};
 use crate::sim::chariot::Phase;
 use crate::sim::voxel::raycast_world;
+use crate::sim::miracle::Leap;
 use crate::sim::{Arm, Player, RUN, WALK, World, wrap};
 use bevy::math::{EulerRot, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
@@ -27,6 +28,10 @@ const FIGHT: Shot = Shot { right: 1.10, up: 0.38, back: 2.55, wide: -0.03 };
 const BLADE: Shot = Shot { right: 0.75, up: 0.85, back: 4.3, wide: 0.04 };
 /// Sul carro di fuoco: deve starci tutto, cavalli compresi.
 const RIDE: Shot = Shot { right: 0.98, up: 1.14, back: 7.3, wide: 0.06 };
+/// La Caduta: si vede chi sale, e tutto il cerchio dello schianto.
+const FALL: Shot = Shot { right: 0.90, up: 1.10, back: 5.8, wide: 0.10 };
+/// Il Raggio trasformato: di lato alle mani, perché l'onda si veda per lungo.
+const PUSH: Shot = Shot { right: 1.55, up: 0.50, back: 3.7, wide: 0.04 };
 /// Con tanti nemici addosso, o uno enorme, si vede più attorno.
 const CROWD: (f32, f32) = (0.9, 0.20);
 impl Shot {
@@ -60,6 +65,8 @@ pub struct Rig {
     blade: f32,
     crowd: f32,
     ride: f32,
+    fall: f32,
+    push: f32,
     cut: f32,
     yaw: f32,
     /// Il corpo parte e si ferma prima di chi lo guarda.
@@ -83,6 +90,14 @@ fn busy(p: &Player) -> bool {
     p.aim || p.since_shot < 1.5 || k.press > 0.5 || k.reload > 0.0 || k.swing.is_some() || k.push.is_some() || k.slam.is_some() || p.halo.open.is_some()
 }
 
+fn falls(p: &Player) -> bool {
+    matches!(p.leap, Some(Leap::Perch { .. } | Leap::Plunge { .. }))
+}
+/// Questi miracoli si guardano da fuori anche in prima persona.
+pub fn outer(p: &Player) -> bool {
+    falls(p) || p.halo.beam > 0.0
+}
+
 impl Rig {
     /// Un piede che tocca terra, o un atterraggio.
     pub fn step(&mut self, hard: f32) {
@@ -101,7 +116,7 @@ impl Rig {
         }
         let spin = wrap(yaw - self.yaw);
         self.yaw = yaw;
-        let busy = busy(p);
+        let busy = busy(p) || outer(p);
         // comincia ad allontanarsi appena si chiama il carro, e torna quando se ne va
         let ride = sim.chariots.iter().any(|c| c.who == 0 && c.phase != Phase::Away);
         self.ride += (ride as i32 as f32 - self.ride) * ease(if ride { 7.0 } else { 3.5 });
@@ -129,13 +144,15 @@ impl Rig {
         self.cut = if p.kit.swing.is_some() || p.kit.push.is_some() || p.kit.slam.is_some() { 0.0 } else { self.cut + dt };
         toward(&mut self.run, sp > (WALK + RUN) * 0.5 && !busy, 3.0, 4.0);
         toward(&mut self.fight, !blade && (busy || p.since_shot < LINGER), 8.0, 2.2);
+        toward(&mut self.fall, falls(p), 9.0, 2.5);
+        toward(&mut self.push, p.halo.beam > 0.0, 12.0, 3.0);
         toward(&mut self.blade, blade && self.cut < LINGER, 5.0, 2.2);
         let close = |at: Vec3, r: f32| at.distance_squared(p.pos) < r * r;
         let foes = sim.fleas.iter().filter(|f| close(f.pos, 7.0)).count() + sim.pack.iter().filter(|f| close(f.pos, 8.0)).count();
         let big = sim.hoard.iter().any(|h| close(h.pos, 13.0));
         self.crowd += ((foes as f32 / 7.0 + big as i32 as f32 * 0.8).min(1.0) - self.crowd) * ease(1.6);
         let soft = |x: f32| x * x * (3.0 - 2.0 * x);
-        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade)).mix(RIDE, self.ride);
+        let shot = CALM.mix(DASH, soft(self.run)).mix(FIGHT, soft(self.fight)).mix(BLADE, soft(self.blade)).mix(FALL, soft(self.fall)).mix(PUSH, soft(self.push)).mix(RIDE, self.ride);
         let out = 1.0 - aim;
         self.wide = shot.wide * out;
 

@@ -409,6 +409,7 @@ impl Canvas<'_> {
         for a in acts {
             match &a.form {
                 Form::Pillar { at, r } | Form::Curse { at, r } => self.target(p, *at, r * beat),
+                Form::Rubble { at, .. } if at.len() >= crate::sim::miracle::BALL => self.lane(p, at[0], at[at.len() - 1], 1.9 * beat),
                 Form::Rubble { mid, .. } => self.target(p, *mid, 2.9 * beat),
                 Form::Ray { from, to, r } | Form::Rush { from, to, r, .. } => self.lane(p, *from, *to, *r),
                 Form::Wire { a, b } => {
@@ -498,6 +499,21 @@ impl Canvas<'_> {
         }
         let Some(e) = c.el() else { return self.curse(c, t, from) };
         for (n, a) in c.acts.iter().enumerate() {
+            if let Some((lit, span)) = c.burning() {
+                let u = t - a.t - a.hit;
+                match &a.form {
+                    // trasformata è un tornado: arriva come sempre, poi comincia a girare
+                    Form::Pillar { at, r } if u >= 0.10 => {
+                        self.twister(*at, *r, lit, 1.0 - ease((u - 0.24) / 0.75));
+                        continue;
+                    }
+                    Form::Ray { from, to, .. } if lit > 0.0 => {
+                        self.wave(*from, *to, lit, span, u);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             self.act(a, e, t - a.t - a.hit, t - a.t, n as i32, from);
         }
     }
@@ -920,7 +936,7 @@ pub fn shade(
     let h = &p.halo;
     let on = h.open.is_some() && h.chosen() == Wonder::Swap && h.ready(h.pick) && p.hp > 0.0;
     let to = on.then(|| view.sim.mark(0, Wonder::Swap, look.cam.translation, *look.cam.forward())).flatten();
-    let acts = to.map(|(at, _)| view.sim.preview(Wonder::Swap.card().make, p.pos, at)).unwrap_or_default();
+    let acts = to.map(|(at, _)| view.sim.preview(Wonder::Swap.card().make, false, p.pos, at)).unwrap_or_default();
     let mut left = all.iter_mut();
     if let (Some(Act { form: Form::Swap { to, .. }, .. }), Some(root)) = (acts.first(), root.iter().next()) {
         // gli stessi pezzi, nella stessa posa, spostati lì
@@ -1017,7 +1033,7 @@ pub fn update(
         let (w, ray) = (h.chosen(), (look.cam.translation, *look.cam.forward()));
         let me = p.prev.lerp(p.pos, view.alpha);
         if let Some((at, prey)) = sim.mark(0, w, ray.0, ray.1).filter(|_| !super::omen::rising(h)) {
-            c.aim(w, &sim.preview(w.card().make, me, at), me, at, h.ready(h.pick));
+            c.aim(w, &sim.preview(w.card().make, h.blest(w), me, at), me, at, h.ready(h.pick));
             if w == Wonder::Lazarus
                 && let Some((at, tall)) = sim.muster(0)
             {
@@ -1042,11 +1058,15 @@ pub fn update(
     for k in &sim.miracles.casts {
         c.cast(k, k.t + ago, head(&sim.players[k.who]));
     }
+    for b in &sim.balls {
+        let (p, q) = (b.body.prev.translation, b.body.pose.translation);
+        c.avalanche(b, p.lerp(q, view.alpha));
+    }
     let hurt = brief.iter().filter(|b| matches!(b.1, Trace::Link(..))).fold(0.0f32, |k, b| k.max(1.0 - (now - b.0) / 0.30));
     for w in &sim.miracles.wards {
         let shield = w.what == Piece::Shield;
         let q = &sim.players[w.who];
-        let at = if shield { q.prev.lerp(q.pos, view.alpha) } else { w.at };
+        let at = if shield || w.plus { q.prev.lerp(q.pos, view.alpha) } else { w.at };
         c.ward(w, at, if shield { look.near() } else { 0.0 }, hurt);
     }
     for (k, w) in sim.miracles.wires.iter().enumerate() {

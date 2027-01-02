@@ -149,6 +149,8 @@ pub struct Flow {
     pub tally: Option<Tally>,
     /// Paga, sblocchi e livello, salvati accanto al gioco.
     pub ledger: Ledger,
+    /// Campo prova: tutti i miracoli trasformati.
+    pub blest: bool,
     /// Il tavolo della guerra, e quanto rende in più ciò che si è portato via ai demoni.
     pub front: Front,
     /// Un comando dato da una prova automatica, come se l'avesse scelto chi gioca.
@@ -182,6 +184,7 @@ impl Flow {
             t: 0.0,
             zone,
             ledger,
+            blest: false,
             front: Front::new(if scripted { zone_seed } else { next_seed(now) }),
             spoils: 1.0,
             force: None,
@@ -608,11 +611,24 @@ pub fn run(
     // --------------------------------------------------------------- le fasi
     if matches!(flow.stage, Stage::Menu | Stage::Depot | Stage::Range) {
         let p = &mut view.sim.players[0];
+        // al campo prova si possono avere tutti trasformati
+        p.halo.gifts = if std::env::args().any(|a| a == "--oro") {
+            crate::sim::plus::Gifts::all()
+        } else if flow.stage == Stage::Range && flow.blest {
+            crate::sim::plus::Gifts::approved()
+        } else {
+            flow.ledger.gifts
+        };
         (p.halo.deck, p.kit.mods) = (opts.deck, flow.ledger.mods);
     }
     if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyB) {
         // al campo prova il banco si apre dovunque: è lì che si provano tutti
         flow.open(Sheet::Wonders);
+    }
+    if flow.stage == Stage::Range && flow.live() && keys.just_pressed(KeyCode::KeyP) {
+        flow.blest = !flow.blest;
+        let say = if flow.blest { "The Hand, Pillar, Ray and Fall are transformed. P again for the plain ones" } else { "Plain miracles" };
+        view.pending.push(Ev::Label(say.into()));
     }
     if flow.stage == Stage::Depot && matches!(flow.sheet, Sheet::None | Sheet::Wonders | Sheet::Wonder | Sheet::Rack) {
         flow.picked += dt;
@@ -717,6 +733,8 @@ pub fn run(
         let macina = s.ground && view.sim.wheels.is_empty();
         let bill = pay::bill(won, extra, macina, view.sim.junked, killed, s.zone.rank);
         let good = won && end == End::Left;
+        // senza un'operazione in corso non c'è niente in cui conservarli
+        flow.ledger.gifts = if flow.ledger.war.is_some() { view.sim.players[0].halo.gifts } else { Default::default() };
         let (eyes, errand) = (if good { s.eyes } else { 0 }, flow.errand());
         flow.spoils = 1.0;
         let pays = flow.stake();

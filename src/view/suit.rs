@@ -1129,6 +1129,10 @@ fn peso_del_modello() {
         let m = made(l).unwrap();
         let b = m.indices().unwrap().len() / 3;
         println!("{l:?} {a} -> {b}");
+        if l == Limb::PalmR {
+            // sta al posto del pugno destro, mai insieme
+            continue;
+        }
         before += a;
         sum += b;
         verts += m.count_vertices();

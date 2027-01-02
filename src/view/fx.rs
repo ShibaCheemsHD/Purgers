@@ -556,6 +556,23 @@ pub fn spawn(
                 let n = (*v as usize).clamp(2, 14) / 2 + 1;
                 spray.dust(*p, n, 1.2 + v * 0.16, 0.7, dust());
             }
+            Ev::Draft { from, to, time, wide } => {
+                let vel = (*to - *from) / time.max(0.05);
+                // davanti all'obiettivo una lingua diventa un faro: lì solo polvere
+                let eye = look.eye();
+                let k = ((eye - *from).dot(vel) / vel.length_squared().max(0.01)).clamp(0.0, *time);
+                let near = (*from + vel * k).distance(eye) < 4.0;
+                if !near {
+                    let m = Cloud::plain(Kind::Gust, *from, vel, (*wide, wide * 0.5), *time, vec4(1.0, 0.95, 0.82, 1.0));
+                    spray.c.add(Mote { lay: Lay::Along(0.24), ..m });
+                }
+                // la terra che si porta via: nuvole che si stringono arrivando
+                if !near && spray.r() < 0.8 {
+                    let size = wide * (4.0 + 4.0 * spray.r());
+                    let m = Cloud::plain(Kind::Smoke, *from, vel * 0.75, (size, size * 0.5), *time, dust().with_w(0.8));
+                    spray.c.add(m);
+                }
+            }
             Ev::Thud(p, v) => {
                 let k = (*v * 0.12).clamp(0.4, 1.6);
                 if *v > 5.5 {
@@ -952,6 +969,21 @@ fn palm(spray: &mut Spray, look: &mut Look, s: &crate::sim::hand::Sign) {
             spray.c.sparks(at + up * 0.5, up, 50, 13.0, 12.0, spark());
             look.shake(1.7);
         }
+        Sign::Jab { at } => {
+            // dodici al secondo: ognuno poco, tutti insieme tanto
+            let up = Vec3::Y;
+            spray.c.flare(at + up * 1.2, 3.4, 0.07, gold * 0.9);
+            spray.c.ring(at + up * 0.3, up, 4.6, 0.24, gold * 0.35);
+            spray.skirt(at, 8, 11.0, 1.1, earth);
+            for _ in 0..7 {
+                let out = spray.s().with_y(0.0).normalize_or(Vec3::X);
+                let v = out * (2.0 + 6.0 * spray.r()) + up * (5.0 + 7.0 * spray.r());
+                let (size, life) = (0.08 + 0.35 * spray.r().powi(3), 1.0 + 0.8 * spray.r());
+                spray.bit(at + out * 1.6 + up * 0.3, mat::ROCK, v, size, life);
+            }
+            spray.c.sparks(at + up * 0.5, up, 12, 9.0, 9.0, spark());
+            look.shake_at(at, 0.35);
+        }
         Sign::Lift { at } => {
             spray.skirt(at, 16, 7.0, 1.9, earth);
             spray.c.embers(at + Vec3::Y * 2.0, 4.0, 50, 4.0, gold);
@@ -1041,24 +1073,24 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
             // chi lo porta sta mirando con la sua arma: niente rinculo della visuale
             look.shake(0.05);
         }
-        Sign::Burst { at } => {
+        Sign::Burst { at, k: big } => {
             let up = Vec3::Y;
             let earth = dust() * vec4(1.0, 0.82, 0.62, 1.0);
             spray.light(at + up, Color::srgb(1.0, 0.70, 0.34), 7_000_000.0, 0.28);
-            spray.c.glow(at + up * 0.5, 4.2, 0.12, vec4(3.4, 2.4, 1.2, 1.0));
-            spray.c.ring(at + up * 0.3, up, R, 0.22, vec4(1.5, 1.0, 0.5, 1.0));
+            spray.c.glow(at + up * 0.5, 4.2 * big, 0.12, vec4(3.4, 2.4, 1.2, 1.0));
+            spray.c.ring(at + up * 0.3, up, R * big, 0.22, vec4(1.5, 1.0, 0.5, 1.0));
             for k in 0..5 {
                 // le note si vedono: canne di luce di altezze diverse, che saltano su dal punto colpito
-                let x = (k as f32 - 2.0) * 0.80;
+                let x = (k as f32 - 2.0) * 0.80 * big;
                 let side = (at - look.eye()).cross(up).normalize_or(Vec3::X);
-                let tall = [3.4, 5.6, 7.4, 4.6, 2.8][k] * (0.8 + 0.4 * spray.r());
+                let tall = [3.4, 5.6, 7.4, 4.6, 2.8][k] * (0.8 + 0.4 * spray.r()) * big;
                 let foot = at + side * x - up * 0.2;
                 spray.c.trace(Kind::Beam, foot, foot + up * tall, 0.36, 0.24 + 0.05 * k as f32, vec4(3.2, 1.7, 0.35, 1.0));
             }
             // le canne scoppiano una dopo l'altra: finché c'è posto una nuvola piena, poi solo la fiammata
             if spray.c.air.full() < 0.6 {
                 spray.c.gold = true;
-                spray.c.fireball(at + up * 0.8, up * 3.0, 1.9, 1.5, SOOTY);
+                spray.c.fireball(at + up * 0.8, up * 3.0, 1.9 * big, 1.5, SOOTY);
                 spray.c.gold = false;
             }
             for _ in 0..6 {
@@ -1066,14 +1098,14 @@ fn organ(spray: &mut Spray, look: &mut Look, s: &crate::sim::organ::Sign) {
                 let (size, life) = (1.1 + 0.9 * spray.r(), 0.35 + 0.35 * spray.r());
                 spray.c.fire(at + up * 0.5, v, size, life, fire());
             }
-            spray.skirt(at, 12, 9.0, 1.5, earth);
+            spray.skirt(at, 12, 9.0 * big.sqrt(), 1.5 * big, earth);
             for _ in 0..12 {
                 let out = spray.s().with_y(0.0).normalize_or(up);
                 let v = out * (2.0 + 6.0 * spray.r()) + up * (5.0 + 7.0 * spray.r());
                 let (size, life) = (0.08 + 0.3 * spray.r().powi(2), 1.2 + spray.r());
                 spray.bit(at + up * 0.3, mat::ROCK, v, size, life);
             }
-            look.shake_at(at, 0.8);
+            look.shake_at(at, 0.8 * big.min(2.0));
         }
     }
 }

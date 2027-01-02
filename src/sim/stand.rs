@@ -293,7 +293,7 @@ impl World {
         (f.cells.len() as f32 / c.body.grid.count as f32, f.load, area)
     }
     /// Il piede di un muro finito sotto terra si macina: il resto prosegue, più piano.
-    pub(super) fn grind(&mut self, id: u32, out: &mut Out) {
+    pub(super) fn mince(&mut self, id: u32, out: &mut Out) {
         let Some(k) = self.chunks.iter().position(|c| c.body.id == id) else { return };
         let c = &self.chunks[k];
         let (pose, splits, main, given) = (c.body.pose, c.splits, c.main, c.given);

@@ -17,6 +17,13 @@ pub const CALL: f32 = 2.0;
 const FALL: f32 = 0.22;
 const PRESS: f32 = 0.60;
 const LIFT: f32 = 1.3;
+/// Trasformata: quanti pugni, per quanti secondi, entro quanti metri dal centro; e i tempi di un pugno: giù, a terra, su.
+const FISTS: usize = 6;
+const BARRAGE: f32 = 5.0;
+const ZONE: f32 = 8.5;
+const JAB: (f32, f32, f32) = (0.12, 0.06, 0.30);
+/// Dove aspettano fra un pugno e l'altro.
+const GUARD: f32 = 12.5;
 /// Quota da cui compare e quota da cui si lancia.
 const SKY: (f32, f32) = (46.0, 12.0);
 /// Quanto si tira su prima di cadere.
@@ -58,6 +65,8 @@ pub enum Sign {
     Call { at: Vec3 },
     Slam { at: Vec3, dir: Vec3 },
     Lift { at: Vec3 },
+    /// Uno dei pugni della raffica.
+    Jab { at: Vec3 },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -74,8 +83,12 @@ pub struct Hand {
     /// Punto a terra sotto il palmo, e verso in cui guarda chi l'ha chiamata.
     pub at: Vec3,
     pub dir: Vec3,
+    /// Il centro di dove picchia la raffica.
+    zone: Vec3,
     /// Quota del terreno com'era prima di passarci.
     base: f32,
+    /// Un pugno della raffica: quale, e da quanto è stato chiamato. La manata che la chiude non lo è.
+    pub jab: Option<(usize, f32)>,
     pose: Pose,
     scar: Scar,
     /// Chi è già stato preso, e a che passo.
@@ -322,7 +335,7 @@ impl Hand {
     /// Quanto manca all'urto, 1..0.
     pub fn dread(&self) -> f32 {
         match self.phase {
-            Phase::Call => 1.0 - self.t / (CALL + FALL),
+            Phase::Call => (1.0 - self.t / (CALL + FALL)).min(1.0),
             Phase::Fall => (FALL - self.t) / (CALL + FALL),
             _ => 0.0,
         }
@@ -343,6 +356,20 @@ impl World {
         // chi chiama da sotto terra la fa cadere sulla volta
         let at = if self.soil.roofed(at) { self.soil.sky_on(at) } else { self.soil.on(at) };
         let dir = flat(at - self.players[who].pos).normalize_or(Vec3::NEG_Z);
+        let plus = self.players[who].halo.blest(super::deck::Wonder::Hand);
+        if plus {
+            for n in 0..FISTS {
+                let h = self.raise_hand(at, dir, Some((n, 0.0)), 0.0);
+                self.hands.push(h);
+            }
+        }
+        // dopo la raffica, la manata
+        let h = self.raise_hand(at, dir, None, if plus { -BARRAGE } else { 0.0 });
+        self.hands.push(h);
+        self.ev.push(Ev::Hand(Sign::Call { at }));
+        true
+    }
+    fn raise_hand(&mut self, at: Vec3, dir: Vec3, jab: Option<(usize, f32)>, t: f32) -> Hand {
         let pose = Pose::from_parts(at + Vec3::Y * SKY.0, prone(dir));
         let bodies = grids()
             .iter()
@@ -352,11 +379,13 @@ impl World {
             })
             .collect();
         let mut h = Hand {
-            t: 0.0,
+            t,
             phase: Phase::Call,
             at,
             dir,
+            zone: at,
             base: at.y,
+            jab,
             pose,
             scar: Scar { deep: DEEP, rim: RIM, ..Default::default() },
             seen: BTreeMap::new(),
@@ -365,9 +394,97 @@ impl World {
         };
         h.bend(0.1, 1.2);
         h.bodies.iter_mut().for_each(|b| b.prev = b.pose);
-        self.hands.push(h);
-        self.ev.push(Ev::Hand(Sign::Call { at }));
+        h
+    }
+    /// Un pugno della raffica: aspetta in cielo, e per cinque secondi picchia chi trova nella zona.
+    fn run_jab(&mut self, h: &mut Hand, (n, age): (usize, f32), out: &mut Out) -> bool {
+        let age = age + DT;
+        h.jab = Some((n, age));
+        h.t += DT;
+        let first = CALL + JAB.0 + 0.08 * n as f32;
+        let a = n as f32 * std::f32::consts::TAU / FISTS as f32 + age * 0.9;
+        let mid = h.zone;
+        let home = mid + vec3(a.cos(), 0.0, a.sin()) * 5.6 + Vec3::Y * (GUARD + 0.5 * (age * 5.0 + n as f32 * 2.0).sin());
+        // le nocche in giù, il dorso verso chi l'ha chiamata, ognuno un po' storto a modo suo
+        let y = -h.dir;
+        let tilt = Quat::from_rotation_z(0.16 * (n as f32 * 1.9).sin()) * Quat::from_rotation_x(0.14 * (n as f32 * 2.7).cos());
+        let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(Vec3::Y), y, Vec3::Y)) * tilt;
+        let over = age > CALL + BARRAGE;
+        let (at, curl, span) = match h.phase {
+            Phase::Call => {
+                let k = ease(h.t / CALL);
+                (home + Vec3::Y * (SKY.0 - GUARD) * (1.0 - k), 0.3 + 0.9 * ease((h.t - CALL + 0.7) / 0.4), first)
+            }
+            Phase::Fall => {
+                let k = (h.t / JAB.0).min(1.0);
+                (h.from.translation.lerp(h.at + Vec3::Y * 2.7, k * k), 1.2, JAB.0)
+            }
+            Phase::Press => (h.at + Vec3::Y * (2.7 - 0.5 * (h.t / JAB.1).min(1.0)), 1.25, JAB.1),
+            Phase::Lift if over => {
+                let k = (h.t / 0.9).min(1.0);
+                (h.from.translation + Vec3::Y * SKY.0 * k * k, 1.2 - 0.8 * k, 0.9)
+            }
+            Phase::Lift => (h.from.translation.lerp(home, ease(h.t / JAB.2)), 1.2, JAB.2),
+        };
+        h.pose = Pose::from_parts(at, turn);
+        h.bend(curl, 0.1);
+        if h.t < span {
+            return true;
+        }
+        (h.t, h.from) = (0.0, h.pose);
+        h.phase = match h.phase {
+            Phase::Call | Phase::Lift if !over => {
+                h.at = self.victim(mid);
+                Phase::Fall
+            }
+            Phase::Call | Phase::Lift => return false,
+            Phase::Fall => {
+                self.jab(h.at, n, out);
+                Phase::Press
+            }
+            Phase::Press => Phase::Lift,
+        };
         true
+    }
+    /// Dove picchia il prossimo pugno: un nemico a caso fra quelli nella zona, o un punto qualunque.
+    fn victim(&mut self, mid: Vec3) -> Vec3 {
+        let all: Vec<Vec3> = self.foes().into_iter().map(|f| f.at).filter(|p| flat(*p - mid).length() < ZONE + 1.0).collect();
+        let r = &mut self.rng;
+        let a = r.f() * std::f32::consts::TAU;
+        let d = vec3(a.cos(), 0.0, a.sin());
+        let at = match all.len() {
+            0 => mid + d * ZONE * r.f().sqrt(),
+            n => all[((r.f() * n as f32) as usize).min(n - 1)] + d * 0.8 * r.f(),
+        };
+        if self.soil.roofed(mid) { self.soil.sky_on(at) } else { self.soil.on(at) }
+    }
+    fn jab(&mut self, at: Vec3, n: usize, out: &mut Out) {
+        out.ev.push(Ev::Hand(Sign::Jab { at }));
+        self.reap(
+            &mut BTreeMap::new(),
+            MOST,
+            |f| {
+                let d = f.at - at;
+                let l = (flat(d).length() - f.r).max(0.0);
+                let v = flat(d).normalize_or(Vec3::X) * 4.0 + Vec3::Y * 4.5;
+                (l < 3.8 && d.y.abs() < 5.0).then(|| (if l < 2.2 { 2.6 } else { 0.6 }, v))
+            },
+            out,
+        );
+        let low = at.y - 0.4;
+        self.gouge(at, 5.0, |p| p.y > low && flat(p - at).length() < 2.4, |c| flat(c - at).normalize_or(Vec3::X) * 6.0 + Vec3::Y * 4.0, out);
+        self.scour(at, 3.2, Vec3::Y, 6.0, |_| 2.0, out);
+        self.maul_throats(at, 2.8, &FIST, 2, out);
+        self.blast_portals(at, 3.0, &FIST, out);
+        self.gust(at, 0.5, 4.5, (6.0, 4.0));
+        // scavare costa: un pugno su sei lascia la buca
+        if n == 0 {
+            let mut scar = Scar { deep: 0.7, rim: 0.25, ..Default::default() };
+            self.gash(&mut scar, at, 4.0, |p| {
+                let l = p.distance(vec2(at.x, at.z));
+                (ease((3.0 - l) / 2.0), ease((l - 2.4) / 0.6) * ease((4.0 - l) / 1.0))
+            });
+        }
     }
 
     pub(super) fn run_hands(&mut self, out: &mut Out) {
@@ -379,6 +496,9 @@ impl World {
     }
 
     fn run_hand(&mut self, h: &mut Hand, out: &mut Out) -> bool {
+        if let Some(j) = h.jab {
+            return self.run_jab(h, j, out);
+        }
         h.t += DT;
         let span = match h.phase {
             Phase::Call => CALL,

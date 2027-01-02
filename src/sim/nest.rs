@@ -486,6 +486,8 @@ pub struct Nest {
     pub nooks: Vec<Vec3>,
     dens: Vec<(Vec3, bool)>,
     pub awake: bool,
+    /// Il nido dorato: chi ci sta dentro è più forte, e chiuderlo trasforma un miracolo. Vedi `plus.rs`.
+    pub gilded: bool,
     /// Secondi da quando è stato purificato.
     pub pure: Option<f32>,
     /// Le strutture d'osso e di carne, che crollano alla fine.
@@ -512,6 +514,7 @@ impl Nest {
             nooks: vec![],
             dens: vec![],
             awake: false,
+            gilded: false,
             pure: None,
             ribs: vec![],
             vaults: vec![],
@@ -529,6 +532,7 @@ impl Nest {
         match self.aboard {
             Some(name) => name,
             None if self.lone() => "Lone throat",
+            None if self.gilded => "The Gilded Nest",
             None => self.kind.name(),
         }
     }
@@ -1096,6 +1100,7 @@ impl World {
             dens: nooks.iter().enumerate().map(|(k, p)| (*p, k == 0)).collect(),
             nooks,
             awake: false,
+            gilded: false,
             pure: None,
             ribs,
             vaults,
@@ -1198,16 +1203,19 @@ impl World {
         let t = self.tick as usize;
         for k in (t % 12..self.pack.len()).step_by(12) {
             let p = self.pack[k].pos;
-            let fed = self.dirt(p).min(1.0);
+            let gilt = self.nests.iter().any(|n| n.gilded && n.pure.is_none() && n.inside(p) > -14.0);
+            let fed = self.dirt(p).min(1.0).max(if gilt { super::plus::FED } else { 0.0 });
             // la Fornace li corazza un poco, il Fittone li nutre ovunque
             self.pack[k].fed = fed.max(if self.curse.0 { 0.8 } else if self.curse.1 { 0.45 } else { 0.0 });
             if self.pack[k].fed > 0.3 && t / 12 % 3 == 0 && p.distance(me) < 30.0 {
-                let cells = (0..6).map(|i| (p + vec3((i as f32 * 2.1).cos() * 0.5, 0.25 + 0.12 * i as f32, (i as f32 * 2.1).sin() * 0.5), mat::FILTH));
+                let cells = (0..6).map(|i| (p + vec3((i as f32 * 2.1).cos() * 0.5, 0.25 + 0.12 * i as f32, (i as f32 * 2.1).sin() * 0.5), if gilt { mat::HALO } else { mat::FILTH }));
                 out.ev.push(Ev::Voxels { cells: cells.collect(), size: 0.05, dir: Vec3::Y, force: 1.6 });
             }
         }
         for k in (t % 12..self.hoard.len()).step_by(12) {
-            self.hoard[k].fed = self.dirt(self.hoard[k].pos).min(1.0);
+            let p = self.hoard[k].pos;
+            let gilt = self.nests.iter().any(|n| n.gilded && n.pure.is_none() && n.inside(p) > -14.0);
+            self.hoard[k].fed = self.dirt(p).min(1.0).max(if gilt { super::plus::FED } else { 0.0 });
         }
     }
     pub(super) fn run_nests(&mut self, out: &mut Out) {
@@ -1239,10 +1247,15 @@ impl World {
                 1 if n.aboard.is_none() => "A throat grown on its own: close it".into(),
                 1 => format!("{}: one throat to close", n.name()),
                 _ if n.aboard.is_some() => format!("{}: {k} throats to close", n.name()),
+                _ if n.gilded => format!("The Gilded Nest is awake, and well guarded. Close all {k} throats to transform a miracle"),
                 _ => format!("{}: the nest is awake, close all {k} throats", n.name()),
             }));
+            if n.gilded {
+                self.guard(i, out);
+            }
         }
         let tick = self.tick as usize;
+        let n = &mut self.nests[i];
         for (k, l) in n.throats.iter().enumerate().filter(|(k, _)| tick % 20 == k * 3 % 20) {
             if l.alive && n.awake {
                 n.filth.change(l.at, 3.4 + 1.6 * l.size, |_| 0.02 * DT * 20.0);
@@ -1301,6 +1314,10 @@ impl World {
             if let Some(seed) = seed {
                 self.lend(seed, out);
             }
+            if self.nests[i].gilded {
+                let at = self.nests[i].at;
+                self.bestow((at.x * 31.0 + at.z) as i32 as u32, out);
+            }
             n = &mut self.nests[i];
         }
         // l'onda attraversa tutto il nido in cinque secondi
@@ -1345,7 +1362,7 @@ impl World {
     }
 
     /// Una struttura perde l'appoggio e cade in fuori.
-    fn topple(&mut self, w: usize, at: Vec3, out: &mut Out) {
+    pub(super) fn topple(&mut self, w: usize, at: Vec3, out: &mut Out) {
         let old = self.chunks.len();
         let g = &mut self.props[w].body.grid;
         let feet: Vec<usize> = g.solid().filter(|&i| g.cell_of(i).y < 3).collect();

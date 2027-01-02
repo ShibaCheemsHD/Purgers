@@ -53,8 +53,14 @@ pub fn show(
     let gold = |k: f32, a: f32| vec4(3.4 * k, 2.1 * k, 0.75 * k, a);
     for h in &view.sim.hands {
         let (mouth, up) = h.sleeve();
-        let palm = h.heart();
+        if h.jab.is_some() {
+            // un pugno della raffica: solo la luce da cui scende. Il resto lo fa la manata che la chiude
+            strip(&mut c, eye, Kind::Shaft, mouth - up * 1.0, mouth + up * 60.0, 2.4 * R, gold(0.45, 1.0), 0.2);
+            continue;
+        }
         let soil = view.sim.soil.on(h.at);
+        // mentre la raffica picchia lei aspetta sopra le nuvole, ma la luce sta già sulla zona
+        let palm = if h.t < 0.0 { soil + Vec3::Y * 11.0 } else { h.heart() };
         let fade = match h.phase {
             Phase::Lift => (1.0 - h.t / 0.9).max(0.0),
             _ => 1.0,

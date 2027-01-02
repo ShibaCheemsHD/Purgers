@@ -597,7 +597,9 @@ fn lights(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32, Color)> {
                         / l.throats.len().max(1) as f32;
                     let live = if l.throats.is_empty() { 0.7 } else { live };
                     let beat = 0.8 + 0.2 * (t * 2.1 + k as f32 * 1.7).sin();
-                    ((0.35 + 0.65 * live) * l.power * beat, Color::srgb_from_array(l.tone))
+                    // quello dorato si riconosce da fuori
+                    let tone = if n.gilded { Color::srgb(1.0, 0.72, 0.28) } else { Color::srgb_from_array(l.tone) };
+                    ((0.35 + 0.65 * live) * l.power * beat * if n.gilded { 1.5 } else { 1.0 }, tone)
                 }
                 Some(p) => {
                     let (rise, fade) = shine(p);
@@ -667,6 +669,14 @@ pub fn update(
     }
     for (c, mut at, mut seen) in &mut columns {
         let up = sim.nests.get(c.0).and_then(|n| Some((n, shine(n.pure?)))).filter(|(_, s)| s.1 > 0.0);
+        // sul nido dorato, finché è vivo, un filo d'oro fino in cielo: si vede da tutta la zona
+        if let Some(n) = sim.nests.get(c.0).filter(|n| n.gilded && n.pure.is_none()) {
+            *seen = Visibility::Inherited;
+            let far = n.at.distance(look.eye());
+            let r = (0.0045 * far).clamp(0.5, 3.2) * (1.0 + 0.10 * (time.elapsed_secs() * 1.3).sin());
+            *at = Transform::from_translation(n.at + Vec3::Y * 80.0).with_scale(vec3(r, 160.0, r));
+            continue;
+        }
         *seen = if up.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if let Some((n, (rise, fade))) = up {
             let r = (0.4 + (3.0 + n.reach * 0.2) * rise) * fade.powf(0.6) + 0.02;

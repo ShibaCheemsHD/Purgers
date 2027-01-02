@@ -1024,7 +1024,7 @@ impl World {
         let due = |c: &&Chunk| {
             let g = &c.body.grid;
             let firm = matches!(matter::of(c.main).kind, Break::Chunk | Break::Shatter | Break::Splinter);
-            firm && !c.leafy
+            firm && !c.leafy && !self.tied(c.body.id)
                 && (c.body.id + self.tick as u32).is_multiple_of(3)
                 && c.age > 0.2
                 && g.count as f32 * g.size.powi(3) >= 2.0 * SLAB
@@ -1147,7 +1147,7 @@ impl World {
         // un pezzo di casa intero pesa troppo per appoggiarsi, anche a ciò che resta dei suoi muri: schiaccia subito ciò che tocca
         let slow = |c: &&Chunk| {
             let (wait, fast) = if huge(c) { (0.03, 4.0) } else { (c.numb.max(0.4), 1.2) };
-            c.age > wait && c.vel.length() < fast && wall(c) && height(c) > STAND
+            c.age > wait && c.vel.length() < fast && wall(c) && height(c) > STAND && !self.tied(c.body.id)
         };
         // uno per passo: gli altri aspettano il loro turno
         let Some(c) = self.chunks.iter().filter(slow).max_by_key(|c| c.body.grid.count) else { return };
@@ -1170,6 +1170,11 @@ impl World {
             let touches = self.touches(c, &h);
             self.wreck(k, &h, &touches, out);
         }
+    }
+
+    /// Lo tiene una giuntura: la carcassa di una bestia grossa non è un muro, cade intera anche se è quasi tutta d'osso.
+    pub(super) fn tied(&self, id: u32) -> bool {
+        self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == id))
     }
 
     /// I pezzi di muro su cui posa, e quanti chili porta ciascuno: i tre più caricati.
@@ -1329,14 +1334,14 @@ impl World {
 
         // e chi ha colpito
         let k = self.chunk(h.id).unwrap();
-        if wall(&self.chunks[k]) {
+        let tied = self.tied(h.id);
+        if wall(&self.chunks[k]) && !tied {
             self.wreck(k, &h, &touches, out);
             return;
         }
         let inv = pose.rotation.inverse();
         let hard = touches.iter().map(|t| 0.012 / time(t)).fold(0.0, f32::max).clamp(0.4, 1.3);
         let g = &self.chunks[k].body.grid;
-        let tied = self.links.iter().any(|l| l.ends.iter().any(|e| e.0 == h.id));
         let mut parts = vec![];
         // un sasso resta un sasso: a furia di spaccarsi in due un crollo finiva tutto in ghiaia
         let stone = mt.kind == Break::Chunk || self.chunks[k].main == mat::TILE;
@@ -1389,6 +1394,9 @@ impl World {
     /// - si crepa solo dove la botta arriva più forte di ciò che la materia regge (`jolt`), in pezzi piccoli vicino e grossi
     ///   lontano; oltre, il muro resta intero e prosegue.
     fn wreck(&mut self, k: usize, h: &Knock, touches: &[Touch], out: &mut Out) {
+        if self.tied(h.id) {
+            return;
+        }
         let c = &self.chunks[k];
         let g = &c.body.grid;
         let mt = matter::of(c.main);
