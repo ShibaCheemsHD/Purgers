@@ -131,7 +131,9 @@ fn vertex(packed: Vertex) -> Out {
         * fade;
     // a quadretti il segno è largo almeno quasi un quadretto, o si spezzerebbe in puntini; attorno a chi si muove resta così
     // anche senza quadretti, e sul resto del mondo è circa la metà: si vede, ma i nemici vengono prima
-    let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade;
+    let least = min(mix(3.1, 6.2 * near, turn), max(seen_thick * 0.38, 2.4)) * mix(0.55, 1.0, tip) * hurt * fade
+        // attorno ai nemici i quadretti sono grandi la metà (`CLOSE` in finish.wesl), quindi basta metà del segno
+        * select(1.0, 0.55, foe);
     if (nib.pen.w > 0.0 || bold > 1.0) { wide = max(wide * 1.27, least); }
     else if (nib.ink.w > 1.0) { wide = max(wide, least * 0.55); }
     // il tratto bianco di ciò che si raccoglie si deve vedere sempre
