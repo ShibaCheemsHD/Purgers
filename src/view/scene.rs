@@ -299,7 +299,7 @@ fn cathedral(cmd: &mut Commands, meshes: &mut Assets<Mesh>, beams: &mut Assets<B
     for z in [BAYS[0], BAYS[2]] {
         sun(vec3(depot::AISLE - 0.5, 14.2, z), vec3(-4.6, 1.5, z - 3.0), day, 70.0e6, 0.34);
     }
-    sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.30);
+    sun(DOME.0 + vec3(0.0, duomo::SPRING + duomo::rise() - 1.0, 0.0), DOME.0, blue, 95.0e6, 0.13);
     super::club::build(cmd, meshes, beams, plain, images, mats);
     super::birth::build(cmd, meshes, beams);
     super::launch::build(cmd, meshes, beams, plain, images, mats);

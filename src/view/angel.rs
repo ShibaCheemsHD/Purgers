@@ -573,7 +573,10 @@ pub fn animate(
     // ---- prima persona: la stessa arma con gli stessi pezzi, e le braccia (`own.rs`)
     let eyes = look.cam.compute_affine().inverse();
     let pet = cue.pet.map(|(at, up)| (eyes.transform_point3(at), eyes.transform_vector3(up)));
-    let on = first && off < 0.15;
+    // sulla mappa della guerra si guarda giù: l'arma in mano ne coprirebbe il centro
+    let m = p.pos - crate::sim::depot::DOME.0;
+    let chart = sim.fence.is_some() && m.x.abs() < crate::sim::depot::BASIN.x && m.z.abs() < crate::sim::depot::BASIN.y && look.aim_t < 0.01;
+    let on = first && off < 0.15 && !chart;
     let o = hands.see(&own::Cue { dt: time.delta_secs(), now, on, pitch: look.pitch, yaw: look.yaw, aim: look.aim_t, p, pose: &pose, pet, mend: p.hurt.mend.map(|t| t / crate::sim::hurt::MEND).or(look.mend) });
     // chi allarga il campo visivo vuole vedere più mondo, non braccia stirate: loro restano come a novanta gradi
     let flat = (look.lens * 0.5).tan() / (LENS * 0.5).tan();

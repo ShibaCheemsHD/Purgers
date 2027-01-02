@@ -78,10 +78,6 @@ pub fn run(
         look.shake(0.45);
         cloud.ring(START + Vec3::Y * 0.12, Vec3::Y, 5.5, 0.55, vec4(3.4, 2.5, 1.1, 1.0));
         cloud.sparks(START + Vec3::Y * 1.0, Vec3::Y, 60, 8.0, 7.0, vec4(6.0, 4.0, 1.4, 1.0));
-        for k in 0..16 {
-            let a = k as f32 * TAU / 16.0;
-            cloud.smoke(START + Vec3::Y * 0.2, vec3(a.cos(), 0.10, a.sin()) * 5.0, 1.6, 1.0, vec4(0.95, 0.84, 0.58, 0.45));
-        }
     }
     if t < MADE {
         // l'oro scende a spirale e si stringe dove nascerà
@@ -93,7 +89,7 @@ pub fn run(
         }
     }
     // il raggio: un filo che si allarga fino al lampo, poi si spegne piano
-    let (up, fade) = (span(t, 0.05, MADE), 1.0 - span(t, MADE + 0.08, CALM));
+    let (up, fade) = (span(t, 0.05, MADE), (1.0 - 0.90 * span(t, MADE + 0.02, MADE + 0.28)) * (1.0 - span(t, FREE, CALM)));
     let high = 22.0;
     for (mut at, mut seen, glow) in &mut shaft {
         seen.set_if_neq(Visibility::Visible);

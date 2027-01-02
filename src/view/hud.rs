@@ -1669,7 +1669,7 @@ fn tips(
     let short = !p.kit.endless && (p.kit.spare_tank * 2 < SPARE_TANK || p.kit.spare_drum * 2 < SPARE_DRUM);
     let all: [(bool, bool, String); 13] = [
         (
-            flow.stage == Stage::Depot,
+            flow.stage == Stage::Depot && !flow.walk,
             b.walked > 7.0,
             format!(
                 "{} {} {} {} to move, {} to run",
@@ -1681,7 +1681,7 @@ fn tips(
             ),
         ),
         (
-            flow.stage == Stage::Depot,
+            flow.stage == Stage::Depot && !flow.walk,
             flow.toured,
             format!(
                 "Weapons and miracles are in the chapels: use them with {}. The war is on the floor under the dome",
