@@ -909,6 +909,7 @@ impl World {
     /// Una bestia grossa cade com'è, senza scoppiare: ogni giuntura parte dalla posa che ha e cede solo un poco, e i suoi
     /// pezzi, che da vivi si compenetrano, non si spingono via tra loro.
     fn carcass(&mut self, items: Vec<(Grid, Pose)>, links: Vec<(usize, usize, Vec3, Vec3, f32)>) {
+        let heart = items.iter().map(|i| i.1.translation).sum::<Vec3>() / items.len().max(1) as f32;
         let made: Vec<(u32, Vec3, Quat)> = items
             .into_iter()
             .map(|(g, pose)| {
@@ -923,9 +924,14 @@ impl World {
                 self.phys.colliders[c].set_collision_groups(super::groups(own.memberships, own.filter & !G_DEBRIS));
             }
         }
+        // le zampe perse prima, rimaste sotto: schiacciate dal peso tremavano senza fermarsi mai
+        let under = self.chunks.iter().filter(|c| c.body.grid.count > 800 && c.tips.is_empty() && self.phys.bodies[c.rb].translation().distance(heart) < 9.0);
+        let under: Vec<u32> = under.map(|c| c.body.id).filter(|id| made.iter().all(|m| m.0 != *id)).collect();
         // è già a terra, ce l'ha portata l'animazione: dorme subito, e si muove solo se qualcosa la urta. Lasciata cadere
         // dal motore, coi pezzi incastrati uno nell'altro, strisciava via di qualche metro
         self.hulls.push((made.iter().map(|m| m.0).collect(), Vec3::ZERO, 9.0));
+        // ognuna per conto suo: svegliate insieme a lei la sollevavano
+        self.hulls.extend(under.into_iter().map(|id| (vec![id], Vec3::ZERO, 0.0)));
         for (a, b, la, lb, give) in links {
             let ((a, ma, ra), (b, mb, rb)) = (made[a], made[b]);
             self.splice((a, la - ma), (b, lb - mb), ra.inverse() * rb, give);
